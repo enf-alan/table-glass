@@ -301,6 +301,9 @@ impl SqlConnection {
             self.engine == Engine::Mariadb,
         )?;
         let Some(drop) = save.drop else {
+            if self.driver.dialect() == Dialect::Sqlite {
+                return self.save_sqlite_view(None, save.create, None).await;
+            }
             let Err(first) = self.run_one(&save.create).await else {
                 return Ok(());
             };
@@ -318,6 +321,11 @@ impl SqlConnection {
             }
             return Err(first);
         };
+        if self.driver.dialect() == Dialect::Sqlite {
+            return self
+                .save_sqlite_view(Some(drop), save.create, Some(object.name))
+                .await;
+        }
         if self.driver.dialect() != Dialect::Mysql {
             // One transaction: a definition that fails leaves the old item as it was.
             return self.run_all(&[drop, save.create]).await;
@@ -350,6 +358,66 @@ impl SqlConnection {
                 object.name
             )),
         })
+    }
+
+    /// SQLite takes a view over a table or column that is not there, and such a view
+    /// then makes other changes to the file fail. So the views this save made are
+    /// read once inside the transaction, and the save is taken back when one cannot be.
+    async fn save_sqlite_view(
+        &self,
+        drop: Option<String>,
+        create: String,
+        own: Option<String>,
+    ) -> Result<()> {
+        self.run_one("BEGIN").await?;
+        let made = async {
+            let before = self.sqlite_view_names().await?;
+            if let Some(drop) = &drop {
+                self.run_one(drop).await?;
+            }
+            self.run_one(&create).await?;
+            for name in self.sqlite_view_names().await? {
+                // Only what this save made: the other views are not its business.
+                if before.contains(&name) && own.as_ref() != Some(&name) {
+                    continue;
+                }
+                let read = format!("SELECT * FROM \"{}\" LIMIT 0", name.replace('"', "\"\""));
+                let run = self.run_query(read, None).await;
+                if let Some(failure) = run.failure {
+                    return Err(CoreError::database(failure.message));
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match made {
+            Ok(()) => self.run_one("COMMIT").await,
+            Err(error) => {
+                let _ = self.run_one("ROLLBACK").await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn sqlite_view_names(&self) -> Result<Vec<String>> {
+        let run = self
+            .run_query(
+                "SELECT name FROM sqlite_master WHERE type = 'view'".to_string(),
+                None,
+            )
+            .await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        Ok(run
+            .results
+            .iter()
+            .flat_map(|result| result.rows.iter())
+            .filter_map(|row| match row.first() {
+                Some(Value::Text { value }) => Some(value.clone()),
+                _ => None,
+            })
+            .collect())
     }
 
     /// The statements that drop, empty or copy the items. Nothing is run.

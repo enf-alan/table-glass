@@ -1629,6 +1629,24 @@ pub async fn check_definition_saving(f: &Flavor) {
             .is_err()
     );
     run_ok(&conn, &format!("DROP VIEW {}", view.name)).await;
+    // A new view that cannot be read is not made either (SQLite would take it as it is).
+    let unreadable = format!(
+        "CREATE VIEW {} AS SELECT nothing_here FROM tg_no_such_table",
+        view.name
+    );
+    assert!(
+        conn.save_definition(view.clone(), ObjectKind::View, unreadable, true)
+            .await
+            .is_err()
+    );
+    let _ = conn
+        .run_query(format!("DROP VIEW IF EXISTS {}", view.name), None)
+        .await;
+    assert!(
+        conn.run_query(read.clone(), None).await.failure.is_some(),
+        "{}",
+        f.name
+    );
 
     if !is_sqlite {
         // A function on PostgreSQL; a procedure on MySQL and MariaDB, whose test
