@@ -18,6 +18,7 @@
 #   scripts/dev/drive.sh grid [rows]                the data grid: columns, selection, first rows
 #   scripts/dev/drive.sh cell <row> <col> [cmd|shift]  click a cell; "cell <row> <col> menu <item>..." for its menu
 #   scripts/dev/drive.sh header <column> [item...]  click a column header, or choose from its menu
+#   scripts/dev/drive.sh edit <row> <col> <text> [escape]  double-click a cell, type, press Return (or Esc)
 #   scripts/dev/drive.sh alert <button title>       answer the alert that is up
 #   scripts/dev/drive.sh close [window title]       close a window
 #   scripts/dev/drive.sh panel [path]               the file that open and save panels answer with; no path: real panels
@@ -37,7 +38,7 @@ DIR="$ROOT/build/dev/driver"
 BIN="$ROOT/build/dev"
 SRC="$ROOT/scripts/dev/src"
 
-usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -ge 1 ] || usage
 OP="$1"; shift
 
@@ -125,6 +126,13 @@ case "$OP" in
         else
             send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
         fi
+        ;;
+    edit)
+        # edit <row> <column> <text> [escape]  double-click a cell, type, then press Return (or Esc)
+        [ $# -ge 3 ] || usage
+        send "$(json op=cell row="$1" column="$2" count=2)" > /dev/null; sleep 0.5
+        send "$(json op=type target="" text="$3")" > /dev/null
+        send "$(json op=key key="${4:-return}" modifiers="$(list)")"
         ;;
     header)
         # header <column>                 click a column header of the data grid

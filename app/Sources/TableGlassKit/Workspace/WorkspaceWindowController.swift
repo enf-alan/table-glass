@@ -266,6 +266,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
+        case #selector(AppCommands.commitChanges(_:)), #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
+            return model.currentGrid?.hasChanges == true
+        case #selector(AppCommands.addRow(_:)):
+            return model.currentGrid?.isEditable == true
+        case #selector(AppCommands.duplicateRows(_:)):
+            return model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
         case #selector(AppCommands.toggleFilterBar(_:)):
             return model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
@@ -329,6 +335,31 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc override func performTextFinderAction(_ sender: Any?) {
         guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
         model.currentGrid?.toggleFilterBar()
+    }
+
+    @objc func commitChanges(_ sender: Any?) {
+        guard let grid = model.currentGrid else { return }
+        // A cell still being edited is finished first, so its text is part of the commit.
+        window?.makeFirstResponder(nil)
+        Task { await grid.commitChanges() }
+    }
+
+    @objc func discardChanges(_ sender: Any?) {
+        window?.makeFirstResponder(nil)
+        model.currentGrid?.discardChanges()
+    }
+
+    @objc func previewChanges(_ sender: Any?) {
+        window?.makeFirstResponder(nil)
+        model.currentGrid?.previewChanges()
+    }
+
+    @objc func addRow(_ sender: Any?) {
+        model.currentGrid?.addRow()
+    }
+
+    @objc func duplicateRows(_ sender: Any?) {
+        model.currentGrid?.duplicateSelectedRows()
     }
 
     @objc func toggleFilterBar(_ sender: Any?) {

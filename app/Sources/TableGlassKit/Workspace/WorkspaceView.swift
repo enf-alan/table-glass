@@ -40,6 +40,19 @@ struct WorkspaceView: View {
         .foregroundStyle(style.foreground.color)
         .tint(style.accent.color)
         .frame(minWidth: 760, minHeight: 440)
+        .alert("Close this tab and lose its changes?", isPresented: Binding(
+            get: { model.closeToConfirm != nil },
+            set: { if !$0 { model.closeToConfirm = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { model.closeToConfirm = nil }
+            Button("Discard Changes", role: .destructive) {
+                if let id = model.closeToConfirm {
+                    model.closeTab(id, discardingChanges: true)
+                }
+            }
+        } message: {
+            Text("The changes in this tab are not committed yet. Commit them with ⌘S first to keep them.")
+        }
         .alert("Rename Tab", isPresented: Binding(
             get: { model.renaming != nil },
             set: { if !$0 { model.renaming = nil } }

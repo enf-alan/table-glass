@@ -7,6 +7,7 @@ struct TableGridView: NSViewRepresentable {
     let style: AppStyle
     /// Read by the parent view, so that this view is updated when they change.
     let revision: Int
+    let editRevision: Int
     let sorts: [GridSort]
     /// Runs a model action and reloads; the parent owns the task.
     let run: (@escaping @MainActor (TableGridModel) async -> Void) -> Void
@@ -31,7 +32,12 @@ struct TableGridView: NSViewRepresentable {
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.style = .plain
         table.setAccessibilityIdentifier("grid.table")
-        table.menu = context.coordinator.rowMenu()
+        let rowMenu = NSMenu()
+        rowMenu.delegate = context.coordinator
+        rowMenu.identifier = Coordinator.rowMenuID
+        table.menu = rowMenu
+        table.target = context.coordinator
+        table.doubleAction = #selector(Coordinator.editClickedCell(_:))
         let headerMenu = NSMenu()
         headerMenu.delegate = context.coordinator
         table.headerView?.menu = headerMenu
@@ -54,8 +60,15 @@ struct TableGridView: NSViewRepresentable {
         if coordinator.shownRevision != revision {
             coordinator.shownRevision = revision
             coordinator.rebuildColumns()
+            coordinator.shownEditRevision = editRevision
             table.reloadData()
             table.scrollRowToVisible(0)
+        } else if coordinator.shownEditRevision != editRevision {
+            // A cell changed, or a row was added or marked: redraw where the user is.
+            let grew = table.numberOfRows < model.displayRowCount
+            coordinator.shownEditRevision = editRevision
+            table.reloadData()
+            if grew { table.scrollRowToVisible(model.displayRowCount - 1) }
         }
         coordinator.showSortIndicators()
         if table.selectedRowIndexes != model.selectedRows {
@@ -66,10 +79,14 @@ struct TableGridView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
         var parent: TableGridView
         weak var table: NSTableView?
         var shownRevision = -1
+        var shownEditRevision = -1
+        static let rowMenuID = NSUserInterfaceItemIdentifier("grid.rowMenu")
+        /// The text the cell being edited started with.
+        private var editStart: String?
         var isSyncingSelection = false
         /// The width chosen for each column, to tell it from a width the user set.
         private var automaticWidths: [String: CGFloat] = [:]
@@ -149,10 +166,10 @@ struct TableGridView: NSViewRepresentable {
 
         // MARK: Rows
 
-        func numberOfRows(in tableView: NSTableView) -> Int { model.rows.count }
+        func numberOfRows(in tableView: NSTableView) -> Int { model.displayRowCount }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard let index = columnIndex(tableColumn), row < model.rows.count, index < model.rows[row].count else { return nil }
+            guard let index = columnIndex(tableColumn), row < model.displayRowCount, index < model.columns.count else { return nil }
             let id = NSUserInterfaceItemIdentifier("cell")
             let cell: NSTableCellView
             if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView {
@@ -166,6 +183,9 @@ struct TableGridView: NSViewRepresentable {
                 label.cell?.usesSingleLineMode = true
                 label.font = .systemFont(ofSize: 12)
                 label.translatesAutoresizingMaskIntoConstraints = false
+                label.delegate = self
+                label.focusRingType = .none
+                cell.wantsLayer = true
                 cell.addSubview(label)
                 cell.textField = label
                 NSLayoutConstraint.activate([
@@ -174,12 +194,21 @@ struct TableGridView: NSViewRepresentable {
                     label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 ])
             }
-            let value = model.rows[row][index]
+            let value = model.displayValue(row: row, column: index)
             // One line in the cell; the whole value is in the row detail panel.
-            let text = value.display.prefix(300).replacingOccurrences(of: "\n", with: " ")
+            let text = (value?.display ?? "DEFAULT").prefix(300).replacingOccurrences(of: "\n", with: " ")
             cell.textField?.stringValue = text
             let foreground = NSColor(parent.style.foreground.color)
-            cell.textField?.textColor = value.isPlaceholder ? foreground.withAlphaComponent(0.42) : foreground
+            let state = model.rowState(row)
+            cell.textField?.textColor = value?.isPlaceholder ?? true ? foreground.withAlphaComponent(0.42) : foreground
+            // Editing starts with a double-click (or Return), not with a slow second click.
+            cell.textField?.isEditable = false
+            cell.textField?.isSelectable = false
+            cell.textField?.attributedStringValue = state == .deleted
+                ? NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: foreground.withAlphaComponent(0.6)])
+                : NSAttributedString(string: text, attributes: [.foregroundColor: cell.textField?.textColor ?? foreground])
+            // A changed cell is tinted until Commit or Discard.
+            cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? NSColor.systemYellow.withAlphaComponent(0.30).cgColor : nil
             return cell
         }
 
@@ -188,6 +217,7 @@ struct TableGridView: NSViewRepresentable {
             let view = tableView.makeView(withIdentifier: id, owner: nil) as? GridRowView ?? GridRowView()
             view.identifier = id
             view.tint = NSColor(parent.style.accent.color)
+            view.state = model.rowState(row)
             return view
         }
 
@@ -201,19 +231,76 @@ struct TableGridView: NSViewRepresentable {
             parent.run { await $0.cycleSort(name) }
         }
 
+        // MARK: Editing
+
+        /// A double-click on a cell (or Return on a row) edits it in place.
+        @objc func editClickedCell(_ sender: Any?) {
+            guard let table, table.clickedRow >= 0, table.clickedColumn >= 0 else { return }
+            beginEdit(row: table.clickedRow, tableColumn: table.clickedColumn)
+        }
+
+        func beginEdit(row: Int, tableColumn: Int) {
+            if let reason = model.readOnlyReason {
+                model.editProblem = reason
+                return
+            }
+            guard let table, row < table.numberOfRows, tableColumn < table.numberOfColumns,
+                  let index = columnIndex(table.tableColumns[tableColumn]), model.canEdit(row: row, column: index),
+                  let cell = table.view(atColumn: tableColumn, row: row, makeIfNecessary: true) as? NSTableCellView,
+                  let field = cell.textField
+            else { return }
+            if !table.selectedRowIndexes.contains(row) {
+                table.selectRowIndexes([row], byExtendingSelection: false)
+            }
+            let start = model.editText(row: row, column: index)
+            editStart = start
+            field.isEditable = true
+            field.stringValue = start
+            field.textColor = NSColor(parent.style.foreground.color)
+            table.window?.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let table, let field = notification.object as? NSTextField else { return }
+            field.isEditable = false
+            let row = table.row(for: field), tableColumn = table.column(for: field)
+            let start = editStart
+            editStart = nil
+            let cancelled = (notification.userInfo?["NSTextMovement"] as? Int) == NSTextMovement.cancel.rawValue
+            if row >= 0, tableColumn >= 0, let index = columnIndex(table.tableColumns[tableColumn]), !cancelled, field.stringValue != start {
+                model.setText(field.stringValue, row: row, column: index)
+            } else if row >= 0, tableColumn >= 0 {
+                // Nothing changed: put the cell back as it was drawn.
+                table.reloadData(forRowIndexes: [row], columnIndexes: [tableColumn])
+            }
+            table.window?.makeFirstResponder(table)
+        }
+
+        /// Esc in a cell leaves it unchanged.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                control.abortEditing()
+                if let table, let field = control as? NSTextField {
+                    field.isEditable = false
+                    editStart = nil
+                    let row = table.row(for: field), column = table.column(for: field)
+                    if row >= 0, column >= 0 { table.reloadData(forRowIndexes: [row], columnIndexes: [column]) }
+                    table.window?.makeFirstResponder(table)
+                }
+                return true
+            }
+            return false
+        }
+
+        /// The clicked row joins the action when it is outside the selection.
+        private func selectClickedRow() {
+            guard let table, table.clickedRow >= 0, !table.selectedRowIndexes.contains(table.clickedRow) else { return }
+            table.selectRowIndexes([table.clickedRow], byExtendingSelection: false)
+            model.selectedRows = table.selectedRowIndexes
+        }
+
         // MARK: Menus
-
-        func rowMenu() -> NSMenu {
-            let menu = NSMenu()
-            menu.addItem(withTitle: "Refresh", action: #selector(refresh(_:)), keyEquivalent: "").target = self
-            menu.addItem(.separator())
-            menu.addItem(withTitle: "Copy Rows", action: #selector(copyRows(_:)), keyEquivalent: "").target = self
-            return menu
-        }
-
-        @objc func refresh(_ sender: Any?) {
-            parent.run { await $0.reload() }
-        }
 
         @objc func copyRows(_ sender: Any?) {
             guard let table else { return }
@@ -226,9 +313,53 @@ struct TableGridView: NSViewRepresentable {
             }
         }
 
+        /// The menu of a cell, built for the cell under the pointer.
+        private func buildRowMenu(_ menu: NSMenu) {
+            guard let table else { return }
+            let row = table.clickedRow
+            let index = table.clickedColumn >= 0 ? columnIndex(table.tableColumns[table.clickedColumn]) : nil
+            func add(_ title: String, to target: NSMenu = menu, enabled: Bool = true, _ action: @escaping @MainActor () -> Void) {
+                let item = ClosureMenuItem(title: title, run: action)
+                item.isEnabled = enabled
+                target.addItem(item)
+            }
+            menu.autoenablesItems = false
+            add("Refresh") { self.parent.run { await $0.reload() } }
+            menu.addItem(.separator())
+            if row >= 0, let index {
+                let editable = model.canEdit(row: row, column: index)
+                add("Edit Cell", enabled: editable) { self.beginEdit(row: row, tableColumn: table.clickedColumn) }
+                let values = NSMenu()
+                values.autoenablesItems = false
+                add("NULL", to: values, enabled: editable) { self.model.setValue(.null, row: row, column: index) }
+                add("Empty", to: values, enabled: editable) { self.model.setValue(.text(""), row: row, column: index) }
+                add("Default", to: values, enabled: editable && self.model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
+                let item = NSMenuItem(title: "Set Value", action: nil, keyEquivalent: "")
+                item.submenu = values
+                menu.addItem(item)
+                menu.addItem(.separator())
+            }
+            add("Copy Rows", enabled: row >= 0 || !table.selectedRowIndexes.isEmpty) { self.copyRows(nil) }
+            menu.addItem(.separator())
+            let editable = model.isEditable
+            add("Add Row", enabled: editable) { self.model.addRow() }
+            add("Duplicate Rows", enabled: editable && (row >= 0 || !table.selectedRowIndexes.isEmpty)) {
+                self.selectClickedRow()
+                self.model.duplicateSelectedRows()
+            }
+            add("Delete Rows", enabled: editable && (row >= 0 || !table.selectedRowIndexes.isEmpty)) {
+                self.selectClickedRow()
+                self.model.deleteSelectedRows()
+            }
+        }
+
         /// The header's menu, built for the column under the pointer.
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
+            if menu.identifier == Self.rowMenuID {
+                buildRowMenu(menu)
+                return
+            }
             guard let table, let header = table.headerView, let event = NSApp.currentEvent ?? nil else { return }
             let point = header.convert(event.locationInWindow, from: nil)
             let at = header.column(at: point)
@@ -294,8 +425,32 @@ final class GridTableView: NSTableView {
     }
 
     /// ⌘→ and ⌘← turn the page; ⌘↑ and ⌘↓ go to the first and last row.
+    /// A closed tab takes the grid off the window; the keyboard must not stay with it,
+    /// or the window stops reacting to clicks elsewhere.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let window, let responder = window.firstResponder as? NSView, responder === self || responder.isDescendant(of: self) {
+            window.makeFirstResponder(nil)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// Off the window the grid takes no keyboard: a closing sheet would otherwise hand it back
+    /// to the grid of a tab that is already closed.
+    override var acceptsFirstResponder: Bool { window != nil }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, let coordinator, !selectedRowIndexes.isEmpty {
+            // Delete marks the selected rows; Return edits the first visible cell of the row.
+            if event.keyCode == 51 || event.keyCode == 117 {
+                coordinator.parent.model.deleteSelectedRows()
+                return
+            }
+            if event.keyCode == 36, let row = selectedRowIndexes.first, numberOfColumns > 0 {
+                coordinator.beginEdit(row: row, tableColumn: max(0, selectedColumn))
+                return
+            }
+        }
         guard modifiers == .command, let coordinator else {
             super.keyDown(with: event)
             return
@@ -325,6 +480,24 @@ final class GridTableView: NSTableView {
 final class GridRowView: NSTableRowView {
     var tint = NSColor.controlAccentColor {
         didSet { if tint != oldValue { needsDisplay = true } }
+    }
+
+    /// A row to be deleted is red, a new row green, until Commit or Discard.
+    var state = TableGridModel.RowState.normal {
+        didSet { if state != oldValue { needsDisplay = true } }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        let colour: NSColor? = switch state {
+        case .normal: nil
+        case .deleted: NSColor.systemRed.withAlphaComponent(0.22)
+        case .inserted: NSColor.systemGreen.withAlphaComponent(0.22)
+        }
+        if let colour {
+            colour.setFill()
+            bounds.fill()
+        }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {

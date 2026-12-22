@@ -214,6 +214,24 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing {
         )
     }
 
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
+        let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }
+        return structure.columns.map { GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable) }
+    }
+
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] {
+        do {
+            return try link.previewEdits(edits: EditSet(TableRef(schema: schema, name: table), edits))
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {
+        let set = EditSet(TableRef(schema: schema, name: table), edits)
+        _ = try await translating { try await link.applyEdits(edits: set) }
+    }
+
     func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
         let count = try await translating { try await link.countRows(table: TableRef(schema: schema, name: table), filters: filters.map(Filter.init)) }
         return Int(clamping: count)
@@ -357,6 +375,44 @@ extension Filter {
             case .hasSuffix: .hasSuffix
             }
             self.init(column: column, operator: core, values: values.map { Value.text(value: $0) }, rawSql: nil)
+        }
+    }
+}
+
+extension EditSet {
+    init(_ table: TableRef, _ set: GridEditSet) {
+        func cells(_ cells: [GridCell]) -> [CellValue] {
+            cells.map { CellValue(column: $0.column, value: Value($0.value)) }
+        }
+        self.init(table: table, keyIsPrimary: set.keyIsPrimary, edits: set.edits.map { edit in
+            switch edit {
+            case .update(let key, let changes): .update(key: cells(key), changes: cells(changes))
+            case .insert(let values): .insert(values: cells(values))
+            case .delete(let key): .delete(key: cells(key))
+            }
+        })
+    }
+}
+
+extension Value {
+    /// A grid value on its way back to the database.
+    init(_ value: GridValue) {
+        switch value {
+        case .null: self = .null
+        case .text(let text): self = .text(value: text)
+        case .number(let text):
+            if let whole = Int64(text) {
+                self = .int(value: whole)
+            } else if Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) != nil, text.allSatisfy({ "0123456789.-+eE".contains($0) }) {
+                self = .decimal(value: text)
+            } else {
+                // Not a number after all (nan, a typing slip): the server says what is wrong with it.
+                self = .text(value: text)
+            }
+        case .bool(let flag): self = .bool(value: flag)
+        case .binary(let data): self = .bytes(value: data)
+        case .json(let text): self = .json(value: text)
+        case .moment(let text): self = .text(value: text)
         }
     }
 }

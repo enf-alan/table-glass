@@ -108,11 +108,29 @@ final class DebugDriver: NSObject {
         swap(NSWindow.self, #selector(getter: NSWindow.isKeyWindow), #selector(NSWindow.debugDriver_isKeyWindow))
         swap(NSApplication.self, #selector(getter: NSApplication.keyWindow), #selector(NSApplication.debugDriver_keyWindow))
         swap(NSApplication.self, #selector(getter: NSApplication.isActive), #selector(NSApplication.debugDriver_isActive))
+        // A sheet takes the keyboard from its window, and in the background AppKit does not
+        // hand it back when the sheet closes, as it does for a person. The driver does it then.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: nil) { note in
+            if let window = note.object as? NSWindow, window === keyWindow {
+                lostKey = true
+            }
+        }
     }
+
+    /// The key window was told by AppKit, not by the driver, that it lost the keyboard.
+    nonisolated(unsafe) private static var lostKey = false
 
     /// Gives a window the keyboard, inside the app only: the app stays in the background.
     private func focus(_ window: NSWindow) {
-        guard window.canBecomeKey, Self.keyWindow !== window else { return }
+        guard window.canBecomeKey else { return }
+        if Self.keyWindow === window {
+            if Self.lostKey, window.attachedSheet == nil {
+                Self.lostKey = false
+                window.becomeKey()
+            }
+            return
+        }
+        Self.lostKey = false
         if let old = Self.keyWindow, window.parent === old {
             // Into a popover of the key window: the window behind is not told that it
             // lost the keyboard, or it would close the popover at once.
@@ -147,7 +165,7 @@ final class DebugDriver: NSObject {
             return elements().map(\.line)
         case "windows":
             return NSApp.windows.filter(\.isVisible).map {
-                "\($0.title.isEmpty ? "(untitled)" : $0.title) \(Int($0.frame.width))x\(Int($0.frame.height))\($0.isKeyWindow ? " key" : "")\($0.sheetParent != nil ? " sheet" : "")"
+                "\($0.title.isEmpty ? "(untitled)" : $0.title) \(Int($0.frame.width))x\(Int($0.frame.height))\($0.isKeyWindow ? " key" : "")\($0.sheetParent != nil ? " sheet" : "")\($0.attachedSheet != nil ? " has-sheet" : "") responder=\($0.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none")\(($0.firstResponder as? NSView).map { $0.window == nil ? " (off the window)" : "" } ?? "")"
             }
         case "click":
             let element = try find(target, index: index)
@@ -660,6 +678,11 @@ final class DebugDriver: NSObject {
                 throw Failure(description: "no menu item \"\(title)\"; there are: \(menu.items.map(\.title).filter { !$0.isEmpty })")
             }
             if position == path.count - 1 {
+                // Back from a sheet, the window takes the keyboard again first, as for a person.
+                let visible = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }
+                let front = visible.first { $0.sheetParent != nil } ?? visible.max { $0.orderedIndex > $1.orderedIndex }
+                if let window = (Self.keyWindow.flatMap { $0.isVisible && $0.attachedSheet == nil ? $0 : nil }) ?? front { focus(window) }
+                guard item.submenu == nil else { throw Failure(description: "\"\(title)\" is a submenu; name one of: \(item.submenu?.items.map(\.title).filter { !$0.isEmpty } ?? [])") }
                 menu.update()
                 guard item.isEnabled else { throw Failure(description: "\"\(title)\" is disabled") }
                 guard let action = item.action else { throw Failure(description: "\"\(title)\" has no action") }
