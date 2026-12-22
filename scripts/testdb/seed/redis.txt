@@ -1,0 +1,25 @@
+FLUSHALL
+SELECT 0
+SET greeting "hello world"
+SET counter 42
+SET empty:string ""
+SET json:user:1 "{\"id\":1,\"name\":\"Ada Lovelace\",\"tags\":[\"a\",\"b\"]}"
+SET unicode:name "山田太郎"
+SET binary:blob "\x00\x01\x02\xff"
+SET expiring:session "token-abc" EX 86400
+HSET user:1 name "Ada Lovelace" email "ada@example.com" visits 17
+HSET user:2 name "Zoë Müller" email "zoe@example.com" visits 3
+HSET user:3 name "山田太郎" email "taro@example.com" visits 0
+RPUSH queue:jobs "job-1" "job-2" "job-3" "job-4" "job-5"
+SADD tags:colors "red" "green" "blue"
+ZADD leaderboard 100 "alice" 85.5 "bob" 70 "carol" -1 "dave"
+XADD events:log 1798000000000-0 type signup user 1
+XADD events:log 1798000000001-0 type login user 1
+XADD events:log 1798000000002-0 type logout user 1
+EXPIRE queue:jobs 172800
+EVAL "redis.call('SET', 'long:value', string.rep('0123456789', 2000)) return 1" 0
+EVAL "for i = 1, 10000 do redis.call('SET', string.format('bulk:%05d', i), 'value ' .. i) end return 1" 0
+EVAL "for i = 1, 500 do redis.call('RPUSH', 'big:list', 'item ' .. i) redis.call('HSET', 'big:hash', 'field' .. i, 'value ' .. i) redis.call('SADD', 'big:set', 'member ' .. i) redis.call('ZADD', 'big:zset', i, 'member ' .. i) end return 1" 0
+SELECT 1
+SET other:db "this key lives in database 1"
+HSET settings theme "dark" language "en"

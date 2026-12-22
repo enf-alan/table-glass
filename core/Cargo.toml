@@ -1,0 +1,17 @@
+[package]
+name = "tableglass-core"
+description = "Database core of TableGlass: drivers, queries and edits, exposed to Swift through UniFFI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "tableglass_core"
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+uniffi = { version = "0.33", features = ["tokio"] }
