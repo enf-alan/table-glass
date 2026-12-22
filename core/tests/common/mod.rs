@@ -1385,5 +1385,52 @@ pub async fn check_structure(f: &Flavor) {
     // Dropping what is not there is an error, and the connection still works.
     assert!(conn.apply_item_operations(vec![drop(&copy)]).await.is_err());
     assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
+
+    // 7. Make a table from nothing: two columns, a key and an index.
+    let column = |name: &str, data_type: &str, nullable: bool| ColumnSpec {
+        name: name.into(),
+        data_type: data_type.into(),
+        nullable,
+        default_value: None,
+        comment: None,
+        is_auto_increment: false,
+        extra: None,
+    };
+    let mut label = column("label", "varchar(20)", true);
+    label.default_value = Some("new".into());
+    let create = vec![StructureChange::CreateTable {
+        columns: vec![column("id", "integer", false), label],
+        primary_key: vec!["id".into()],
+        indexes: vec![IndexSpec {
+            name: format!("{copy_name}_label"),
+            columns: vec!["label".into()],
+            is_unique: false,
+        }],
+    }];
+    assert!(
+        conn.preview_structure(copy.clone(), create.clone())
+            .unwrap()[0]
+            .starts_with("CREATE TABLE")
+    );
+    conn.apply_structure(copy.clone(), create.clone())
+        .await
+        .unwrap();
+    let made = conn.table_structure(copy.clone()).await.unwrap();
+    assert_eq!(
+        made.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "label"]
+    );
+    assert!(made.columns[0].is_primary_key && !made.columns[0].nullable);
+    assert!(
+        made.indexes
+            .iter()
+            .any(|i| i.name == format!("{copy_name}_label"))
+    );
+    // A second time the name is taken.
+    assert!(conn.apply_structure(copy.clone(), create).await.is_err());
+    conn.apply_item_operations(vec![drop(&copy)]).await.unwrap();
     conn.disconnect().await;
 }

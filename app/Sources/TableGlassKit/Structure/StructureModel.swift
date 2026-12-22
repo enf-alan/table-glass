@@ -21,10 +21,20 @@ public final class StructureModel {
         public var defaultText: String { didSet { owner?.rowChanged() } }
         public var comment: String { didSet { owner?.rowChanged() } }
         public var isDeleted = false { didSet { owner?.rowChanged() } }
+        /// Part of the primary key. Set by hand only while the table is being made.
+        public var isPrimaryKey: Bool {
+            didSet {
+                if isPrimaryKey, isNullable { isNullable = false }
+                owner?.rowChanged()
+            }
+        }
+        public var isAutoIncrement: Bool { didSet { owner?.rowChanged() } }
         @ObservationIgnored weak var owner: StructureModel?
 
         init(original: StructureColumn?, draft: StructureColumn) {
             self.original = original
+            isPrimaryKey = draft.isPrimaryKey
+            isAutoIncrement = draft.isAutoIncrement
             name = draft.name
             dataType = draft.dataType
             isNullable = draft.isNullable
@@ -41,6 +51,8 @@ public final class StructureModel {
             // An untouched default stays exactly as the database gave it (also an empty text).
             column.defaultValue = defaultText == (original?.defaultValue ?? "") ? original?.defaultValue : defaultText.isEmpty ? nil : defaultText
             column.comment = comment.isEmpty ? nil : comment
+            column.isPrimaryKey = isPrimaryKey
+            column.isAutoIncrement = isAutoIncrement
             return column
         }
 
@@ -94,7 +106,7 @@ public final class StructureModel {
     public let schema: String?
     /// Why the structure cannot be changed (a view); `nil` when it can.
     public let readOnlyReason: String?
-    @ObservationIgnored private let backend: StructureEditing
+    @ObservationIgnored private var backend: StructureEditing
 
     public var section = Section.columns
     public private(set) var columns: [ColumnRow] = []
@@ -119,6 +131,16 @@ public final class StructureModel {
     @ObservationIgnored private var wasPending = false
     @ObservationIgnored private var attempt = 0
 
+    /// True while this is a table that does not exist yet: Commit creates it.
+    public private(set) var isNew = false
+
+    /// A table that is still to be made, in this schema.
+    public convenience init(newTableIn schema: String?, backend: StructureEditing) {
+        self.init(table: "", schema: schema, backend: backend)
+        isNew = true
+        isFirstLoad = false
+    }
+
     public init(table: String, schema: String?, backend: StructureEditing, readOnlyReason: String? = nil) {
         self.table = table
         self.schema = schema
@@ -127,9 +149,13 @@ public final class StructureModel {
         tableName = table
     }
 
+    /// Goes on with another connection to the same database (after a reconnect).
+    public func use(_ backend: StructureEditing) { self.backend = backend }
+
     public var isEditable: Bool { readOnlyReason == nil && !isFirstLoad && error == nil }
     public var dataTypes: [String] { backend.dataTypes }
     public var hasColumnComments: Bool { backend.hasColumnComments }
+    public var hasAutoIncrement: Bool { backend.hasAutoIncrement }
 
     public var visibleColumns: [ColumnRow] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -144,6 +170,8 @@ public final class StructureModel {
     // MARK: Reading
 
     public func load() async {
+        // A table that is not made yet has nothing to read.
+        if isNew { return }
         attempt += 1
         let mine = attempt
         isLoading = true
@@ -165,6 +193,7 @@ public final class StructureModel {
 
     /// Reads the structure again. Changes that wait are kept safe: it asks to commit or discard them first.
     public func reload() async {
+        if isNew { return }
         if hasChanges {
             problem = "Commit or discard the changes before reading the structure again."
             return
@@ -196,13 +225,18 @@ public final class StructureModel {
     }
 
     public var changeCount: Int {
-        columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
+        if isNew {
+            return columns.count + indexes.count + (newName.isEmpty ? 0 : 1)
+        }
+        return columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
     }
 
     public var hasChanges: Bool { changeCount > 0 }
 
+    private var newName: String { tableName.trimmingCharacters(in: .whitespaces) }
+
     private var isRenamed: Bool {
-        !isFirstLoad && tableName.trimmingCharacters(in: .whitespaces) != table
+        !isNew && !isFirstLoad && tableName.trimmingCharacters(in: .whitespaces) != table
     }
 
     /// Adds a line to the list on screen: a column or an index.
@@ -214,7 +248,7 @@ public final class StructureModel {
         case .columns:
             columns.append(row(for: StructureColumn(name: freeName("new_column", among: columns.map(\.name)), dataType: dataTypes.first ?? ""), original: nil))
         case .indexes:
-            indexes.append(row(for: StructureIndex(name: freeName("\(table)_index", among: indexes.map(\.name)), columns: []), original: nil))
+            indexes.append(row(for: StructureIndex(name: freeName("\(isNew ? (newName.isEmpty ? "table" : newName) : table)_index", among: indexes.map(\.name)), columns: []), original: nil))
         }
         rowChanged()
     }
@@ -284,6 +318,9 @@ public final class StructureModel {
 
     /// The changes in the order they are made: indexes that go, columns, indexes that come, the new name.
     public func edits() -> [StructureEdit] {
+        if isNew {
+            return [.createTable(columns: columns.map(\.current), indexes: indexes.map(\.current))]
+        }
         var out: [StructureEdit] = []
         for row in indexes where row.state == .deleted {
             out.append(.dropIndex(row.original?.name ?? row.name))
@@ -316,7 +353,7 @@ public final class StructureModel {
     public func showPreview() {
         guard hasChanges else { return }
         do {
-            preview = try backend.previewStructure(table: table, schema: schema, edits: edits())
+            preview = try backend.previewStructure(table: isNew ? newName : table, schema: schema, edits: edits())
             problem = nil
         } catch {
             problem = error.localizedDescription
@@ -326,9 +363,10 @@ public final class StructureModel {
     public func commit() async {
         guard hasChanges, !isCommitting else { return }
         let edits = edits()
+        let target = isNew ? newName : table
         do {
             // Written out first, so wrong input is named before anything runs.
-            _ = try backend.previewStructure(table: table, schema: schema, edits: edits)
+            _ = try backend.previewStructure(table: target, schema: schema, edits: edits)
         } catch {
             problem = error.localizedDescription
             return
@@ -336,14 +374,15 @@ public final class StructureModel {
         isCommitting = true
         defer { isCommitting = false }
         do {
-            try await backend.applyStructure(table: table, schema: schema, edits: edits)
+            try await backend.applyStructure(table: target, schema: schema, edits: edits)
         } catch {
             problem = error.localizedDescription
             return
         }
         problem = nil
-        let newName = isRenamed ? tableName.trimmingCharacters(in: .whitespaces) : nil
+        let newName = isNew || isRenamed ? newName : nil
         if let newName { table = newName }
+        isNew = false
         await load()
         onCommitted?(newName)
     }

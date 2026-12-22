@@ -10,6 +10,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case query
         /// A table, view or other item of the database.
         case item(name: String)
+        /// A table that is being made: its structure, empty at first.
+        case newTable
     }
 
     public let id: UUID
@@ -33,6 +35,7 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case .empty: return "New Tab"
         case .query: return fileName ?? "SQL Query"
         case .item(let name): return name
+        case .newTable: return "New Table"
         }
     }
 }
@@ -245,8 +248,46 @@ public final class WorkspaceModel {
 
     /// The structure of the tab in front, while that tab shows it.
     public var currentStructure: StructureModel? {
+        if let id = selectedTabID, let new = newTables[id] { return new }
         guard let grid = currentGrid, grid.showsStructure else { return nil }
         return grid.structure
+    }
+
+    /// The tables that are being made, by tab.
+    public private(set) var newTables: [UUID: StructureModel] = [:]
+
+    /// Whether a table can be made here: a SQL database that is connected.
+    public var canCreateTable: Bool { link == .connected && backendEditsStructure }
+
+    /// Opens a tab with an empty structure; Commit there creates the table.
+    public func newTable() {
+        guard canCreateTable, let editor = backend as? StructureEditing else { return }
+        // In the schema the list shows.
+        let schema = sections.flatMap(\.items).first { $0.kind == .table }?.schema ?? sections.flatMap(\.items).first?.schema
+        let structure = StructureModel(newTableIn: schema, backend: editor)
+        let tab = newTab(.newTable)
+        newTables[tab] = structure
+        structure.onPendingChanged = { [weak self] pending in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+            self.tabs[index].hasPendingChanges = pending
+        }
+        structure.onCommitted = { [weak self] name in
+            guard let self, let name, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+            // The tab becomes the tab of the table that now exists, with its structure in front.
+            self.log("-- Created the table \(name)")
+            self.newTables[tab] = nil
+            let item = SidebarItem(name: name, kind: .table, group: "Tables", schema: schema)
+            self.tabs[index].kind = .item(name: name)
+            self.tabs[index].hasPendingChanges = false
+            self.attachGrid(to: tab, item)
+            self.grids[tab]?.showsStructure = true
+            Task {
+                await self.reloadItems()
+                if self.selectedTabID == tab {
+                    self.selectedItemID = self.sections.flatMap(\.items).first { $0.name == name && $0.kind == .table }?.id ?? self.selectedItemID
+                }
+            }
+        }
     }
 
     /// Shows the rows or the structure of the table in the tab in front.
@@ -530,12 +571,20 @@ public final class WorkspaceModel {
         grids = grids.filter { itemTabs.contains($0.key) }
 
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
+        let making = Set(tabs.filter { $0.kind == .newTable }.map(\.id))
+        newTables = newTables.filter { making.contains($0.key) }
     }
 
     @ObservationIgnored private let connector: WorkspaceConnector?
     @ObservationIgnored private var backend: WorkspaceBackend? {
         // The editors run on the connection of the moment.
-        didSet { for query in queries.values { query.runner = backend?.runner } }
+        didSet {
+            for query in queries.values { query.runner = backend?.runner }
+            // Tables that are being made keep what was typed and go on with the new connection.
+            if let editor = backend as? StructureEditing {
+                for table in newTables.values { table.use(editor) }
+            }
+        }
     }
     /// Counts connection attempts, so that a slow old one cannot overwrite a newer one.
     @ObservationIgnored private var attempt = 0
@@ -645,7 +694,8 @@ public final class WorkspaceModel {
         }
         if !inNewTab, let index = selectedIndex, !tabs[index].hasPendingChanges {
             switch tabs[index].kind {
-            case .empty, .item:
+            case .empty, .item, .newTable:
+                newTables[tabs[index].id] = nil
                 tabs[index].kind = .item(name: item.name)
                 tabs[index].customName = nil
                 attachGrid(to: tabs[index].id, item)

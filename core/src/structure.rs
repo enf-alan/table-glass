@@ -68,6 +68,13 @@ pub enum StructureChange {
     RenameTable {
         name: String,
     },
+    /// Makes the table itself; the table of the call is the new one.
+    /// `primary_key` names the columns of the key, in order.
+    CreateTable {
+        columns: Vec<ColumnSpec>,
+        primary_key: Vec<String>,
+        indexes: Vec<IndexSpec>,
+    },
 }
 
 fn quote_text(dialect: Dialect, text: &str) -> String {
@@ -249,6 +256,56 @@ pub fn structure_statements(
     let mut rename = None;
     for change in changes {
         match change {
+            StructureChange::CreateTable {
+                columns,
+                primary_key,
+                indexes,
+            } => {
+                if table.name.trim().is_empty() {
+                    return Err(CoreError::invalid("The table needs a name."));
+                }
+                if columns.is_empty() {
+                    return Err(CoreError::invalid("A table needs at least one column."));
+                }
+                let mut lines = Vec::new();
+                let mut seen: Vec<String> = Vec::new();
+                for column in columns {
+                    check_column(dialect, column)?;
+                    let name = column.name.trim().to_lowercase();
+                    if seen.contains(&name) {
+                        return Err(CoreError::invalid(format!(
+                            "Two columns are named \"{}\".",
+                            column.name.trim()
+                        )));
+                    }
+                    seen.push(name);
+                    lines.push(format!("  {}", column_definition(dialect, column)));
+                }
+                if !primary_key.is_empty() {
+                    let key: Vec<String> = primary_key
+                        .iter()
+                        .map(|c| quote_ident(dialect, c.trim()))
+                        .collect();
+                    lines.push(format!("  PRIMARY KEY ({})", key.join(", ")));
+                }
+                out.push(format!("CREATE TABLE {t} (\n{}\n)", lines.join(",\n")));
+                if dialect == Dialect::Postgres {
+                    for column in columns {
+                        if none_if_empty(&column.comment).is_some() {
+                            out.push(comment_statement(
+                                dialect,
+                                &t,
+                                column.name.trim(),
+                                column.comment.as_deref(),
+                            ));
+                        }
+                    }
+                }
+                for index in indexes {
+                    check_index(index)?;
+                    out.push(create_index(dialect, table, index));
+                }
+            }
             StructureChange::AddColumn { column } => {
                 check_column(dialect, column)?;
                 out.push(format!(
@@ -739,6 +796,102 @@ mod tests {
                 "CREATE INDEX \"main\".\"t_a\" ON \"t\" (\"a\")",
                 "DROP INDEX \"main\".\"t_a\""
             ]
+        );
+    }
+
+    #[test]
+    fn create_table() {
+        let column = |name: &str, data_type: &str, nullable: bool| ColumnSpec {
+            name: name.into(),
+            data_type: data_type.into(),
+            nullable,
+            default_value: None,
+            comment: None,
+            is_auto_increment: false,
+            extra: None,
+        };
+        let mut id = column("id", "int", false);
+        id.is_auto_increment = true;
+        let mut title = column("title", "varchar(50)", true);
+        title.default_value = Some("none".into());
+        title.comment = Some("shown".into());
+        let create = |columns: Vec<ColumnSpec>, key: Vec<&str>, indexes: Vec<IndexSpec>| {
+            StructureChange::CreateTable {
+                columns,
+                primary_key: key.into_iter().map(String::from).collect(),
+                indexes,
+            }
+        };
+        let index = IndexSpec {
+            name: "t_title".into(),
+            columns: vec!["title".into()],
+            is_unique: true,
+        };
+        assert_eq!(
+            one(
+                Dialect::Mysql,
+                create(
+                    vec![id.clone(), title.clone()],
+                    vec!["id"],
+                    vec![index.clone()]
+                )
+            ),
+            vec![
+                "CREATE TABLE `t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `title` varchar(50) NULL DEFAULT 'none' COMMENT 'shown',\n  PRIMARY KEY (`id`)\n)",
+                "CREATE UNIQUE INDEX `t_title` ON `t` (`title`)",
+            ]
+        );
+        assert_eq!(
+            one(
+                Dialect::Postgres,
+                create(
+                    vec![column("id", "serial", false), title.clone()],
+                    vec!["id"],
+                    vec![]
+                )
+            ),
+            vec![
+                "CREATE TABLE \"t\" (\n  \"id\" serial NOT NULL,\n  \"title\" varchar(50) DEFAULT 'none',\n  PRIMARY KEY (\"id\")\n)",
+                "COMMENT ON COLUMN \"t\".\"title\" IS 'shown'",
+            ]
+        );
+        assert_eq!(
+            one(
+                Dialect::Sqlite,
+                create(
+                    vec![column("a", "INTEGER", true), column("b", "", true)],
+                    vec!["a", "b"],
+                    vec![]
+                )
+            ),
+            vec![
+                "CREATE TABLE \"t\" (\n  \"a\" INTEGER,\n  \"b\",\n  PRIMARY KEY (\"a\", \"b\")\n)"
+            ]
+        );
+        let fails = |table: &str, change| {
+            structure_statements(Dialect::Postgres, &TableRef::new(table), &[change])
+                .unwrap_err()
+                .message()
+                .to_string()
+        };
+        assert_eq!(
+            fails(" ", create(vec![title.clone()], vec![], vec![])),
+            "The table needs a name."
+        );
+        assert_eq!(
+            fails("t", create(vec![], vec![], vec![])),
+            "A table needs at least one column."
+        );
+        assert_eq!(
+            fails(
+                "t",
+                create(
+                    vec![title.clone(), column("Title", "text", true)],
+                    vec![],
+                    vec![]
+                )
+            ),
+            "Two columns are named \"Title\"."
         );
     }
 

@@ -426,12 +426,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             if !model.saveCurrentQuery() { saveAs(sender) }
             return
         }
-        guard let grid = model.currentGrid else { return }
         // A cell still being edited is finished first, so its text is part of the commit.
         window?.makeFirstResponder(nil)
         if let structure = model.currentStructure {
             Task { await structure.commit() }
-        } else {
+        } else if let grid = model.currentGrid {
             Task { await grid.commitChanges() }
         }
     }
