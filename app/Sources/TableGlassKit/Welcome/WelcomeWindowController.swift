@@ -75,7 +75,9 @@ final class WelcomeWindowController: NSWindowController {
                         form: form, model: model, appearanceStore: appearanceStore
                     )
                     formWindow = controller
-                    controller.show(over: window)
+                    // Over the connection list, or over the workspace window the form was opened from.
+                    let list = window?.isVisible == true ? window : nil
+                    controller.show(over: list ?? NSApp.windows.first { $0.isVisible && $0 is WorkspaceWindow })
                 }
             } else if let open = formWindow {
                 formWindow = nil

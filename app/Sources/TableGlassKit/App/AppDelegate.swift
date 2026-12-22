@@ -1,9 +1,11 @@
 import AppKit
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let appearanceStore = AppearanceStore()
     private var welcomeWindow: WelcomeWindowController?
+    /// The open workspace windows, in the order they were opened.
+    private var workspaces: [WorkspaceWindowController] = []
     #if DEBUG
     private var debugDriver: DebugDriver?
     #endif
@@ -76,14 +78,143 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
+        model.connect = { [weak self] connection in
+            self?.openWorkspace(connection)
+        }
         return model
     }
 
-    private func showWelcomeWindow() {
+    // MARK: Workspace windows
+
+    /// Shows the workspace window of a connection: the open one, or a new one.
+    /// The welcome window goes away, as it does in the reference app.
+    private func openWorkspace(_ connection: SavedConnection) {
+        if let open = workspaces.first(where: { $0.model.connection.id == connection.id }) {
+            show(open.window)
+        } else {
+            let store = welcomeModel.store
+            let model = WorkspaceModel(connection: connection)
+            model.persist = { changed in
+                try? store.save(changed)
+            }
+            model.newTab(.empty)
+            model.log("-- \(connection.title): this build cannot open connections yet.")
+            let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
+            controller.tagColor = { store.tagColor($0).map(HexColor.init) }
+            controller.onClose = { [weak self] closed in
+                self?.workspaces.removeAll { $0 === closed }
+                if self?.workspaces.isEmpty == true {
+                    self?.showWelcomeWindow()
+                }
+            }
+            controller.onEditConnection = { [weak self] id in
+                // The form is a window of its own; the connection list stays closed.
+                self?.makeWelcomeWindow()
+                self?.welcomeModel.edit(id)
+            }
+            workspaces.append(controller)
+            show(controller.window)
+            followConnections()
+        }
+        welcomeWindow?.close()
+    }
+
+    /// Brings a window forward; to the very front only when the app is in front.
+    private func show(_ window: NSWindow?) {
+        if NSApp.isActive {
+            window?.makeKeyAndOrderFront(nil)
+        } else {
+            window?.orderFront(nil)
+        }
+    }
+
+    /// Hands a connection that was edited in the form to its open workspace window.
+    private func followConnections() {
+        guard !workspaces.isEmpty else { return }
+        withObservationTracking {
+            for connection in welcomeModel.store.allConnections {
+                workspaces.first { $0.model.connection.id == connection.id }?.model.update(connection)
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followConnections() }
+        }
+    }
+
+    // MARK: Commands of the app itself (see `AppCommands`)
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(AppCommands.chooseStyle(_:)):
+            let id = item.representedObject as? String
+            item.state = id == appearanceStore.lightStyle.id || id == appearanceStore.darkStyle.id ? .on : .off
+            return true
+        case #selector(AppCommands.selectNextWorkspace(_:)), #selector(AppCommands.selectPreviousWorkspace(_:)):
+            return workspaces.count > 1
+        default:
+            return true
+        }
+    }
+
+    /// "File > New Workspace": the connection list, to open another connection.
+    @objc func newWorkspace(_ sender: Any?) {
+        showWelcomeWindow()
+    }
+
+    @objc func openConnection(_ sender: Any?) {
+        showWelcomeWindow()
+    }
+
+    @objc func newConnection(_ sender: Any?) {
+        showWelcomeWindow()
+        welcomeModel.newConnection()
+    }
+
+    /// ⌘W in a window that has no tabs closes the window.
+    @objc func closeTab(_ sender: Any?) {
+        (NSApp.keyWindow ?? NSApp.mainWindow)?.performClose(sender)
+    }
+
+    /// Chosen with no workspace in front: the style becomes the standard one.
+    @objc func chooseStyle(_ sender: Any?) {
+        guard let id = (sender as? NSMenuItem)?.representedObject as? String, let style = AppStyle.named(id) else { return }
+        if style.isDark {
+            appearanceStore.darkStyle = style
+        } else {
+            appearanceStore.lightStyle = style
+        }
+    }
+
+    @objc func selectNextWorkspace(_ sender: Any?) {
+        stepWorkspace(by: 1)
+    }
+
+    @objc func selectPreviousWorkspace(_ sender: Any?) {
+        stepWorkspace(by: -1)
+    }
+
+    private func stepWorkspace(by offset: Int) {
+        guard workspaces.count > 1 else { return }
+        let front = workspaces.firstIndex { $0.window?.isKeyWindow == true } ?? 0
+        show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
+    }
+
+    @objc func openChangelogs(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/releases")!)
+    }
+
+    @objc func reportBug(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/issues")!)
+    }
+
+    /// The welcome window's controller also runs the connection form window.
+    private func makeWelcomeWindow() {
         if welcomeWindow == nil {
             welcomeWindow = WelcomeWindowController(model: welcomeModel, appearanceStore: appearanceStore)
         }
-        welcomeWindow?.showWindow(nil)
-        welcomeWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func showWelcomeWindow() {
+        makeWelcomeWindow()
+        show(welcomeWindow?.window)
     }
 }

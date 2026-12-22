@@ -99,6 +99,13 @@ final class DebugDriver: NSObject {
     /// Gives a window the keyboard, inside the app only: the app stays in the background.
     private func focus(_ window: NSWindow) {
         guard window.canBecomeKey, Self.keyWindow !== window else { return }
+        if let old = Self.keyWindow, window.parent === old {
+            // Into a popover of the key window: the window behind is not told that it
+            // lost the keyboard, or it would close the popover at once.
+            Self.keyWindow = window
+            window.becomeKey()
+            return
+        }
         unfocus()
         Self.keyWindow = window
         window.becomeKey()
@@ -147,6 +154,8 @@ final class DebugDriver: NSObject {
             return try click(try find(target, index: index), count: 1, right: true)
         case "menuresult":
             return lastMenuResult
+        case "toolbar":
+            return try toolbar(target)
         case "scroll":
             return try scroll(try find(target, index: index), lines: command["count"] as? Int ?? 5)
         case "value":
@@ -162,7 +171,7 @@ final class DebugDriver: NSObject {
         case "alert":
             return try answerAlert(target)
         default:
-            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, scroll, value, menu, close or alert")
+            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, scroll, value, menu, close or alert")
         }
     }
 
@@ -361,8 +370,14 @@ final class DebugDriver: NSObject {
         "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7F}"),
         "escape": (53, "\u{1B}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
-        "a": (0, "a"), "c": (8, "c"), "d": (2, "d"), "f": (3, "f"), "n": (45, "n"), "v": (9, "v"), "w": (13, "w"),
-    ]
+    ].merging(Dictionary(uniqueKeysWithValues: [
+        // The US layout's virtual key codes.
+        ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9),
+        ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19),
+        ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("=", 24), ("9", 25), ("7", 26), ("-", 27), ("8", 28),
+        ("0", 29), ("]", 30), ("o", 31), ("u", 32), ("[", 33), ("i", 34), ("p", 35), ("l", 37), ("j", 38),
+        ("k", 40), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("`", 50),
+    ].map { ($0.0, (code: UInt16($0.1), characters: $0.0)) })) { first, _ in first }
 
     private func key(_ name: String, modifiers: [String]) throws -> String {
         guard let key = Self.keyCodes[name.lowercased()] else {
@@ -402,6 +417,44 @@ final class DebugDriver: NSObject {
             }
         }
         return "pressed \(modifiers.joined(separator: "+"))\(modifiers.isEmpty ? "" : "+")\(name)"
+    }
+
+    // MARK: Toolbar
+
+    /// The toolbar items of the visible windows, groups opened up into their parts.
+    private func toolbarItems() -> [(window: NSWindow, item: NSToolbarItem)] {
+        NSApp.windows.filter(\.isVisible).flatMap { window in
+            (window.toolbar?.items ?? []).flatMap { item -> [NSToolbarItem] in
+                (item as? NSToolbarItemGroup)?.subitems ?? [item]
+            }.map { (window, $0) }
+        }
+    }
+
+    /// Presses a toolbar button, found by its label. With no label: lists the buttons.
+    private func toolbar(_ label: String) throws -> Any {
+        let all = toolbarItems().filter { !$0.item.label.isEmpty }
+        if label.isEmpty {
+            return all.map { entry in
+                entry.item.validate()
+                return "\(entry.item.label)\(entry.item.isEnabled ? "" : " (disabled)")"
+            }
+        }
+        guard let entry = all.last(where: { $0.item.label == label }) else {
+            throw Failure(description: "no toolbar button \"\(label)\"; there are: \(all.map(\.item.label))")
+        }
+        entry.item.validate()
+        guard entry.item.isEnabled else { throw Failure(description: "\"\(label)\" is disabled") }
+        focus(entry.window)
+        if let menuItem = entry.item as? NSMenuToolbarItem {
+            return menuItem.menu.items.map { "\($0.title)\($0.state == .on ? " ✓" : "")" }
+        }
+        guard let action = entry.item.action else { throw Failure(description: "\"\(label)\" has no action") }
+        // Sent from the window's first responder, as a click on the button is.
+        let target = entry.item.target ?? NSApp.target(forAction: action, to: nil, from: entry.item)
+        guard NSApp.sendAction(action, to: target, from: entry.item) else {
+            throw Failure(description: "nothing took the action of \"\(label)\"")
+        }
+        return "pressed \(label)"
     }
 
     // MARK: Open menus (popups and context menus)

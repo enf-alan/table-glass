@@ -1,0 +1,162 @@
+import Foundation
+import Testing
+@testable import TableGlassKit
+
+@MainActor
+@Suite("Workspace window state")
+struct WorkspaceModelTests {
+    private func model() -> WorkspaceModel {
+        var connection = SavedConnection(driver: .postgres)
+        connection.name = "Shop"
+        return WorkspaceModel(connection: connection)
+    }
+
+    @Test("A new tab opens after the current one and is shown")
+    func newTab() {
+        let model = model()
+        let first = model.newTab(.empty)
+        let second = model.newTab(.query)
+        model.select(first)
+        let third = model.newTab(.item(name: "orders"))
+        #expect(model.tabs.map(\.id) == [first, third, second])
+        #expect(model.selectedTabID == third)
+        #expect(model.tabs.map(\.title) == ["New Tab", "orders", "SQL Query"])
+    }
+
+    @Test("Closing the shown tab shows the one to its right, or the last one")
+    func closeTab() {
+        let model = model()
+        let a = model.newTab(), b = model.newTab(), c = model.newTab()
+        model.select(b)
+        model.closeTab(b)
+        #expect(model.selectedTabID == c)
+        model.closeTab(c)
+        #expect(model.selectedTabID == a)
+        model.closeCurrentTab()
+        #expect(model.tabs.isEmpty)
+        #expect(model.selectedTabID == nil)
+        // Nothing to close: no crash, no change.
+        model.closeCurrentTab()
+        #expect(model.tabs.isEmpty)
+    }
+
+    @Test("Closing a tab that is not shown keeps the shown one")
+    func closeOtherKeepsSelection() {
+        let model = model()
+        let a = model.newTab(), b = model.newTab()
+        model.closeTab(a)
+        #expect(model.selectedTabID == b)
+    }
+
+    @Test("Close other tabs and close tabs to the right")
+    func closeMany() {
+        let model = model()
+        let a = model.newTab(), b = model.newTab(), c = model.newTab(), d = model.newTab()
+        model.select(d)
+        model.closeTabs(rightOf: b)
+        #expect(model.tabs.map(\.id) == [a, b])
+        // The shown tab was closed: the tab the command was used on is shown.
+        #expect(model.selectedTabID == b)
+        _ = c
+        model.closeOtherTabs(than: a)
+        #expect(model.tabs.map(\.id) == [a])
+        #expect(model.selectedTabID == a)
+        model.closeAllTabs()
+        #expect(model.tabs.isEmpty)
+    }
+
+    @Test("Next and previous tab wrap around; tab numbers count from 1")
+    func stepping() {
+        let model = model()
+        let a = model.newTab(), b = model.newTab(), c = model.newTab()
+        model.selectNextTab()
+        #expect(model.selectedTabID == a)
+        model.selectPreviousTab()
+        #expect(model.selectedTabID == c)
+        model.selectTab(number: 2)
+        #expect(model.selectedTabID == b)
+        model.selectTab(number: 9)
+        #expect(model.selectedTabID == b)
+        model.selectTab(number: 0)
+        #expect(model.selectedTabID == b)
+    }
+
+    @Test("Renaming a tab; an empty name brings its own title back")
+    func rename() {
+        let model = model()
+        let id = model.newTab(.query)
+        model.beginRename(id)
+        #expect(model.renaming?.text == "SQL Query")
+        model.renaming?.text = "  Orders report  "
+        model.finishRename()
+        #expect(model.tabs[0].title == "Orders report")
+        #expect(model.renaming == nil)
+        model.beginRename(id)
+        model.renaming?.text = "   "
+        model.finishRename()
+        #expect(model.tabs[0].title == "SQL Query")
+    }
+
+    @Test("Moving a tab puts it where the other one is")
+    func move() {
+        let model = model()
+        let a = model.newTab(), b = model.newTab(), c = model.newTab()
+        model.moveTab(c, to: a)
+        #expect(model.tabs.map(\.id) == [c, a, b])
+        model.moveTab(c, to: b)
+        #expect(model.tabs.map(\.id) == [a, b, c])
+        model.moveTab(a, to: a)
+        #expect(model.tabs.map(\.id) == [a, b, c])
+    }
+
+    @Test("Safe mode, status colour and styles are saved with the connection")
+    func persisted() {
+        let model = model()
+        var saved: [SavedConnection] = []
+        model.persist = { saved.append($0) }
+        model.setSafeMode(.safe1)
+        model.setSafeMode(.safe1)
+        model.setStatusColor("FF3B30")
+        model.setStyle(.nord)
+        model.setStyle(.latte)
+        #expect(saved.count == 4)
+        #expect(saved.last?.safeMode == .safe1)
+        #expect(saved.last?.statusColor == "FF3B30")
+        #expect(saved.last?.look.darkStyle == AppStyle.nord.id)
+        #expect(saved.last?.look.lightStyle == AppStyle.latte.id)
+    }
+
+    @Test("An edited connection is taken over; another connection is not")
+    func update() {
+        let model = model()
+        var edited = model.connection
+        edited.name = "Shop (new)"
+        model.update(edited)
+        #expect(model.connection.name == "Shop (new)")
+        var other = SavedConnection(driver: .mysql)
+        other.name = "Other"
+        model.update(other)
+        #expect(model.connection.name == "Shop (new)")
+    }
+
+    @Test("The console log keeps its newest 5,000 lines")
+    func console() {
+        let model = model()
+        for number in 1...5003 {
+            model.log("SELECT \(number)")
+        }
+        #expect(model.console.count == 5000)
+        #expect(model.console.first?.text == "SELECT 4")
+        model.clearConsole()
+        #expect(model.console.isEmpty)
+    }
+
+    @Test("Find in the sidebar shows the sidebar")
+    func sidebarSearch() {
+        let model = model()
+        model.showsSidebar = false
+        model.focusSidebarSearch()
+        #expect(model.showsSidebar)
+        #expect(model.sidebarSearchFocus == 1)
+    }
+}
