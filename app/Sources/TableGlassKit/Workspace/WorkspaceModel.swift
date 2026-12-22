@@ -235,6 +235,18 @@ public final class WorkspaceModel {
     /// The definitions shown by the tabs of functions and procedures (see DefinitionView.swift).
     public internal(set) var definitions: [UUID: DefinitionModel] = [:]
 
+    // MARK: Process list (see ProcessList.swift)
+
+    public var showsProcesses = false
+    public internal(set) var processes: ProcessTable?
+    /// The database the list is narrowed to; `nil` for all.
+    public internal(set) var processDatabase: String?
+    public var processDatabaseSearch = ""
+    public internal(set) var selectedProcesses: Set<String> = []
+    public internal(set) var processProblem: String?
+    public internal(set) var isLoadingProcesses = false
+    public internal(set) var isKillingProcesses = false
+
     // MARK: Safe mode (see SafeMode.swift)
 
     /// The question on screen before statements are sent.

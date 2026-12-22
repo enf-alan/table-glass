@@ -298,7 +298,7 @@ extension SQLBackend: DatabaseSwitching {
     /// A SQLite file is one database.
     var managesDatabases: Bool { link.engine() != .sqlite }
 
-    private func runAlone(_ sql: String) async throws {
+    func runAlone(_ sql: String) async throws {
         let run = await link.runQuery(sql: sql, maxRows: 1)
         if let failure = run.failure { throw ConnectionFailure(failure.message) }
     }
@@ -321,6 +321,39 @@ extension DocumentBackend: DatabaseSwitching {
     var managesDatabases: Bool { false }
     func createDatabase(named name: String) async throws {}
     func dropDatabase(named name: String) async throws {}
+}
+
+extension SQLBackend: ProcessListing {
+    private var isMySQL: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+
+    /// A SQLite file has no other sessions.
+    var hasProcessList: Bool { link.engine() != .sqlite }
+
+    func listProcesses() async throws -> ProcessTable {
+        // The session that asks is left out: stopping it would close this window's connection.
+        let sql = isMySQL
+            ? "SELECT ID AS id, USER AS user, HOST AS host, DB AS db, COMMAND AS command, TIME AS time, STATE AS state, INFO AS info FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() ORDER BY ID"
+            : "SELECT pid, usename AS \"user\", datname AS database, COALESCE(host(client_addr), 'local') AS client, state, COALESCE(EXTRACT(EPOCH FROM (now() - query_start))::bigint, 0) AS seconds, query FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend' ORDER BY pid"
+        let outcome = await run(sql: sql, maxRows: 5000)
+        if let failure = outcome.failure { throw ConnectionFailure(failure) }
+        guard let result = outcome.results.first else { return ProcessTable(columns: [], rows: []) }
+        return ProcessTable(
+            columns: result.columns.map(\.name),
+            rows: result.rows.map { row in row.map { $0 == .null ? "" : $0.copyText } },
+            idColumn: 0, databaseColumn: isMySQL ? 3 : 2
+        )
+    }
+
+    func killStatement(for id: String) -> String {
+        // Only digits reach the statement.
+        let number = id.filter(\.isNumber)
+        return isMySQL ? "KILL \(number)" : "SELECT pg_terminate_backend(\(number))"
+    }
+
+    func killProcess(id: String) async throws {
+        guard !id.isEmpty, id.allSatisfy(\.isNumber) else { throw ConnectionFailure("\"\(id)\" is not the number of a session.") }
+        try await runAlone(killStatement(for: id))
+    }
 }
 
 extension SQLBackend: ItemManaging {
