@@ -99,6 +99,8 @@ struct WelcomeView: View {
                     .foregroundStyle(style.foreground.color)
             }
             .buttonStyle(.glass)
+            // Clear glass, not accent-coloured glass, also while the window is active.
+            .tint(nil)
             .controlSize(.large)
             .uiID("welcome.create")
             .padding(.horizontal, 28)
@@ -142,6 +144,8 @@ struct WelcomeView: View {
                     .foregroundStyle(style.foreground.color)
             }
             .buttonStyle(.glass)
+            // Clear glass, not accent-coloured glass, also while the window is active.
+            .tint(nil)
             .help("New connection")
             .accessibilityLabel("New connection")
             .uiID("welcome.add")
@@ -186,7 +190,14 @@ struct WelcomeView: View {
                 .uiID("row.\(row.item.name)")
                 .tag(row.id)
                 .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                // The app draws the selection itself: a soft tint of the style's accent, on
+                // which a row's own colours stay readable. The system's solid one is off.
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(row.id == model.selection ? style.accent.color.opacity(0.26) : .clear)
+                        .padding(.horizontal, 6)
+                        .background(SystemSelectionHider())
+                )
                 .draggable(row.id.uuidString)
                 .dropDestination(for: String.self) { ids, _ in
                     drop(ids, on: row)
@@ -439,5 +450,35 @@ struct TagPill: View {
             .padding(.vertical, 2)
             .foregroundStyle(color.luminance > 0.45 ? Color.black.opacity(0.85) : Color.white)
             .background(color.color, in: Capsule())
+    }
+}
+
+/// Switches off the solid selection bar of the table a list row sits in.
+private struct SystemSelectionHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) { view.apply() }
+
+    final class Finder: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            var ancestor = superview
+            while let view = ancestor {
+                // The row view draws the bar; the table tells new row views not to.
+                if let row = view as? NSTableRowView {
+                    row.selectionHighlightStyle = .none
+                }
+                if let table = view as? NSTableView {
+                    table.selectionHighlightStyle = .none
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
