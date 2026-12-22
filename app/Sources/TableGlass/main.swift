@@ -1,0 +1,3 @@
+import TableGlassKit
+
+TableGlassApp.run()
