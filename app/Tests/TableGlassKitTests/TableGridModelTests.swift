@@ -34,11 +34,15 @@ private final class FakeTable: TableBrowsing, @unchecked Sendable {
     }
 
     var keys = ["id"]
+    /// Where the "label" column points, when it is a foreign key.
+    var labelReference: GridReference?
     private(set) var applied: [GridEditSet] = []
     var refuseEdits: String?
 
     func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
-        ["id", "label", "note"].map { GridColumnInfo(name: $0, isPrimaryKey: keys.contains($0), isNullable: $0 != "id") }
+        ["id", "label", "note"].map {
+            GridColumnInfo(name: $0, isPrimaryKey: keys.contains($0), isNullable: $0 != "id", reference: $0 == "label" ? labelReference : nil)
+        }
     }
 
     func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] {
@@ -632,6 +636,128 @@ struct TableGridEditTests {
     }
 }
 
+@Suite("Data grid: copy rows as")
+struct GridCopyTests {
+    private let columns = ["id", "name", "note"]
+    private let rows: [[GridValue?]] = [
+        [.number("1"), .text("Ada, \"the\" first"), .null],
+        [.number("2.50"), .text("line\nbreak | bar"), .json("{\"a\": [1, 2]}")],
+        [nil, .bool(true), .text("")],
+    ]
+
+    @Test("Plain text: tabs between cells, one row a line, line breaks in a value become spaces")
+    func plain() {
+        #expect(GridCopy.text(.plainText, columns: columns, rows: rows) == "1\tAda, \"the\" first\tNULL\n2.50\tline break | bar\t{\"a\": [1, 2]}\nDEFAULT\tTRUE\t")
+    }
+
+    @Test("CSV: quotes around commas, quotes and line breaks; the header is optional")
+    func csv() {
+        let body = "1,\"Ada, \"\"the\"\" first\",NULL\n2.50,\"line\nbreak | bar\",\"{\"\"a\"\": [1, 2]}\"\nDEFAULT,TRUE,"
+        #expect(GridCopy.text(.csv, columns: columns, rows: rows) == body)
+        #expect(GridCopy.text(.csvWithHeader, columns: columns, rows: rows) == "id,name,note\n" + body)
+    }
+
+    @Test("JSON: numbers, booleans, null and JSON values keep their kind, and the result parses")
+    func json() throws {
+        let text = GridCopy.text(.json, columns: columns, rows: rows)
+        let parsed = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+        #expect(parsed.count == 3)
+        #expect(parsed[0]["id"] as? Int == 1)
+        #expect(parsed[0]["name"] as? String == "Ada, \"the\" first")
+        #expect(parsed[0]["note"] is NSNull)
+        #expect(parsed[1]["id"] as? Double == 2.5)
+        #expect(parsed[1]["name"] as? String == "line\nbreak | bar")
+        #expect((parsed[1]["note"] as? [String: [Int]])?["a"] == [1, 2])
+        #expect(parsed[2]["name"] as? Bool == true)
+        #expect(GridCopy.text(.json, columns: columns, rows: []) == "[]")
+        // A number JSON cannot hold as written goes in as text.
+        #expect(GridCopy.text(.json, columns: ["n"], rows: [[.number("NaN")], [.number("007")]]).contains("\"NaN\""))
+    }
+
+    @Test("Markdown table: a header, a rule, bars in values escaped")
+    func markdown() {
+        #expect(GridCopy.text(.markdown, columns: columns, rows: Array(rows.prefix(2))) == """
+        | id | name | note |
+        | --- | --- | --- |
+        | 1 | Ada, "the" first | NULL |
+        | 2.50 | line break \\| bar | {"a": [1, 2]} |
+        """)
+    }
+
+    @Test("HTML: a table with the special characters escaped")
+    func html() {
+        let text = GridCopy.text(.html, columns: ["a<b"], rows: [[.text("x & y > \"z\"")]])
+        #expect(text.contains("<th>a&lt;b</th>"))
+        #expect(text.contains("<td>x &amp; y &gt; &quot;z&quot;</td>"))
+        #expect(text.hasPrefix("<table>") && text.hasSuffix("</table>"))
+    }
+}
+
+@MainActor
+@Suite("Data grid: copy and columns in the model")
+struct TableGridCopyTests {
+    private func grid() async -> (TableGridModel, FakeTable) {
+        let table = FakeTable(total: 5)
+        let model = TableGridModel(table: "orders", schema: nil, browser: table)
+        await model.load()
+        return (model, table)
+    }
+
+    @Test("Copy Rows As takes the selected rows and the visible columns")
+    func copyAs() async throws {
+        let (model, _) = await grid()
+        #expect(try model.copyText(as: .csv) == nil)
+        model.selectedRows = [0, 1]
+        model.hideColumn("note")
+        #expect(try model.copyText(as: .csvWithHeader) == "id,label\n1,row 1\n2,row 2")
+        #expect(try model.copyText(as: .plainText) == "1\trow 1\n2\trow 2")
+        // INSERT statements come from the core, one a row.
+        #expect(try model.copyText(as: .insert) == "INSERT;\nINSERT;")
+    }
+
+    @Test("Copy All Column Values lists the column of every row on the page")
+    func columnValues() async {
+        let (model, _) = await grid()
+        #expect(model.columnValuesText("note") == "\nNULL\n\nNULL\n")
+        #expect(model.columnValuesText("nope") == nil)
+    }
+
+    @Test("Columns can be ticked off and on; the last one stays; jumping to a hidden column shows it")
+    func columnTools() async {
+        let (model, _) = await grid()
+        model.setColumn("label", visible: false)
+        model.setColumn("note", visible: false)
+        model.setColumn("id", visible: false)
+        #expect(model.visibleColumns.map(\.column.name) == ["id"])
+        model.setColumn("label", visible: true)
+        #expect(model.visibleColumns.map(\.column.name) == ["id", "label"])
+        let before = model.columnRequestRevision
+        model.showsColumnJump = true
+        model.jump(to: "note")
+        #expect(!model.hiddenColumns.contains("note"))
+        #expect(model.columnRequest == .jump("note"))
+        #expect(!model.showsColumnJump)
+        model.fitColumnsToContent()
+        model.resetColumnPositions()
+        #expect(model.columnRequest == .resetPositions)
+        #expect(model.columnRequestRevision == before + 3)
+        model.jump(to: "nope")
+        #expect(model.columnRequestRevision == before + 3)
+    }
+
+    @Test("A grid can start with one condition already applied")
+    func preset() async {
+        let table = FakeTable(total: 5)
+        let model = TableGridModel(table: "orders", schema: nil, browser: table)
+        model.presetFilter(column: "id", value: .number("3"))
+        await model.load()
+        #expect(table.filters.last == [GridFilter(.compare(column: "id", .equal, values: ["3"]))])
+        #expect(model.showsFilterBar)
+        #expect(model.filterLines.count == 1)
+        #expect(model.isApplied(model.filterLines[0]))
+    }
+}
+
 @Suite("Data grid: how values are shown")
 struct GridValueTests {
     @Test("NULL and empty values show a placeholder word")
@@ -676,15 +802,20 @@ struct WorkspaceGridTests {
     private struct Backend: WorkspaceBackend {
         let table: FakeTable?
         func serverVersion() async throws -> String { "Fake 1.0" }
-        func loadItems() async throws -> [SidebarSection] { [] }
+        var sections: [SidebarSection] = []
+        func loadItems() async throws -> [SidebarSection] { sections }
         func disconnect() async {}
         var browser: TableBrowsing? { table }
     }
 
     private struct Connector: WorkspaceConnector {
         var rows = true
+        var sections: [SidebarSection] = []
+        var reference: GridReference?
         func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
-            Backend(table: rows ? FakeTable(total: 3) : nil)
+            let table = rows ? FakeTable(total: 3) : nil
+            table?.labelReference = reference
+            return Backend(table: table, sections: sections)
         }
     }
 
@@ -734,6 +865,40 @@ struct WorkspaceGridTests {
         await model.connect()
         #expect(model.currentGrid?.table == "orders")
         #expect(model.currentGrid !== before)
+    }
+
+    @Test("A foreign key cell opens the referenced table in a new tab, filtered to the row")
+    func followForeignKey() async throws {
+        let items = [orders, SidebarItem(name: "labels", kind: .table, group: "Tables", schema: "public")]
+        let connector = Connector(sections: [SidebarSection(title: "Tables", items: items)], reference: GridReference(table: "labels", schema: nil, column: "code"))
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: connector)
+        await model.connect()
+        model.openItem(orders)
+        let grid = try #require(model.currentGrid)
+        await grid.load()
+        #expect(grid.reference(row: 0, column: 1) == GridReference(table: "labels", schema: nil, column: "code"))
+        #expect(grid.reference(row: 0, column: 0) == nil)
+        grid.follow(row: 0, column: 1)
+        #expect(model.tabs.count == 2)
+        let opened = try #require(model.currentGrid)
+        #expect(opened.table == "labels")
+        #expect(opened.schema == "public")
+        #expect(opened.appliedFilters == [GridFilter(.compare(column: "code", .equal, values: ["row 1"]))])
+        #expect(opened.showsFilterBar)
+        #expect(model.followProblem == nil)
+    }
+
+    @Test("A foreign key to a table that is not listed says so")
+    func followMissingTable() async throws {
+        let connector = Connector(sections: [SidebarSection(title: "Tables", items: [orders])], reference: GridReference(table: "gone", schema: nil, column: "id"))
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: connector)
+        await model.connect()
+        model.openItem(orders)
+        let grid = try #require(model.currentGrid)
+        await grid.load()
+        grid.follow(row: 0, column: 1)
+        #expect(model.tabs.count == 1)
+        #expect(model.followProblem == "The table \"gone\" is not in the list of this database.")
     }
 
     @Test("A tab with changes that are not committed asks before it closes")

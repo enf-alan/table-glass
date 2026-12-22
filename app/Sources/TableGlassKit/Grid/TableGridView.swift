@@ -8,6 +8,7 @@ struct TableGridView: NSViewRepresentable {
     /// Read by the parent view, so that this view is updated when they change.
     let revision: Int
     let editRevision: Int
+    let columnRequestRevision: Int
     let sorts: [GridSort]
     /// Runs a model action and reloads; the parent owns the task.
     let run: (@escaping @MainActor (TableGridModel) async -> Void) -> Void
@@ -70,6 +71,10 @@ struct TableGridView: NSViewRepresentable {
             table.reloadData()
             if grew { table.scrollRowToVisible(model.displayRowCount - 1) }
         }
+        if coordinator.shownColumnRequest != columnRequestRevision {
+            coordinator.shownColumnRequest = columnRequestRevision
+            if let request = model.columnRequest { coordinator.perform(request) }
+        }
         coordinator.showSortIndicators()
         if table.selectedRowIndexes != model.selectedRows {
             coordinator.isSyncingSelection = true
@@ -84,6 +89,7 @@ struct TableGridView: NSViewRepresentable {
         weak var table: NSTableView?
         var shownRevision = -1
         var shownEditRevision = -1
+        var shownColumnRequest = 0
         static let rowMenuID = NSUserInterfaceItemIdentifier("grid.rowMenu")
         /// The text the cell being edited started with.
         private var editStart: String?
@@ -130,18 +136,47 @@ struct TableGridView: NSViewRepresentable {
             }
         }
 
+        /// What the header menu and the Columns button ask for.
+        func perform(_ request: TableGridModel.ColumnRequest) {
+            guard let table else { return }
+            switch request {
+            case .fitToContent:
+                // Every column as wide as its widest value on this page, also past the usual 320 points.
+                for tableColumn in table.tableColumns {
+                    guard let index = columnIndex(tableColumn) else { continue }
+                    let fitted = Self.width(for: model.columns[index], index: index, rows: model.rows, most: 900, sample: 300)
+                    tableColumn.width = fitted
+                    automaticWidths[tableColumn.identifier.rawValue] = fitted
+                }
+            case .resetPositions:
+                // Back to the order of the table.
+                let wanted = model.visibleColumns.map { "c\($0.index)|\($0.column.name)" }
+                for (position, id) in wanted.enumerated() {
+                    let current = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
+                    if current >= 0, current != position { table.moveColumn(current, toColumn: position) }
+                }
+            case .jump(let name):
+                guard let position = table.tableColumns.firstIndex(where: { $0.title == name }) else { return }
+                table.scrollColumnToVisible(position)
+                // The header blinks so the eye finds the column.
+                table.headerView?.setNeedsDisplay(table.headerView?.headerRect(ofColumn: position) ?? .zero)
+                table.highlightedTableColumn = table.tableColumns[position]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak table] in table?.highlightedTableColumn = nil }
+            }
+        }
+
         /// A width that fits the header and the first rows, between 60 and 320 points.
-        private static func width(for column: GridColumn, index: Int, rows: [[GridValue]]) -> CGFloat {
+        private static func width(for column: GridColumn, index: Int, rows: [[GridValue]], most: CGFloat = 320, sample: Int = 60) -> CGFloat {
             let font = NSFont.systemFont(ofSize: 12)
             func measure(_ text: String, _ font: NSFont) -> CGFloat {
-                (String(text.prefix(60)) as NSString).size(withAttributes: [.font: font]).width
+                (String(text.prefix(sample)) as NSString).size(withAttributes: [.font: font]).width
             }
             // The header also holds the order arrow.
             var widest = measure(column.name, .systemFont(ofSize: 12, weight: .medium)) + 26
             for row in rows.prefix(100) where index < row.count {
                 widest = max(widest, measure(row[index].display, font) + 14)
             }
-            return min(max(widest.rounded(.up), 60), 320)
+            return min(max(widest.rounded(.up), 60), most)
         }
 
         private func columnIndex(_ tableColumn: NSTableColumn?) -> Int? {
@@ -171,11 +206,11 @@ struct TableGridView: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let index = columnIndex(tableColumn), row < model.displayRowCount, index < model.columns.count else { return nil }
             let id = NSUserInterfaceItemIdentifier("cell")
-            let cell: NSTableCellView
-            if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView {
+            let cell: GridCellView
+            if let reused = tableView.makeView(withIdentifier: id, owner: nil) as? GridCellView {
                 cell = reused
             } else {
-                cell = NSTableCellView()
+                cell = GridCellView()
                 cell.identifier = id
                 let label = NSTextField(labelWithString: "")
                 label.lineBreakMode = .byTruncatingTail
@@ -188,12 +223,31 @@ struct TableGridView: NSViewRepresentable {
                 cell.wantsLayer = true
                 cell.addSubview(label)
                 cell.textField = label
+                // The arrow of a foreign key cell: a click opens the row it points at.
+                let follow = NSButton(image: NSImage(systemSymbolName: "arrow.right.circle.fill", accessibilityDescription: "Open the referenced row") ?? NSImage(), target: self, action: #selector(followClicked(_:)))
+                follow.isBordered = false
+                follow.imageScaling = .scaleProportionallyDown
+                follow.toolTip = "Open the referenced row"
+                follow.translatesAutoresizingMaskIntoConstraints = false
+                follow.setAccessibilityIdentifier("grid.follow")
+                cell.addSubview(follow)
+                cell.follow = follow
+                cell.textTrailing = label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2)
                 NSLayoutConstraint.activate([
                     label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                    label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+                    cell.textTrailing!,
                     label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                    follow.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -1),
+                    follow.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                    follow.widthAnchor.constraint(equalToConstant: 15),
+                    follow.heightAnchor.constraint(equalToConstant: 15),
                 ])
             }
+            let pointsSomewhere = model.reference(row: row, column: index) != nil
+            cell.follow?.isHidden = !pointsSomewhere
+            // Quiet, so that a column of arrows does not shout over the values.
+            cell.follow?.contentTintColor = NSColor(parent.style.foreground.color).withAlphaComponent(0.42)
+            cell.textTrailing?.constant = pointsSomewhere ? -19 : -2
             let value = model.displayValue(row: row, column: index)
             // One line in the cell; the whole value is in the row detail panel.
             let text = (value?.display ?? "DEFAULT").prefix(300).replacingOccurrences(of: "\n", with: " ")
@@ -229,6 +283,13 @@ struct TableGridView: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
             guard let name = columnName(tableColumn) else { return }
             parent.run { await $0.cycleSort(name) }
+        }
+
+        @objc func followClicked(_ sender: NSButton) {
+            guard let table else { return }
+            let row = table.row(for: sender), tableColumn = table.column(for: sender)
+            guard row >= 0, tableColumn >= 0, let index = columnIndex(table.tableColumns[tableColumn]) else { return }
+            model.follow(row: row, column: index)
         }
 
         // MARK: Editing
@@ -339,7 +400,36 @@ struct TableGridView: NSViewRepresentable {
                 menu.addItem(item)
                 menu.addItem(.separator())
             }
-            add("Copy Rows", enabled: row >= 0 || !table.selectedRowIndexes.isEmpty) { self.copyRows(nil) }
+            let hasRows = row >= 0 || !table.selectedRowIndexes.isEmpty
+            add("Copy Rows", enabled: hasRows) {
+                self.selectClickedRow()
+                self.copyRows(nil)
+            }
+            let forms = NSMenu()
+            forms.autoenablesItems = false
+            for format in GridCopyFormat.allCases {
+                add(format.rawValue, to: forms, enabled: hasRows) {
+                    self.selectClickedRow()
+                    do {
+                        if let text = try self.model.copyText(as: format) { self.parent.copy(text) }
+                    } catch {
+                        self.model.editProblem = error.localizedDescription
+                    }
+                }
+            }
+            let formsItem = NSMenuItem(title: "Copy Rows As", action: nil, keyEquivalent: "")
+            formsItem.submenu = forms
+            formsItem.isEnabled = hasRows
+            menu.addItem(formsItem)
+            if let index {
+                let name = model.columns[index].name
+                add("Copy All Column Values") {
+                    if let text = self.model.columnValuesText(name) { self.parent.copy(text) }
+                }
+                if row >= 0, model.reference(row: row, column: index) != nil {
+                    add("Open the referenced row") { self.model.follow(row: row, column: index) }
+                }
+            }
             menu.addItem(.separator())
             let editable = model.isEditable
             add("Add Row", enabled: editable) { self.model.addRow() }
@@ -388,10 +478,18 @@ struct TableGridView: NSViewRepresentable {
             if !model.hiddenColumns.isEmpty {
                 add("Show all columns") { self.model.showAllColumns() }
             }
+            add("Expand columns to fit the content") { self.model.fitColumnsToContent() }
+            add("Reset column positions") { self.model.resetColumnPositions() }
             menu.addItem(.separator())
             add("Copy column name") { self.parent.copy(name) }
         }
     }
+}
+
+/// A cell of the grid: its text, and the arrow of a foreign key.
+final class GridCellView: NSTableCellView {
+    var follow: NSButton?
+    var textTrailing: NSLayoutConstraint?
 }
 
 /// A menu item that runs a closure.

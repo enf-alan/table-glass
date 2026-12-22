@@ -40,6 +40,22 @@ public final class TableGridModel {
     /// The statements Commit would run, while the preview is shown.
     public var preview: [String]?
     public private(set) var isCommitting = false
+    /// Asked to open the row a foreign key cell points at.
+    @ObservationIgnored public var onFollow: ((GridReference, GridValue) -> Void)?
+
+    /// Something the table view is asked to do with its columns.
+    public enum ColumnRequest: Equatable, Sendable {
+        case fitToContent, resetPositions, jump(String)
+    }
+
+    public private(set) var columnRequest: ColumnRequest?
+    /// Goes up with every request, so the same request can be made twice.
+    public private(set) var columnRequestRevision = 0
+    public var showsColumnChooser = false
+    /// What is typed in the search field of the column lists.
+    public var columnSearch = ""
+    public var showsColumnJump = false
+
     /// Told when the tab starts or stops having changes that wait for Commit.
     @ObservationIgnored public var onPendingChanged: ((Bool) -> Void)?
     @ObservationIgnored private var columnInfo: [GridColumnInfo] = []
@@ -646,16 +662,92 @@ public final class TableGridModel {
 
     /// The selected rows as lines of tab-separated text, visible columns only.
     public func copyText() -> String? {
-        guard !selectedRows.isEmpty else { return nil }
-        let indexes = visibleColumns.map(\.index)
-        return selectedRows.filter { $0 < displayRowCount }.map { row in
-            indexes.map { Self.oneLine(displayValue(row: row, column: $0)?.copyText ?? "DEFAULT") }.joined(separator: "\t")
-        }.joined(separator: "\n")
+        try? copyText(as: .plainText)
     }
 
-    private static func oneLine(_ text: String) -> String {
-        text.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+    /// The selected rows, visible columns only, in one of the "Copy Rows As" forms.
+    public func copyText(as format: GridCopyFormat) throws -> String? {
+        let picked = selectedRows.filter { $0 < displayRowCount }
+        guard !picked.isEmpty else { return nil }
+        let indexes = visibleColumns.map(\.index)
+        let rows = picked.map { row in indexes.map { displayValue(row: row, column: $0) } }
+        guard format == .insert else {
+            return GridCopy.text(format, columns: indexes.map { columns[$0].name }, rows: rows)
+        }
+        // The core writes the statements, so names and values are quoted the way this database wants.
+        let edits = rows.map { row in
+            GridEdit.insert(values: zip(indexes, row).compactMap { index, value in value.map { GridCell(columns[index].name, $0) } })
+        }
+        let statements = try browser.previewEdits(table: table, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: edits))
+        return statements.map { $0.hasSuffix(";") ? $0 : $0 + ";" }.joined(separator: "\n")
+    }
+
+    /// Every value of one column on this page, one a line ("Copy All Column Values").
+    public func columnValuesText(_ column: String) -> String? {
+        guard let index = columns.firstIndex(where: { $0.name == column }) else { return nil }
+        return (0..<displayRowCount).map { GridCopy.oneLine(displayValue(row: $0, column: index)?.copyText ?? "DEFAULT") }.joined(separator: "\n")
+    }
+
+    // MARK: Columns of the table view
+
+    public func fitColumnsToContent() { request(.fitToContent) }
+    public func resetColumnPositions() { request(.resetPositions) }
+
+    /// Scrolls to a column; a hidden one is shown first.
+    public func jump(to column: String) {
+        guard columns.contains(where: { $0.name == column }) else { return }
+        if hiddenColumns.contains(column) {
+            hiddenColumns.remove(column)
+            revision += 1
+        }
+        showsColumnJump = false
+        request(.jump(column))
+    }
+
+    private func request(_ wanted: ColumnRequest) {
+        columnRequest = wanted
+        columnRequestRevision += 1
+    }
+
+    /// Shows or hides one column; the last visible one stays.
+    public func setColumn(_ name: String, visible: Bool) {
+        if visible {
+            guard hiddenColumns.contains(name) else { return }
+            hiddenColumns.remove(name)
+            revision += 1
+        } else {
+            hideColumn(name)
+        }
+    }
+
+    // MARK: Foreign keys
+
+    /// Where the cell points, when its column is a foreign key and it holds a value.
+    public func reference(row: Int, column: Int) -> GridReference? {
+        guard column < columns.count, row < displayRowCount,
+              let value = displayValue(row: row, column: column), value != .null,
+              let info = columnInfo.first(where: { $0.name == columns[column].name })
+        else { return nil }
+        return info.reference
+    }
+
+    /// Opens the row the cell points at.
+    public func follow(row: Int, column: Int) {
+        guard let target = reference(row: row, column: column), let value = displayValue(row: row, column: column) else { return }
+        onFollow?(target, value)
+    }
+
+    /// Starts the grid with one condition already applied (a table opened from a foreign key).
+    public func presetFilter(column: String, value: GridValue) {
+        var line = FilterLine(column: column)
+        line.value = value.copyText
+        guard let filter = try? line.filter() else { return }
+        filterLines = [line]
+        appliedFilters = [filter]
+        appliedLineIDs = [line.id]
+        appliedLines = [line.id: line]
+        showsFilterBar = true
+        offset = 0
     }
 
     /// The first selected row as pairs of column and value, for the row detail panel.

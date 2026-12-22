@@ -121,15 +121,31 @@ public struct GridFilter: Equatable, Sendable {
 }
 
 /// What the grid needs to know about a column to edit its cells.
+/// The row a foreign key column points at.
+public struct GridReference: Equatable, Sendable {
+    public let table: String
+    public let schema: String?
+    public let column: String
+
+    public init(table: String, schema: String?, column: String) {
+        self.table = table
+        self.schema = schema
+        self.column = column
+    }
+}
+
 public struct GridColumnInfo: Equatable, Sendable {
     public let name: String
     public let isPrimaryKey: Bool
     public let isNullable: Bool
+    /// Set when the column alone is a foreign key.
+    public let reference: GridReference?
 
-    public init(name: String, isPrimaryKey: Bool, isNullable: Bool) {
+    public init(name: String, isPrimaryKey: Bool, isNullable: Bool, reference: GridReference? = nil) {
         self.name = name
         self.isPrimaryKey = isPrimaryKey
         self.isNullable = isNullable
+        self.reference = reference
     }
 }
 

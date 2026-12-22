@@ -216,7 +216,14 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing {
 
     func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }
-        return structure.columns.map { GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable) }
+        // A key of several columns cannot be followed from one cell, so only one-column keys count.
+        var references: [String: GridReference] = [:]
+        for key in structure.foreignKeys where key.columns.count == 1 && key.referencedColumns.count == 1 {
+            references[key.columns[0]] = GridReference(table: key.referencedTable, schema: key.referencedSchema, column: key.referencedColumns[0])
+        }
+        return structure.columns.map {
+            GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable, reference: references[$0.name])
+        }
     }
 
     func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] {
