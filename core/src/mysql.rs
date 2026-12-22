@@ -597,6 +597,17 @@ impl SqlDriver for MysqlDriver {
                     is_primary_key: some_text(&r[4]) == "PRI",
                     is_auto_increment: some_text(&r[5]).contains("auto_increment"),
                     comment: non_empty(&r[6]),
+                    extra: Some(
+                        some_text(&r[5])
+                            .split_whitespace()
+                            .filter(|w| {
+                                !w.eq_ignore_ascii_case("auto_increment")
+                                    && !w.eq_ignore_ascii_case("DEFAULT_GENERATED")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    )
+                    .filter(|e| !e.is_empty()),
                 }
             })
             .collect();

@@ -259,6 +259,16 @@ struct WorkspaceSidebar: View {
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
+                                .contextMenu {
+                                    Button("Open in new tab") { model.openItem(item, inNewTab: true) }
+                                    if item.hasRows, model.backendEditsStructure {
+                                        Button("Open structure") { model.openStructure(of: item) }
+                                    }
+                                    Button("Copy name") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.name, forType: .string)
+                                    }
+                                }
                                 // A click on the item that is already selected shows its tab again.
                                 .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
                                 .uiID("item.\(item.name)")
@@ -271,13 +281,6 @@ struct WorkspaceSidebar: View {
                                         .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
                                         .background(SystemSelectionHider())
                                 )
-                                .contextMenu {
-                                    Button("Open in new tab") { model.openItem(item, inNewTab: true) }
-                                    Button("Copy name") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(item.name, forType: .string)
-                                    }
-                                }
                         }
                     }
                 }

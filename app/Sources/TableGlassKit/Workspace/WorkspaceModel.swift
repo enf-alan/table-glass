@@ -191,9 +191,22 @@ public final class WorkspaceModel {
                 table: item.name, schema: item.schema, browser: browser,
                 readOnlyReason: item.kind == .view ? "The rows of a view cannot be changed here. Change them in the tables the view reads from." : nil
             )
-            grid.onPendingChanged = { [weak self] pending in
-                guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
-                self.tabs[index].hasPendingChanges = pending
+            // The tab has changes while its rows or its structure have some.
+            let pendingChanged: (Bool) -> Void = { [weak self, weak grid] _ in
+                guard let self, let grid, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+                self.tabs[index].hasPendingChanges = grid.hasChanges || grid.structure?.hasChanges == true
+            }
+            grid.onPendingChanged = pendingChanged
+            if let editor = backend as? StructureEditing {
+                let structure = StructureModel(
+                    table: item.name, schema: item.schema, backend: editor,
+                    readOnlyReason: item.kind == .view ? "The structure of a view cannot be changed here." : nil
+                )
+                structure.onPendingChanged = pendingChanged
+                structure.onCommitted = { [weak self, weak grid] newName in
+                    self?.structureCommitted(tab: tab, item: item, newName: newName, grid: grid)
+                }
+                grid.structure = structure
             }
             grid.onFollow = { [weak self] reference, value in
                 self?.openReference(reference, value: value, from: item)
@@ -202,6 +215,43 @@ public final class WorkspaceModel {
         } else {
             grids[tab] = nil
         }
+    }
+
+    /// Whether this kind of database has table structures to show.
+    public var backendEditsStructure: Bool { backend is StructureEditing }
+
+    /// The structure of the tab in front, while that tab shows it.
+    public var currentStructure: StructureModel? {
+        guard let grid = currentGrid, grid.showsStructure else { return nil }
+        return grid.structure
+    }
+
+    /// Shows the rows or the structure of the table in the tab in front.
+    public func showStructure(_ shows: Bool) {
+        guard let grid = currentGrid, grid.structure != nil else { return }
+        grid.showsStructure = shows
+    }
+
+    /// Opens an item with its structure in front.
+    public func openStructure(of item: SidebarItem) {
+        openItem(item)
+        showStructure(true)
+    }
+
+    /// After a commit of structure changes: the rows are read with the new columns, and a renamed table keeps its tab.
+    private func structureCommitted(tab: UUID, item: SidebarItem, newName: String?, grid: TableGridModel?) {
+        log("-- Changed the structure of \(item.name)")
+        if let newName, let index = tabs.firstIndex(where: { $0.id == tab }) {
+            let renamed = SidebarItem(name: newName, kind: item.kind, group: item.group, schema: item.schema)
+            tabs[index].kind = .item(name: newName)
+            tabs[index].hasPendingChanges = false
+            attachGrid(to: tab, renamed)
+            grids[tab]?.showsStructure = true
+            if selectedItemID == item.id { selectedItemID = renamed.id }
+        } else if let grid {
+            Task { await grid.reloadAfterStructureChange() }
+        }
+        Task { await reloadItems() }
     }
 
     // MARK: SQL editor tabs

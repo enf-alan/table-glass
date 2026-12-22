@@ -196,6 +196,82 @@ private func translating<T>(_ work: () async throws -> T) async throws -> T {
     }
 }
 
+extension ColumnSpec {
+    init(_ column: StructureColumn) {
+        self.init(
+            name: column.name, dataType: column.dataType, nullable: column.isNullable, defaultValue: column.defaultValue,
+            comment: column.comment, isAutoIncrement: column.isAutoIncrement, extra: column.extra
+        )
+    }
+}
+
+extension IndexSpec {
+    init(_ index: StructureIndex) {
+        self.init(name: index.name, columns: index.columns, isUnique: index.isUnique)
+    }
+}
+
+extension StructureChange {
+    init(_ edit: StructureEdit) {
+        switch edit {
+        case .addColumn(let column): self = .addColumn(column: ColumnSpec(column))
+        case .changeColumn(let from, let to): self = .changeColumn(from: ColumnSpec(from), to: ColumnSpec(to))
+        case .dropColumn(let name): self = .dropColumn(name: name)
+        case .addIndex(let index): self = .addIndex(index: IndexSpec(index))
+        case .changeIndex(let from, let to): self = .changeIndex(from: IndexSpec(from), to: IndexSpec(to))
+        case .dropIndex(let name): self = .dropIndex(name: name)
+        case .renameTable(let name): self = .renameTable(name: name)
+        }
+    }
+}
+
+extension SQLBackend: StructureEditing {
+    func definition(table: String, schema: String?) async throws -> TableDefinition {
+        let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }
+        var references: [String: String] = [:]
+        for key in structure.foreignKeys where key.columns.count == 1 && key.referencedColumns.count == 1 {
+            references[key.columns[0]] = "\(key.referencedTable)(\(key.referencedColumns[0]))"
+        }
+        return TableDefinition(
+            columns: structure.columns.map {
+                StructureColumn(
+                    name: $0.name, dataType: $0.dataType, isNullable: $0.nullable, defaultValue: $0.defaultValue, comment: $0.comment,
+                    isPrimaryKey: $0.isPrimaryKey, isAutoIncrement: $0.isAutoIncrement, extra: $0.extra, reference: references[$0.name]
+                )
+            },
+            indexes: structure.indexes.map {
+                StructureIndex(name: $0.name, columns: $0.columns, isUnique: $0.isUnique, isPrimary: $0.isPrimary, method: $0.method)
+            }
+        )
+    }
+
+    func previewStructure(table: String, schema: String?, edits: [StructureEdit]) throws -> [String] {
+        do {
+            return try link.previewStructure(table: TableRef(schema: schema, name: table), changes: edits.map(StructureChange.init))
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func applyStructure(table: String, schema: String?, edits: [StructureEdit]) async throws {
+        let changes = edits.map(StructureChange.init)
+        try await translating { try await link.applyStructure(table: TableRef(schema: schema, name: table), changes: changes) }
+    }
+
+    var hasColumnComments: Bool { link.engine() != .sqlite }
+
+    var dataTypes: [String] {
+        switch link.engine() {
+        case .postgres:
+            ["integer", "bigint", "smallint", "serial", "bigserial", "numeric(10,2)", "real", "double precision", "boolean", "text", "varchar(255)", "char(1)", "date", "time", "timestamp", "timestamptz", "interval", "uuid", "json", "jsonb", "bytea", "inet"]
+        case .sqlite:
+            ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC"]
+        default:
+            ["int", "bigint", "smallint", "tinyint", "tinyint(1)", "decimal(10,2)", "float", "double", "varchar(255)", "char(1)", "text", "mediumtext", "longtext", "date", "time", "datetime", "timestamp", "year", "json", "blob", "longblob", "varbinary(255)"]
+        }
+    }
+}
+
 struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
     let link: SqlConnection
 

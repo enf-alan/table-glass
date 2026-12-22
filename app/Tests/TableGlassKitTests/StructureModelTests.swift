@@ -1,0 +1,178 @@
+import Foundation
+import Testing
+@testable import TableGlassKit
+
+private final class FakeStructure: StructureEditing, @unchecked Sendable {
+    var definitionNow = TableDefinition(
+        columns: [
+            StructureColumn(name: "id", dataType: "integer", isNullable: false, isPrimaryKey: true, isAutoIncrement: true),
+            StructureColumn(name: "name", dataType: "text", isNullable: false, defaultValue: ""),
+            StructureColumn(name: "note", dataType: "text", comment: ""),
+        ],
+        indexes: [
+            StructureIndex(name: "t_pkey", columns: ["id"], isUnique: true, isPrimary: true),
+            StructureIndex(name: "t_name", columns: ["name"]),
+        ]
+    )
+    var applied: [[StructureEdit]] = []
+    var failure: String?
+
+    func definition(table: String, schema: String?) async throws -> TableDefinition { definitionNow }
+
+    func previewStructure(table: String, schema: String?, edits: [StructureEdit]) throws -> [String] {
+        for case .addColumn(let column) in edits where column.name.isEmpty {
+            throw ConnectionFailure("A column needs a name.")
+        }
+        return edits.map { "\($0);" }
+    }
+
+    func applyStructure(table: String, schema: String?, edits: [StructureEdit]) async throws {
+        if let failure { throw ConnectionFailure(failure) }
+        applied.append(edits)
+    }
+
+    var dataTypes: [String] { ["integer", "text"] }
+    var hasColumnComments: Bool { true }
+}
+
+@MainActor
+@Suite("Structure of a table")
+struct StructureModelTests {
+    private func loaded() async -> (StructureModel, FakeStructure) {
+        let backend = FakeStructure()
+        let model = StructureModel(table: "t", schema: nil, backend: backend)
+        await model.load()
+        return (model, backend)
+    }
+
+    @Test("A fresh structure has no changes")
+    func fresh() async {
+        let (model, _) = await loaded()
+        #expect(model.columns.count == 3)
+        #expect(model.indexes.count == 2)
+        #expect(!model.hasChanges)
+        #expect(model.edits().isEmpty)
+        // An empty default and an empty comment from the database are not changes.
+        #expect(model.columns[1].state == .same)
+        #expect(model.columns[2].state == .same)
+    }
+
+    @Test("Changes are collected in the order they are made in")
+    func order() async {
+        let (model, _) = await loaded()
+        var pending: [Bool] = []
+        model.onPendingChanged = { pending.append($0) }
+        model.columns[1].name = "title"
+        model.add()
+        model.columns[3].name = "extra"
+        model.delete(model.columns[2])
+        model.delete(model.indexes[1])
+        model.section = .indexes
+        model.add()
+        model.indexes[2].name = "t_title"
+        model.indexes[2].columnsText = "title , extra"
+        model.tableName = "t2"
+        #expect(model.changeCount == 6)
+        #expect(pending == [true])
+        var renamed = model.columns[1].original!
+        renamed.name = "title"
+        #expect(model.edits() == [
+            .dropIndex("t_name"),
+            .changeColumn(from: model.columns[1].original!, to: renamed),
+            .addColumn(StructureColumn(name: "extra", dataType: "integer")),
+            .dropColumn("note"),
+            .addIndex(StructureIndex(name: "t_title", columns: ["title", "extra"])),
+            .renameTable("t2"),
+        ])
+        model.discard()
+        #expect(!model.hasChanges)
+        #expect(model.columns.count == 3)
+        #expect(model.tableName == "t")
+        #expect(pending == [true, false])
+    }
+
+    @Test("A default: empty is none, typed text is kept")
+    func defaults() async {
+        let (model, _) = await loaded()
+        model.columns[2].defaultText = "n/a"
+        #expect(model.columns[2].current.defaultValue == "n/a")
+        model.columns[2].defaultText = ""
+        #expect(model.columns[2].current.defaultValue == nil)
+        #expect(model.columns[2].state == .same)
+        // The empty-text default of the database stays until it is changed.
+        #expect(model.columns[1].current.defaultValue == "")
+    }
+
+    @Test("New lines go at once, lines of the database are marked; the key's index stays")
+    func deleting() async {
+        let (model, _) = await loaded()
+        model.add()
+        model.delete(model.columns[3])
+        #expect(model.columns.count == 3)
+        model.delete(model.columns[0])
+        #expect(model.columns[0].state == .deleted)
+        model.restore(model.columns[0])
+        #expect(!model.hasChanges)
+        model.delete(model.indexes[0])
+        #expect(model.indexes[0].state == .same)
+        #expect(model.problem == "The index of the primary key cannot be deleted here.")
+    }
+
+    @Test("Duplicate makes an ordinary new column under the first")
+    func duplicate() async {
+        let (model, _) = await loaded()
+        model.duplicate(model.columns[0])
+        #expect(model.columns.map(\.name) == ["id", "id_copy", "name", "note"])
+        #expect(model.columns[1].state == .new)
+        #expect(model.columns[1].current.isPrimaryKey == false)
+        #expect(model.columns[1].current.isAutoIncrement == false)
+    }
+
+    @Test("Commit runs the changes, reads again and tells the new name")
+    func commit() async {
+        let (model, backend) = await loaded()
+        var told: [String?] = []
+        model.onCommitted = { told.append($0) }
+        model.columns[2].isNullable = false
+        model.tableName = " t2 "
+        backend.definitionNow.columns[2].isNullable = false
+        await model.commit()
+        #expect(backend.applied.count == 1)
+        #expect(told == ["t2"])
+        #expect(model.table == "t2")
+        #expect(!model.hasChanges)
+        #expect(model.problem == nil)
+    }
+
+    @Test("A failed commit keeps the changes and says why")
+    func failedCommit() async {
+        let (model, backend) = await loaded()
+        backend.failure = "type \"nope\" does not exist"
+        model.columns[2].dataType = "nope"
+        await model.commit()
+        #expect(model.problem == "type \"nope\" does not exist")
+        #expect(model.changeCount == 1)
+        // Wrong input is named before anything runs.
+        backend.failure = nil
+        model.add()
+        model.columns[3].name = " "
+        await model.commit()
+        #expect(model.problem == "A column needs a name.")
+        #expect(backend.applied.isEmpty)
+    }
+
+    @Test("Reading again is refused while changes wait; search narrows the list; a view is read only")
+    func rest() async {
+        let (model, backend) = await loaded()
+        model.columns[2].comment = "x"
+        await model.reload()
+        #expect(model.problem?.contains("Commit or discard") == true)
+        model.search = "NO"
+        #expect(model.visibleColumns.map(\.name) == ["note"])
+        let view = StructureModel(table: "v", schema: nil, backend: backend, readOnlyReason: "no")
+        await view.load()
+        view.add()
+        #expect(view.columns.count == 3)
+        #expect(!view.isEditable)
+    }
+}

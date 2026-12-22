@@ -26,6 +26,10 @@ public final class TableGridModel {
 
     public var selectedRows = IndexSet()
 
+    /// The structure of the same table, when the database lets it be read; shown in place of the rows while `showsStructure` is on.
+    public var structure: StructureModel?
+    public var showsStructure = false
+
     // Changes that wait for Commit.
     /// New values of cells of the rows on screen: row, then column.
     public private(set) var changedCells: [Int: [Int: GridValue]] = [:]
@@ -162,6 +166,13 @@ public final class TableGridModel {
     }
 
     /// Reads the page again, and counts the rows again.
+    /// Reads the rows again after the table's columns were changed.
+    public func reloadAfterStructureChange() async {
+        columnInfo = []
+        countIsStale = true
+        await load()
+    }
+
     public func reload() async {
         guard !blockedByChanges() else { return }
         countIsStale = true

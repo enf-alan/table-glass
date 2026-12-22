@@ -257,7 +257,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.addRow(_:)):
             // ⌘I adds a row in a table and lays out the SQL in an editor.
-            item.title = model.currentQuery != nil ? "Beautify" : "Add Row"
+            item.title = model.currentQuery != nil ? "Beautify" : model.currentStructure.map { $0.section == .columns ? "Add Column" : "Add Index" } ?? "Add Row"
         case #selector(NSResponder.performTextFinderAction(_:)):
             return item.tag == NSTextFinder.Action.showFindInterface.rawValue && model.currentGrid?.columns.isEmpty == false
         default:
@@ -266,18 +266,27 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         return isAvailable(action)
     }
 
+    /// Whether what is in front (the rows or the structure of the table) has changes that wait for Commit.
+    private var pendingInFront: Bool {
+        if let structure = model.currentStructure { return structure.hasChanges }
+        return model.currentGrid?.hasChanges == true
+    }
+
     private func isAvailable(_ action: Selector) -> Bool {
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
-            return model.currentGrid?.hasChanges == true || model.currentQuery != nil
+            return pendingInFront || model.currentQuery != nil
         case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
-            return model.currentGrid?.hasChanges == true
+            return pendingInFront
+        case #selector(AppCommands.showTableData(_:)), #selector(AppCommands.showTableStructure(_:)):
+            return model.currentGrid?.structure != nil
         case #selector(AppCommands.saveAs(_:)):
             return model.currentQuery != nil
         case #selector(AppCommands.addRow(_:)):
+            if let structure = model.currentStructure { return structure.isEditable }
             return model.currentGrid?.isEditable == true || model.currentQuery != nil
         case #selector(AppCommands.beautifyQuery(_:)), #selector(AppCommands.uglifyQuery(_:)),
              #selector(AppCommands.toggleLineComment(_:)), #selector(AppCommands.toggleBlockComment(_:)):
@@ -287,11 +296,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.decreaseFontSize(_:)):
             return EditorSettings.shared.canDecrease
         case #selector(AppCommands.duplicateRows(_:)):
-            return model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
+            return model.currentStructure == nil && model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
         case #selector(AppCommands.runCurrentQuery(_:)), #selector(AppCommands.runAllQueries(_:)):
             return model.selectedTab?.kind == .query && model.currentQuery?.isRunning == false
         case #selector(AppCommands.toggleFilterBar(_:)):
-            return model.currentGrid?.columns.isEmpty == false
+            return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
             return model.currentGrid != nil
         case #selector(AppCommands.reloadWorkspace(_:)):
@@ -415,26 +424,43 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         guard let grid = model.currentGrid else { return }
         // A cell still being edited is finished first, so its text is part of the commit.
         window?.makeFirstResponder(nil)
-        Task { await grid.commitChanges() }
+        if let structure = model.currentStructure {
+            Task { await structure.commit() }
+        } else {
+            Task { await grid.commitChanges() }
+        }
     }
 
     @objc func discardChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
-        model.currentGrid?.discardChanges()
+        if let structure = model.currentStructure {
+            structure.discard()
+        } else {
+            model.currentGrid?.discardChanges()
+        }
     }
 
     @objc func previewChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
-        model.currentGrid?.previewChanges()
+        if let structure = model.currentStructure {
+            structure.showPreview()
+        } else {
+            model.currentGrid?.previewChanges()
+        }
     }
 
     @objc func addRow(_ sender: Any?) {
         if let query = model.currentQuery {
             query.perform(.beautify)
+        } else if let structure = model.currentStructure {
+            structure.add()
         } else {
             model.currentGrid?.addRow()
         }
     }
+
+    @objc func showTableData(_ sender: Any?) { model.showStructure(false) }
+    @objc func showTableStructure(_ sender: Any?) { model.showStructure(true) }
 
     @objc func beautifyQuery(_ sender: Any?) { model.currentQuery?.perform(.beautify) }
     @objc func uglifyQuery(_ sender: Any?) { model.currentQuery?.perform(.uglify) }
@@ -453,7 +479,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func reloadCurrentTab(_ sender: Any?) {
         guard let grid = model.currentGrid else { return }
-        Task { await grid.reload() }
+        if let structure = model.currentStructure {
+            Task { await structure.reload() }
+        } else {
+            Task { await grid.reload() }
+        }
     }
 
     @objc func reconnect(_ sender: Any?) {

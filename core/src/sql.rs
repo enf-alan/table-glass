@@ -9,6 +9,7 @@ use crate::config::ConnectionConfig;
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{self, Dialect, Statement};
+use crate::structure::{self, StructureChange};
 use crate::tunnel::Tunnel;
 use crate::types::{
     ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
@@ -194,6 +195,60 @@ impl SqlConnection {
         self.apply(edits, false).await
     }
 
+    /// The statements the structure changes turn into. Nothing is run.
+    pub fn preview_structure(
+        &self,
+        table: TableRef,
+        changes: Vec<StructureChange>,
+    ) -> Result<Vec<String>> {
+        Ok(
+            structure::structure_statements(self.driver.dialect(), &table, &changes)?
+                .into_iter()
+                .map(|s| s + ";")
+                .collect(),
+        )
+    }
+
+    /// Makes the structure changes. On PostgreSQL and SQLite all of them are
+    /// made or none; MySQL keeps the statements that ran before a failure,
+    /// and the error says how many those were.
+    pub async fn apply_structure(
+        &self,
+        table: TableRef,
+        changes: Vec<StructureChange>,
+    ) -> Result<()> {
+        let dialect = self.driver.dialect();
+        let statements = structure::structure_statements(dialect, &table, &changes)?;
+        if statements.is_empty() {
+            return Ok(());
+        }
+        let in_transaction = dialect != Dialect::Mysql;
+        if in_transaction {
+            self.run_one("BEGIN").await?;
+        }
+        for (index, statement) in statements.iter().enumerate() {
+            if let Err(error) = self.run_one(statement).await {
+                if in_transaction {
+                    let _ = self.run_one("ROLLBACK").await;
+                    return Err(error);
+                }
+                return Err(if index == 0 {
+                    error
+                } else {
+                    CoreError::database(format!(
+                        "{} The first {index} of {} statements were already run; MySQL cannot take them back.",
+                        error.message(),
+                        statements.len()
+                    ))
+                });
+            }
+        }
+        if in_transaction {
+            self.run_one("COMMIT").await?;
+        }
+        Ok(())
+    }
+
     /// Closes the connection. The object cannot be used afterwards.
     pub async fn disconnect(&self) {
         self.driver.close().await;
@@ -201,6 +256,14 @@ impl SqlConnection {
 }
 
 impl SqlConnection {
+    /// Runs one statement and gives its failure as an error.
+    async fn run_one(&self, sql: &str) -> Result<()> {
+        match self.driver.run(sql, Some(1)).await.failure {
+            Some(failure) => Err(CoreError::database(failure.message)),
+            None => Ok(()),
+        }
+    }
+
     async fn apply(&self, edits: EditSet, commit: bool) -> Result<ApplyResult> {
         let started = Instant::now();
         let statements = sqlgen::edit_statements(self.driver.dialect(), &edits)?;

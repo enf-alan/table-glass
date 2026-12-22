@@ -24,6 +24,7 @@ mod split;
 mod sql;
 pub mod sqlgen;
 mod sqlite;
+mod structure;
 mod tls;
 mod tunnel;
 mod types;
@@ -43,6 +44,7 @@ pub use mongo::{
 };
 pub use split::split_statements;
 pub use sql::{SqlConnection, connect_sql};
+pub use structure::{ColumnSpec, IndexSpec, StructureChange};
 pub use types::*;
 
 /// Tries a configuration: connects, asks the server who it is, disconnects.

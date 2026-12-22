@@ -739,3 +739,9 @@ async fn a_failed_statement_leaves_the_earlier_ones_done() {
     assert_eq!(results.len(), 2);
     assert_eq!(results[1].rows[0][0], int(42));
 }
+
+#[tokio::test]
+async fn structure_changes() {
+    let Some(f) = ready().await else { return };
+    check_structure(&f).await;
+}

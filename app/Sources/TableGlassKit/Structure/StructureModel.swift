@@ -1,0 +1,350 @@
+import Foundation
+import Observation
+
+/// The structure of one table: its columns and indexes, and the changes to them that wait for Commit.
+@MainActor
+@Observable
+public final class StructureModel {
+    public enum Section: Hashable, Sendable { case columns, indexes }
+    public enum RowState: String, Sendable { case same, changed, new, deleted }
+
+    /// A column line. `original` is the column as it is in the database; `nil` for a new one.
+    @MainActor
+    @Observable
+    public final class ColumnRow: Identifiable {
+        public let id = UUID()
+        public let original: StructureColumn?
+        public var name: String { didSet { owner?.rowChanged() } }
+        public var dataType: String { didSet { owner?.rowChanged() } }
+        public var isNullable: Bool { didSet { owner?.rowChanged() } }
+        /// Empty means no default.
+        public var defaultText: String { didSet { owner?.rowChanged() } }
+        public var comment: String { didSet { owner?.rowChanged() } }
+        public var isDeleted = false { didSet { owner?.rowChanged() } }
+        @ObservationIgnored weak var owner: StructureModel?
+
+        init(original: StructureColumn?, draft: StructureColumn) {
+            self.original = original
+            name = draft.name
+            dataType = draft.dataType
+            isNullable = draft.isNullable
+            defaultText = draft.defaultValue ?? ""
+            comment = draft.comment ?? ""
+        }
+
+        /// The column as the line says it now.
+        public var current: StructureColumn {
+            var column = original ?? StructureColumn(name: "", dataType: "")
+            column.name = name.trimmingCharacters(in: .whitespaces)
+            column.dataType = dataType.trimmingCharacters(in: .whitespaces)
+            column.isNullable = isNullable
+            // An untouched default stays exactly as the database gave it (also an empty text).
+            column.defaultValue = defaultText == (original?.defaultValue ?? "") ? original?.defaultValue : defaultText.isEmpty ? nil : defaultText
+            column.comment = comment.isEmpty ? nil : comment
+            return column
+        }
+
+        public var state: RowState {
+            guard let original else { return .new }
+            if isDeleted { return .deleted }
+            var before = original
+            before.comment = before.comment?.isEmpty == true ? nil : before.comment
+            return current == before ? .same : .changed
+        }
+    }
+
+    @MainActor
+    @Observable
+    public final class IndexRow: Identifiable {
+        public let id = UUID()
+        public let original: StructureIndex?
+        public var name: String { didSet { owner?.rowChanged() } }
+        /// The columns, with commas between them.
+        public var columnsText: String { didSet { owner?.rowChanged() } }
+        public var isUnique: Bool { didSet { owner?.rowChanged() } }
+        public var isDeleted = false { didSet { owner?.rowChanged() } }
+        @ObservationIgnored weak var owner: StructureModel?
+
+        init(original: StructureIndex?, draft: StructureIndex) {
+            self.original = original
+            name = draft.name
+            columnsText = draft.columns.joined(separator: ", ")
+            isUnique = draft.isUnique
+        }
+
+        /// The index of the primary key is changed with the key, not here.
+        public var isPrimary: Bool { original?.isPrimary == true }
+
+        public var current: StructureIndex {
+            var index = original ?? StructureIndex(name: "", columns: [])
+            index.name = name.trimmingCharacters(in: .whitespaces)
+            index.columns = columnsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            index.isUnique = isUnique
+            return index
+        }
+
+        public var state: RowState {
+            guard let original else { return .new }
+            if isDeleted { return .deleted }
+            return current == original ? .same : .changed
+        }
+    }
+
+    public private(set) var table: String
+    public let schema: String?
+    /// Why the structure cannot be changed (a view); `nil` when it can.
+    public let readOnlyReason: String?
+    @ObservationIgnored private let backend: StructureEditing
+
+    public var section = Section.columns
+    public private(set) var columns: [ColumnRow] = []
+    public private(set) var indexes: [IndexRow] = []
+    /// The table's name as typed in the field at the top.
+    public var tableName: String { didSet { rowChanged() } }
+    public var search = ""
+    public private(set) var isLoading = false
+    public private(set) var isFirstLoad = true
+    public private(set) var isCommitting = false
+    /// Why the structure could not be read.
+    public private(set) var error: String?
+    /// Why a change could not be previewed or committed.
+    public var problem: String?
+    /// The statements Commit would run, while the preview is shown.
+    public var preview: [String]?
+
+    /// Told when changes start or stop waiting for Commit.
+    @ObservationIgnored public var onPendingChanged: ((Bool) -> Void)?
+    /// Told after a commit, with the table's new name when it was renamed.
+    @ObservationIgnored public var onCommitted: ((String?) -> Void)?
+    @ObservationIgnored private var wasPending = false
+    @ObservationIgnored private var attempt = 0
+
+    public init(table: String, schema: String?, backend: StructureEditing, readOnlyReason: String? = nil) {
+        self.table = table
+        self.schema = schema
+        self.backend = backend
+        self.readOnlyReason = readOnlyReason
+        tableName = table
+    }
+
+    public var isEditable: Bool { readOnlyReason == nil && !isFirstLoad && error == nil }
+    public var dataTypes: [String] { backend.dataTypes }
+    public var hasColumnComments: Bool { backend.hasColumnComments }
+
+    public var visibleColumns: [ColumnRow] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty ? columns : columns.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    public var visibleIndexes: [IndexRow] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty ? indexes : indexes.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    // MARK: Reading
+
+    public func load() async {
+        attempt += 1
+        let mine = attempt
+        isLoading = true
+        defer { if mine == attempt { isLoading = false } }
+        do {
+            let definition = try await backend.definition(table: table, schema: schema)
+            guard mine == attempt else { return }
+            columns = definition.columns.map { row(for: $0, original: $0) }
+            indexes = definition.indexes.map { row(for: $0, original: $0) }
+            tableName = table
+            error = nil
+        } catch {
+            guard mine == attempt else { return }
+            self.error = error.localizedDescription
+        }
+        isFirstLoad = false
+        rowChanged()
+    }
+
+    /// Reads the structure again. Changes that wait are kept safe: it asks to commit or discard them first.
+    public func reload() async {
+        if hasChanges {
+            problem = "Commit or discard the changes before reading the structure again."
+            return
+        }
+        problem = nil
+        await load()
+    }
+
+    private func row(for column: StructureColumn, original: StructureColumn?) -> ColumnRow {
+        let row = ColumnRow(original: original, draft: column)
+        row.owner = self
+        return row
+    }
+
+    private func row(for index: StructureIndex, original: StructureIndex?) -> IndexRow {
+        let row = IndexRow(original: original, draft: index)
+        row.owner = self
+        return row
+    }
+
+    // MARK: Changing
+
+    fileprivate func rowChanged() {
+        let pending = hasChanges
+        if pending != wasPending {
+            wasPending = pending
+            onPendingChanged?(pending)
+        }
+    }
+
+    public var changeCount: Int {
+        columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
+    }
+
+    public var hasChanges: Bool { changeCount > 0 }
+
+    private var isRenamed: Bool {
+        !isFirstLoad && tableName.trimmingCharacters(in: .whitespaces) != table
+    }
+
+    /// Adds a line to the list on screen: a column or an index.
+    public func add() {
+        guard isEditable else { return }
+        problem = nil
+        search = ""
+        switch section {
+        case .columns:
+            columns.append(row(for: StructureColumn(name: freeName("new_column", among: columns.map(\.name)), dataType: dataTypes.first ?? ""), original: nil))
+        case .indexes:
+            indexes.append(row(for: StructureIndex(name: freeName("\(table)_index", among: indexes.map(\.name)), columns: []), original: nil))
+        }
+        rowChanged()
+    }
+
+    private func freeName(_ base: String, among taken: [String]) -> String {
+        guard taken.contains(base) else { return base }
+        var number = 2
+        while taken.contains("\(base)_\(number)") { number += 1 }
+        return "\(base)_\(number)"
+    }
+
+    public func duplicate(_ row: ColumnRow) {
+        guard isEditable else { return }
+        var copy = row.current
+        copy.name = freeName(copy.name.isEmpty ? "new_column" : copy.name + "_copy", among: columns.map(\.name))
+        // The copy is an ordinary column: the key and the counter stay with the first one.
+        copy.isPrimaryKey = false
+        copy.isAutoIncrement = false
+        copy.reference = nil
+        let made = self.row(for: copy, original: nil)
+        columns.insert(made, at: (columns.firstIndex { $0.id == row.id } ?? columns.count - 1) + 1)
+        rowChanged()
+    }
+
+    public func duplicate(_ row: IndexRow) {
+        guard isEditable, !row.isPrimary else { return }
+        var copy = row.current
+        copy.name = freeName(copy.name.isEmpty ? "\(table)_index" : copy.name + "_copy", among: indexes.map(\.name))
+        let made = self.row(for: copy, original: nil)
+        indexes.insert(made, at: (indexes.firstIndex { $0.id == row.id } ?? indexes.count - 1) + 1)
+        rowChanged()
+    }
+
+    /// A new line goes away at once; a column or index of the database is marked and dropped by Commit.
+    public func delete(_ row: ColumnRow) {
+        guard isEditable else { return }
+        if row.original == nil {
+            columns.removeAll { $0.id == row.id }
+            rowChanged()
+        } else {
+            row.isDeleted = true
+        }
+    }
+
+    public func delete(_ row: IndexRow) {
+        guard isEditable else { return }
+        if row.isPrimary {
+            problem = "The index of the primary key cannot be deleted here."
+        } else if row.original == nil {
+            indexes.removeAll { $0.id == row.id }
+            rowChanged()
+        } else {
+            row.isDeleted = true
+        }
+    }
+
+    public func restore(_ row: ColumnRow) { row.isDeleted = false }
+    public func restore(_ row: IndexRow) { row.isDeleted = false }
+
+    public func discard() {
+        problem = nil
+        columns = columns.compactMap { $0.original.map { row(for: $0, original: $0) } }
+        indexes = indexes.compactMap { $0.original.map { row(for: $0, original: $0) } }
+        tableName = table
+        rowChanged()
+    }
+
+    /// The changes in the order they are made: indexes that go, columns, indexes that come, the new name.
+    public func edits() -> [StructureEdit] {
+        var out: [StructureEdit] = []
+        for row in indexes where row.state == .deleted {
+            out.append(.dropIndex(row.original?.name ?? row.name))
+        }
+        for row in columns where row.state == .changed {
+            if let original = row.original { out.append(.changeColumn(from: original, to: row.current)) }
+        }
+        for row in columns where row.state == .new {
+            out.append(.addColumn(row.current))
+        }
+        for row in columns where row.state == .deleted {
+            out.append(.dropColumn(row.original?.name ?? row.name))
+        }
+        for row in indexes {
+            switch row.state {
+            case .changed:
+                if let original = row.original { out.append(.changeIndex(from: original, to: row.current)) }
+            case .new:
+                out.append(.addIndex(row.current))
+            case .same, .deleted:
+                break
+            }
+        }
+        if isRenamed {
+            out.append(.renameTable(tableName.trimmingCharacters(in: .whitespaces)))
+        }
+        return out
+    }
+
+    public func showPreview() {
+        guard hasChanges else { return }
+        do {
+            preview = try backend.previewStructure(table: table, schema: schema, edits: edits())
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    public func commit() async {
+        guard hasChanges, !isCommitting else { return }
+        let edits = edits()
+        do {
+            // Written out first, so wrong input is named before anything runs.
+            _ = try backend.previewStructure(table: table, schema: schema, edits: edits)
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+        isCommitting = true
+        defer { isCommitting = false }
+        do {
+            try await backend.applyStructure(table: table, schema: schema, edits: edits)
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+        problem = nil
+        let newName = isRenamed ? tableName.trimmingCharacters(in: .whitespaces) : nil
+        if let newName { table = newName }
+        await load()
+        onCommitted?(newName)
+    }
+}

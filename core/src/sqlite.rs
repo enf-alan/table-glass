@@ -207,6 +207,7 @@ fn structure(conn: &Connection, table: &TableRef) -> rusqlite::Result<TableStruc
                 is_primary_key: r.get::<_, i64>(4)? > 0,
                 is_auto_increment: false,
                 comment: None,
+                extra: None,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

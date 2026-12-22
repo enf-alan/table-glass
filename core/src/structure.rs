@@ -1,0 +1,654 @@
+//! Changes to the structure of a table, written as the statements that make them.
+
+use crate::error::{CoreError, Result};
+use crate::sqlgen::{Dialect, quote_ident, quote_table};
+use crate::types::{ColumnInfo, TableRef};
+
+/// A column as the structure view edits it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ColumnSpec {
+    pub name: String,
+    /// The type as it is written in SQL ("varchar(255)").
+    pub data_type: String,
+    pub nullable: bool,
+    /// The default: a number, a text or an expression. `None` for no default.
+    pub default_value: Option<String>,
+    pub comment: Option<String>,
+    pub is_auto_increment: bool,
+    /// What else MySQL says about the column ("on update CURRENT_TIMESTAMP").
+    pub extra: Option<String>,
+}
+
+impl From<&ColumnInfo> for ColumnSpec {
+    fn from(c: &ColumnInfo) -> Self {
+        ColumnSpec {
+            name: c.name.clone(),
+            data_type: c.data_type.clone(),
+            nullable: c.nullable,
+            default_value: c.default_value.clone(),
+            comment: c.comment.clone(),
+            is_auto_increment: c.is_auto_increment,
+            extra: c.extra.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IndexSpec {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub is_unique: bool,
+}
+
+/// One change to a table. They are written in the order given, except that
+/// the new name of the table comes last.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum StructureChange {
+    AddColumn {
+        column: ColumnSpec,
+    },
+    /// `from` is the column as it is now.
+    ChangeColumn {
+        from: ColumnSpec,
+        to: ColumnSpec,
+    },
+    DropColumn {
+        name: String,
+    },
+    AddIndex {
+        index: IndexSpec,
+    },
+    ChangeIndex {
+        from: IndexSpec,
+        to: IndexSpec,
+    },
+    DropIndex {
+        name: String,
+    },
+    RenameTable {
+        name: String,
+    },
+}
+
+fn quote_text(dialect: Dialect, text: &str) -> String {
+    let mut out = String::from("'");
+    for c in text.chars() {
+        match (dialect, c) {
+            (_, '\'') => out.push_str("''"),
+            (Dialect::Mysql, '\\') => out.push_str("\\\\"),
+            (_, c) => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+const DEFAULT_WORDS: &[&str] = &[
+    "null",
+    "true",
+    "false",
+    "current_timestamp",
+    "current_date",
+    "current_time",
+    "current_user",
+    "localtime",
+    "localtimestamp",
+];
+
+/// The default as SQL. A number, a quoted text, a known word or anything with
+/// brackets or a cast is taken as written; any other text becomes a string.
+pub fn default_sql(dialect: Dialect, text: &str) -> String {
+    let t = text.trim();
+    let lower = t.to_ascii_lowercase();
+    let as_written = (!t.is_empty() && t.parse::<f64>().is_ok())
+        || t.starts_with('\'')
+        || t.contains('(')
+        || t.contains("::")
+        || DEFAULT_WORDS.contains(&lower.as_str())
+        || (lower.len() > 2 && (lower.starts_with("b'") || lower.starts_with("x'")));
+    if as_written {
+        t.to_string()
+    } else {
+        quote_text(dialect, text)
+    }
+}
+
+fn check_column(dialect: Dialect, column: &ColumnSpec) -> Result<()> {
+    if column.name.trim().is_empty() {
+        return Err(CoreError::invalid("A column needs a name."));
+    }
+    if column.data_type.trim().is_empty() && dialect != Dialect::Sqlite {
+        return Err(CoreError::invalid(format!(
+            "The column \"{}\" needs a data type.",
+            column.name
+        )));
+    }
+    Ok(())
+}
+
+fn check_index(index: &IndexSpec) -> Result<()> {
+    if index.name.trim().is_empty() {
+        return Err(CoreError::invalid("An index needs a name."));
+    }
+    if index.columns.is_empty() {
+        return Err(CoreError::invalid(format!(
+            "The index \"{}\" needs at least one column.",
+            index.name
+        )));
+    }
+    Ok(())
+}
+
+/// A column the way `CREATE TABLE` and `ADD COLUMN` write it.
+fn column_definition(dialect: Dialect, c: &ColumnSpec) -> String {
+    let mut out = quote_ident(dialect, c.name.trim());
+    if !c.data_type.trim().is_empty() {
+        out.push(' ');
+        out.push_str(c.data_type.trim());
+    }
+    match (dialect, c.nullable) {
+        (_, false) => out.push_str(" NOT NULL"),
+        // MySQL makes some types NOT NULL unless told otherwise.
+        (Dialect::Mysql, true) => out.push_str(" NULL"),
+        _ => {}
+    }
+    if let Some(default) = &c.default_value {
+        out.push_str(" DEFAULT ");
+        out.push_str(&default_sql(dialect, default));
+    }
+    if dialect == Dialect::Mysql {
+        if c.is_auto_increment {
+            out.push_str(" AUTO_INCREMENT");
+        }
+        if let Some(extra) = c.extra.as_deref().filter(|e| !e.trim().is_empty()) {
+            out.push(' ');
+            out.push_str(extra.trim());
+        }
+        if let Some(comment) = c.comment.as_deref().filter(|t| !t.is_empty()) {
+            out.push_str(" COMMENT ");
+            out.push_str(&quote_text(dialect, comment));
+        }
+    }
+    out
+}
+
+fn comment_statement(dialect: Dialect, table: &str, column: &str, comment: Option<&str>) -> String {
+    format!(
+        "COMMENT ON COLUMN {table}.{} IS {}",
+        quote_ident(dialect, column),
+        match comment.filter(|t| !t.is_empty()) {
+            Some(text) => quote_text(dialect, text),
+            None => "NULL".to_string(),
+        }
+    )
+}
+
+fn create_index(dialect: Dialect, table: &TableRef, index: &IndexSpec) -> String {
+    // SQLite names the schema on the index and takes the table without one.
+    let (name, on) = match dialect {
+        Dialect::Sqlite => (
+            quote_table(
+                dialect,
+                &TableRef {
+                    schema: table.schema.clone(),
+                    name: index.name.trim().to_string(),
+                },
+            ),
+            quote_ident(dialect, &table.name),
+        ),
+        _ => (
+            quote_ident(dialect, index.name.trim()),
+            quote_table(dialect, table),
+        ),
+    };
+    format!(
+        "CREATE {}INDEX {name} ON {on} ({})",
+        if index.is_unique { "UNIQUE " } else { "" },
+        index
+            .columns
+            .iter()
+            .map(|c| quote_ident(dialect, c))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn drop_index(dialect: Dialect, table: &TableRef, name: &str) -> String {
+    match dialect {
+        Dialect::Mysql => format!(
+            "DROP INDEX {} ON {}",
+            quote_ident(dialect, name),
+            quote_table(dialect, table)
+        ),
+        // The index lives in the schema of its table.
+        Dialect::Postgres | Dialect::Sqlite => format!(
+            "DROP INDEX {}",
+            quote_table(
+                dialect,
+                &TableRef {
+                    schema: table.schema.clone(),
+                    name: name.to_string()
+                }
+            )
+        ),
+    }
+}
+
+fn none_if_empty(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|t| !t.is_empty())
+}
+
+/// The statements that make the changes, without the closing semicolons.
+pub fn structure_statements(
+    dialect: Dialect,
+    table: &TableRef,
+    changes: &[StructureChange],
+) -> Result<Vec<String>> {
+    let t = quote_table(dialect, table);
+    let mut out = Vec::new();
+    let mut rename = None;
+    for change in changes {
+        match change {
+            StructureChange::AddColumn { column } => {
+                check_column(dialect, column)?;
+                out.push(format!(
+                    "ALTER TABLE {t} ADD COLUMN {}",
+                    column_definition(dialect, column)
+                ));
+                if dialect == Dialect::Postgres && none_if_empty(&column.comment).is_some() {
+                    out.push(comment_statement(
+                        dialect,
+                        &t,
+                        column.name.trim(),
+                        column.comment.as_deref(),
+                    ));
+                }
+            }
+            StructureChange::ChangeColumn { from, to } => {
+                check_column(dialect, to)?;
+                let old = quote_ident(dialect, &from.name);
+                let new = quote_ident(dialect, to.name.trim());
+                let renamed = from.name != to.name.trim();
+                let rest_changed = from.data_type.trim() != to.data_type.trim()
+                    || from.nullable != to.nullable
+                    || from.default_value != to.default_value
+                    || none_if_empty(&from.comment) != none_if_empty(&to.comment);
+                match dialect {
+                    Dialect::Mysql => {
+                        if rest_changed {
+                            out.push(format!(
+                                "ALTER TABLE {t} CHANGE COLUMN {old} {}",
+                                column_definition(dialect, to)
+                            ));
+                        } else if renamed {
+                            out.push(format!("ALTER TABLE {t} RENAME COLUMN {old} TO {new}"));
+                        }
+                    }
+                    Dialect::Sqlite => {
+                        if from.data_type.trim() != to.data_type.trim()
+                            || from.nullable != to.nullable
+                            || from.default_value != to.default_value
+                        {
+                            return Err(CoreError::invalid(format!(
+                                "SQLite cannot change the type, the NULL rule or the default of the column \"{}\". Only its name can be changed.",
+                                from.name
+                            )));
+                        }
+                        if renamed {
+                            out.push(format!("ALTER TABLE {t} RENAME COLUMN {old} TO {new}"));
+                        }
+                    }
+                    Dialect::Postgres => {
+                        if renamed {
+                            out.push(format!("ALTER TABLE {t} RENAME COLUMN {old} TO {new}"));
+                        }
+                        if from.data_type.trim() != to.data_type.trim() {
+                            let ty = to.data_type.trim();
+                            out.push(format!(
+                                "ALTER TABLE {t} ALTER COLUMN {new} TYPE {ty} USING {new}::{ty}"
+                            ));
+                        }
+                        if from.default_value != to.default_value {
+                            out.push(match &to.default_value {
+                                Some(d) => format!(
+                                    "ALTER TABLE {t} ALTER COLUMN {new} SET DEFAULT {}",
+                                    default_sql(dialect, d)
+                                ),
+                                None => format!("ALTER TABLE {t} ALTER COLUMN {new} DROP DEFAULT"),
+                            });
+                        }
+                        if from.nullable != to.nullable {
+                            out.push(format!(
+                                "ALTER TABLE {t} ALTER COLUMN {new} {} NOT NULL",
+                                if to.nullable { "DROP" } else { "SET" }
+                            ));
+                        }
+                        if none_if_empty(&from.comment) != none_if_empty(&to.comment) {
+                            out.push(comment_statement(
+                                dialect,
+                                &t,
+                                to.name.trim(),
+                                to.comment.as_deref(),
+                            ));
+                        }
+                    }
+                }
+            }
+            StructureChange::DropColumn { name } => {
+                out.push(format!(
+                    "ALTER TABLE {t} DROP COLUMN {}",
+                    quote_ident(dialect, name)
+                ));
+            }
+            StructureChange::AddIndex { index } => {
+                check_index(index)?;
+                out.push(create_index(dialect, table, index));
+            }
+            StructureChange::ChangeIndex { from, to } => {
+                check_index(to)?;
+                let same_rest = from.columns == to.columns && from.is_unique == to.is_unique;
+                if same_rest && from.name == to.name.trim() {
+                    continue;
+                }
+                match (dialect, same_rest) {
+                    (Dialect::Postgres, true) => out.push(format!(
+                        "ALTER INDEX {} RENAME TO {}",
+                        quote_table(
+                            dialect,
+                            &TableRef {
+                                schema: table.schema.clone(),
+                                name: from.name.clone()
+                            }
+                        ),
+                        quote_ident(dialect, to.name.trim())
+                    )),
+                    (Dialect::Mysql, true) => out.push(format!(
+                        "ALTER TABLE {t} RENAME INDEX {} TO {}",
+                        quote_ident(dialect, &from.name),
+                        quote_ident(dialect, to.name.trim())
+                    )),
+                    _ => {
+                        out.push(drop_index(dialect, table, &from.name));
+                        out.push(create_index(dialect, table, to));
+                    }
+                }
+            }
+            StructureChange::DropIndex { name } => out.push(drop_index(dialect, table, name)),
+            StructureChange::RenameTable { name } => {
+                if name.trim().is_empty() {
+                    return Err(CoreError::invalid("A table needs a name."));
+                }
+                if name.trim() != table.name {
+                    rename = Some(format!(
+                        "ALTER TABLE {t} RENAME TO {}",
+                        quote_ident(dialect, name.trim())
+                    ));
+                }
+            }
+        }
+    }
+    out.extend(rename);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn col(name: &str, ty: &str) -> ColumnSpec {
+        ColumnSpec {
+            name: name.into(),
+            data_type: ty.into(),
+            nullable: true,
+            default_value: None,
+            comment: None,
+            is_auto_increment: false,
+            extra: None,
+        }
+    }
+
+    fn one(dialect: Dialect, change: StructureChange) -> Vec<String> {
+        structure_statements(dialect, &TableRef::new("t"), &[change]).unwrap()
+    }
+
+    #[test]
+    fn defaults_are_quoted_only_when_they_are_plain_text() {
+        let d = Dialect::Postgres;
+        assert_eq!(default_sql(d, "0"), "0");
+        assert_eq!(default_sql(d, "-1.5"), "-1.5");
+        assert_eq!(default_sql(d, "pending"), "'pending'");
+        assert_eq!(default_sql(d, "it's"), "'it''s'");
+        assert_eq!(default_sql(d, "'pending'::text"), "'pending'::text");
+        assert_eq!(default_sql(d, "now()"), "now()");
+        assert_eq!(default_sql(d, "CURRENT_TIMESTAMP"), "CURRENT_TIMESTAMP");
+        assert_eq!(default_sql(d, "NULL"), "NULL");
+        assert_eq!(default_sql(d, ""), "''");
+    }
+
+    #[test]
+    fn add_column() {
+        let mut c = col("note", "varchar(20)");
+        c.nullable = false;
+        c.default_value = Some("new".into());
+        c.comment = Some("a note".into());
+        assert_eq!(
+            one(
+                Dialect::Postgres,
+                StructureChange::AddColumn { column: c.clone() }
+            ),
+            vec![
+                "ALTER TABLE \"t\" ADD COLUMN \"note\" varchar(20) NOT NULL DEFAULT 'new'",
+                "COMMENT ON COLUMN \"t\".\"note\" IS 'a note'"
+            ]
+        );
+        assert_eq!(
+            one(
+                Dialect::Mysql,
+                StructureChange::AddColumn { column: c.clone() }
+            ),
+            vec![
+                "ALTER TABLE `t` ADD COLUMN `note` varchar(20) NOT NULL DEFAULT 'new' COMMENT 'a note'"
+            ]
+        );
+        assert_eq!(
+            one(Dialect::Sqlite, StructureChange::AddColumn { column: c }),
+            vec!["ALTER TABLE \"t\" ADD COLUMN \"note\" varchar(20) NOT NULL DEFAULT 'new'"]
+        );
+    }
+
+    #[test]
+    fn change_column_on_postgres_is_one_statement_per_attribute() {
+        let from = col("a", "integer");
+        let mut to = col("b", "bigint");
+        to.nullable = false;
+        to.default_value = Some("0".into());
+        assert_eq!(
+            one(
+                Dialect::Postgres,
+                StructureChange::ChangeColumn { from, to }
+            ),
+            vec![
+                "ALTER TABLE \"t\" RENAME COLUMN \"a\" TO \"b\"",
+                "ALTER TABLE \"t\" ALTER COLUMN \"b\" TYPE bigint USING \"b\"::bigint",
+                "ALTER TABLE \"t\" ALTER COLUMN \"b\" SET DEFAULT 0",
+                "ALTER TABLE \"t\" ALTER COLUMN \"b\" SET NOT NULL",
+            ]
+        );
+    }
+
+    #[test]
+    fn change_column_on_mysql_keeps_what_was_not_changed() {
+        let mut from = col("updated_at", "timestamp");
+        from.nullable = false;
+        from.default_value = Some("CURRENT_TIMESTAMP".into());
+        from.extra = Some("on update CURRENT_TIMESTAMP".into());
+        let mut to = from.clone();
+        to.name = "changed_at".into();
+        assert_eq!(
+            one(
+                Dialect::Mysql,
+                StructureChange::ChangeColumn {
+                    from: from.clone(),
+                    to: to.clone()
+                }
+            ),
+            vec!["ALTER TABLE `t` RENAME COLUMN `updated_at` TO `changed_at`"]
+        );
+        to.comment = Some("when".into());
+        assert_eq!(
+            one(Dialect::Mysql, StructureChange::ChangeColumn { from, to }),
+            vec![
+                "ALTER TABLE `t` CHANGE COLUMN `updated_at` `changed_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP on update CURRENT_TIMESTAMP COMMENT 'when'"
+            ]
+        );
+    }
+
+    #[test]
+    fn sqlite_renames_but_does_not_retype() {
+        assert_eq!(
+            one(
+                Dialect::Sqlite,
+                StructureChange::ChangeColumn {
+                    from: col("a", "text"),
+                    to: col("b", "text")
+                }
+            ),
+            vec!["ALTER TABLE \"t\" RENAME COLUMN \"a\" TO \"b\""]
+        );
+        let error = structure_statements(
+            Dialect::Sqlite,
+            &TableRef::new("t"),
+            &[StructureChange::ChangeColumn {
+                from: col("a", "text"),
+                to: col("a", "integer"),
+            }],
+        )
+        .unwrap_err();
+        assert!(
+            error.message().contains("SQLite cannot change"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn indexes_and_rename_last() {
+        let index = IndexSpec {
+            name: "t_a".into(),
+            columns: vec!["a".into(), "b".into()],
+            is_unique: true,
+        };
+        let table = TableRef::in_schema("app", "t");
+        let made = structure_statements(
+            Dialect::Postgres,
+            &table,
+            &[
+                StructureChange::RenameTable { name: "t2".into() },
+                StructureChange::AddIndex {
+                    index: index.clone(),
+                },
+                StructureChange::DropIndex { name: "old".into() },
+                StructureChange::DropColumn { name: "x".into() },
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            made,
+            vec![
+                "CREATE UNIQUE INDEX \"t_a\" ON \"app\".\"t\" (\"a\", \"b\")",
+                "DROP INDEX \"app\".\"old\"",
+                "ALTER TABLE \"app\".\"t\" DROP COLUMN \"x\"",
+                "ALTER TABLE \"app\".\"t\" RENAME TO \"t2\"",
+            ]
+        );
+        let mut renamed = index.clone();
+        renamed.name = "t_ab".into();
+        assert_eq!(
+            one(
+                Dialect::Mysql,
+                StructureChange::ChangeIndex {
+                    from: index.clone(),
+                    to: renamed.clone()
+                }
+            ),
+            vec!["ALTER TABLE `t` RENAME INDEX `t_a` TO `t_ab`"]
+        );
+        renamed.is_unique = false;
+        assert_eq!(
+            one(
+                Dialect::Mysql,
+                StructureChange::ChangeIndex {
+                    from: index,
+                    to: renamed
+                }
+            ),
+            vec![
+                "DROP INDEX `t_a` ON `t`",
+                "CREATE INDEX `t_ab` ON `t` (`a`, `b`)"
+            ]
+        );
+    }
+
+    #[test]
+    fn sqlite_puts_the_schema_on_the_index() {
+        let index = IndexSpec {
+            name: "t_a".into(),
+            columns: vec!["a".into()],
+            is_unique: false,
+        };
+        let made = structure_statements(
+            Dialect::Sqlite,
+            &TableRef::in_schema("main", "t"),
+            &[
+                StructureChange::AddIndex {
+                    index: index.clone(),
+                },
+                StructureChange::DropIndex { name: "t_a".into() },
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            made,
+            vec![
+                "CREATE INDEX \"main\".\"t_a\" ON \"t\" (\"a\")",
+                "DROP INDEX \"main\".\"t_a\""
+            ]
+        );
+    }
+
+    #[test]
+    fn wrong_input_is_named() {
+        let table = TableRef::new("t");
+        for (change, text) in [
+            (
+                StructureChange::AddColumn {
+                    column: col(" ", "int"),
+                },
+                "needs a name",
+            ),
+            (
+                StructureChange::AddColumn {
+                    column: col("a", ""),
+                },
+                "needs a data type",
+            ),
+            (
+                StructureChange::AddIndex {
+                    index: IndexSpec {
+                        name: "i".into(),
+                        columns: vec![],
+                        is_unique: false,
+                    },
+                },
+                "at least one column",
+            ),
+            (
+                StructureChange::RenameTable { name: "".into() },
+                "table needs a name",
+            ),
+        ] {
+            let error = structure_statements(Dialect::Postgres, &table, &[change]).unwrap_err();
+            assert!(error.message().contains(text), "{}", error.message());
+        }
+    }
+}
