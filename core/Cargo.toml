@@ -11,7 +11,23 @@ name = "tableglass_core"
 crate-type = ["lib", "staticlib"]
 
 [dependencies]
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 uniffi = { version = "0.33", features = ["tokio"] }
+async-trait = "0.1"
+bytes = "1"
+fallible-iterator = "0.3"
+futures-util = "0.3"
+# No "dns-resolver": it is only for mongodb+srv addresses and needs the
+# SystemConfiguration framework at link time.
+mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
+# "minimal-rust": zlib in Rust, so the app does not have to link the system's.
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
+native-tls = "0.2"
+postgres-native-tls = "0.5"
+redis = { version = "1", default-features = false, features = ["tokio-comp", "tokio-native-tls-comp"] }
+russh = "0.66"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio-postgres = "0.7"
+url = "2"

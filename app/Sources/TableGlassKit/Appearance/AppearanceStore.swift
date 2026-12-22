@@ -8,6 +8,24 @@ public final class AppearanceStore {
     private enum Key {
         static let opacity = "appearance.window.opacity"
         static let blur = "appearance.window.blur"
+        static let lightStyle = "appearance.style.light"
+        static let darkStyle = "appearance.style.dark"
+    }
+
+    /// The style of windows that have no style of their own, in light appearance.
+    public var lightStyle: AppStyle {
+        didSet {
+            guard lightStyle != oldValue else { return }
+            defaults.set(lightStyle.id, forKey: Key.lightStyle)
+        }
+    }
+
+    /// The same, in dark appearance.
+    public var darkStyle: AppStyle {
+        didSet {
+            guard darkStyle != oldValue else { return }
+            defaults.set(darkStyle.id, forKey: Key.darkStyle)
+        }
     }
 
     public var appearance: WindowAppearance {
@@ -28,6 +46,27 @@ public final class AppearanceStore {
             opacity: opacity ?? WindowAppearance.standard.opacity,
             blur: blur ?? WindowAppearance.standard.blur
         )
+        let light = AppStyle.named(defaults.string(forKey: Key.lightStyle))
+        let dark = AppStyle.named(defaults.string(forKey: Key.darkStyle))
+        lightStyle = light.flatMap { $0.isDark ? nil : $0 } ?? AppStyle.standardLight
+        darkStyle = dark.flatMap { $0.isDark ? $0 : nil } ?? AppStyle.standardDark
+    }
+
+    /// The style for a window: the connection's own choice, else the default.
+    public func style(for look: ConnectionLook?, dark: Bool) -> AppStyle {
+        let own = AppStyle.named(dark ? look?.darkStyle : look?.lightStyle)
+        if let own, own.isDark == dark {
+            return own
+        }
+        return dark ? darkStyle : lightStyle
+    }
+
+    /// Opacity and blur for a window: the connection's own values, else the defaults.
+    public func windowAppearance(for look: ConnectionLook?) -> WindowAppearance {
+        WindowAppearance(
+            opacity: look?.opacity ?? appearance.opacity,
+            blur: look?.blur ?? appearance.blur
+        )
     }
 
     /// The saved number, or `nil` when nothing usable is saved.
@@ -44,5 +83,7 @@ public final class AppearanceStore {
 
     public func resetToStandard() {
         appearance = .standard
+        lightStyle = AppStyle.standardLight
+        darkStyle = AppStyle.standardDark
     }
 }

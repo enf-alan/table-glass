@@ -13,3 +13,8 @@ repository = "https://github.com/enf-alan/table-glass"
 lto = "thin"
 codegen-units = 4
 strip = "debuginfo"
+
+# tokio-postgres asks `whoami` for the logged-in user's name. The real crate
+# would make the app link the SystemConfiguration framework; ours does not.
+[patch.crates-io]
+whoami = { path = "core/vendor/whoami" }

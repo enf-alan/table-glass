@@ -1,0 +1,366 @@
+import AppKit
+import SwiftUI
+
+/// The main window of one open connection.
+@MainActor
+final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+    let model: WorkspaceModel
+    private let appearanceStore: AppearanceStore
+    private var appearanceObservation: NSKeyValueObservation?
+    private var infoPopover: NSPopover?
+
+    /// Called when the window has closed, so that its owner can let go of it.
+    var onClose: (WorkspaceWindowController) -> Void = { _ in }
+    /// Opens the connection form for this window's connection.
+    var onEditConnection: (UUID) -> Void = { _ in }
+    /// The colour of a tag, by its name.
+    var tagColor: (String) -> HexColor? = { _ in nil }
+
+    init(model: WorkspaceModel, appearanceStore: AppearanceStore) {
+        self.model = model
+        self.appearanceStore = appearanceStore
+
+        let window = WorkspaceWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 680),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = model.connection.title
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unified
+        window.prepareForGlass()
+        // The window is moved by its toolbar. Dragging in the content must stay free
+        // for selecting text and rows.
+        window.isMovableByWindowBackground = false
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 760, height: 440)
+        window.contentView = NSHostingView(rootView: WorkspaceView(model: model, appearance: appearanceStore))
+        window.center()
+        window.setFrameAutosaveName("WorkspaceWindow")
+        window.tabbingMode = .disallowed
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "debug.floatingWindows") {
+            window.level = .floating
+        }
+        #endif
+
+        super.init(window: window)
+        window.delegate = self
+
+        let toolbar = NSToolbar(identifier: "WorkspaceToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = true
+        toolbar.autosavesConfiguration = true
+        toolbar.centeredItemIdentifiers = [Item.status]
+        window.toolbar = toolbar
+
+        followAppearance()
+        followTitle()
+        appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.applyAppearance() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged(_:)),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("WorkspaceWindowController is created in code")
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        infoPopover?.close()
+        let model = model
+        Task { await model.disconnect() }
+        onClose(self)
+    }
+
+    // MARK: Look
+
+    @objc private func displayOptionsChanged(_ notification: Notification) {
+        applyAppearance()
+    }
+
+    private var isDark: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    /// The style of this connection's windows in the appearance that is on now.
+    var style: AppStyle {
+        appearanceStore.style(for: model.connection.look, dark: isDark)
+    }
+
+    private func applyAppearance() {
+        window?.apply(appearanceStore.windowAppearance(for: model.connection.look), tint: style.background.nsColor)
+    }
+
+    private func followAppearance() {
+        withObservationTracking {
+            applyAppearance()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followAppearance() }
+        }
+    }
+
+    private func followTitle() {
+        withObservationTracking {
+            window?.title = model.connection.title
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followTitle() }
+        }
+    }
+
+    // MARK: Toolbar
+
+    private enum Item {
+        static let left = NSToolbarItem.Identifier("left")
+        static let connection = NSToolbarItem.Identifier("connection")
+        static let commit = NSToolbarItem.Identifier("commit")
+        static let safeMode = NSToolbarItem.Identifier("safeMode")
+        static let status = NSToolbarItem.Identifier("status")
+        static let database = NSToolbarItem.Identifier("database")
+        static let sql = NSToolbarItem.Identifier("sql")
+        static let reload = NSToolbarItem.Identifier("reload")
+        static let metrics = NSToolbarItem.Identifier("metrics")
+        static let command = NSToolbarItem.Identifier("command")
+        static let panels = NSToolbarItem.Identifier("panels")
+        static let notifications = NSToolbarItem.Identifier("notifications")
+        static let user = NSToolbarItem.Identifier("user")
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            Item.left, Item.connection, Item.commit, Item.safeMode,
+            .flexibleSpace, Item.status, .flexibleSpace,
+            Item.database, Item.sql, Item.reload, Item.metrics, Item.command, Item.panels, Item.notifications,
+        ]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar) + [Item.user, .space]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        switch identifier {
+        case Item.left:
+            return button(identifier, "Left", "sidebar.left", "Show or hide the item list (⌘0)", #selector(AppCommands.toggleLeftSidebar(_:)))
+        case Item.connection:
+            return button(identifier, "Connection", "powerplug", "Open a connection (⇧⌘K)", #selector(AppCommands.openConnection(_:)))
+        case Item.commit:
+            return group(identifier, "Commit", [
+                ("Discard", "arrow.uturn.backward", "Discard changes (⇧⌘⌫)", #selector(AppCommands.discardChanges(_:))),
+                ("Preview", "eye", "Preview changes (⇧⌘P)", #selector(AppCommands.previewChanges(_:))),
+                ("Commit", "checkmark", "Commit changes (⌘S)", #selector(AppCommands.commitChanges(_:))),
+            ])
+        case Item.safeMode:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.label = "Safe Mode"
+            item.paletteLabel = "Safe Mode"
+            item.toolTip = "Safe mode of this connection"
+            item.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: "Safe Mode")
+            item.showsIndicator = true
+            let menu = NSMenu()
+            for mode in SafeMode.allCases {
+                let entry = menu.addItem(withTitle: mode.label, action: #selector(AppCommands.chooseSafeMode(_:)), keyEquivalent: "")
+                entry.representedObject = mode.rawValue
+            }
+            item.menu = menu
+            return item
+        case Item.status:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "Status"
+            item.paletteLabel = "Status"
+            let host = NSHostingView(rootView: StatusAreaView(
+                model: model, appearance: appearanceStore,
+                // Asked each time: the owner sets `tagColor` after this item is made.
+                tagColor: { [weak self] name in self?.tagColor(name) },
+                showInfo: { [weak self] in self?.showConnectionInfo(nil) }
+            ))
+            host.frame.size = host.fittingSize
+            item.view = host
+            item.visibilityPriority = .high
+            return item
+        case Item.database:
+            return button(identifier, "Database", "cylinder", "Open a database (⌘K)", #selector(AppCommands.openDatabase(_:)))
+        case Item.sql:
+            return button(identifier, "SQL File", "text.cursor", "Open a SQL editor (⌘E)", #selector(AppCommands.newQueryTab(_:)))
+        case Item.reload:
+            return button(identifier, "Reload", "arrow.clockwise", "Reload the workspace (⌘R)", #selector(AppCommands.reloadWorkspace(_:)))
+        case Item.metrics:
+            return button(identifier, "Metrics", "chart.bar", "Metrics Board", #selector(AppCommands.showMetricsBoard(_:)))
+        case Item.command:
+            return button(identifier, "Command", "command", "Open Anything (⌘P)", #selector(AppCommands.openAnything(_:)))
+        case Item.panels:
+            return group(identifier, "Panels", [
+                ("Console", "rectangle.bottomthird.inset.filled", "Show or hide the console log (⌃⌘C)", #selector(AppCommands.toggleBottomSidebar(_:))),
+                ("Row Detail", "sidebar.right", "Show or hide the row detail (Space)", #selector(AppCommands.toggleRightSidebar(_:))),
+            ])
+        case Item.notifications:
+            return button(identifier, "Notifications", "bell", "Background tasks and notices", #selector(AppCommands.showNotifications(_:)))
+        case Item.user:
+            return button(identifier, "User", "person.2", "User management", #selector(AppCommands.showUserManagement(_:)))
+        default:
+            return nil
+        }
+    }
+
+    private func button(
+        _ identifier: NSToolbarItem.Identifier, _ label: String, _ symbol: String, _ tip: String, _ action: Selector
+    ) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = tip
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.isBordered = true
+        // No target: the command goes to the window (see `AppCommands`), and the
+        // button is greyed out while nothing can carry it out.
+        item.action = action
+        return item
+    }
+
+    private func group(
+        _ identifier: NSToolbarItem.Identifier, _ label: String, _ parts: [(String, String, String, Selector)]
+    ) -> NSToolbarItemGroup {
+        let group = NSToolbarItemGroup(itemIdentifier: identifier)
+        group.label = label
+        group.paletteLabel = label
+        group.subitems = parts.map { part in
+            button(NSToolbarItem.Identifier("\(identifier.rawValue).\(part.0)"), part.0, part.1, part.2, part.3)
+        }
+        return group
+    }
+
+    // MARK: What can be done now
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        item.action.map(isAvailable) ?? true
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let action = item.action else { return true }
+        switch action {
+        case #selector(AppCommands.chooseSafeMode(_:)):
+            item.state = (item.representedObject as? String) == model.connection.safeMode.rawValue ? .on : .off
+        case #selector(AppCommands.chooseStyle(_:)):
+            let id = item.representedObject as? String
+            item.state = id == appearanceStore.style(for: model.connection.look, dark: false).id
+                || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
+        case #selector(AppCommands.selectTabAtIndex(_:)):
+            return model.tabs.indices.contains(item.tag - 1)
+        default:
+            break
+        }
+        return isAvailable(action)
+    }
+
+    private func isAvailable(_ action: Selector) -> Bool {
+        switch action {
+        case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
+            return model.tabs.count > 1
+        case #selector(AppCommands.reloadWorkspace(_:)):
+            return model.link == .connected
+        case #selector(AppCommands.reconnect(_:)):
+            return model.canConnect
+        case #selector(AppCommands.disconnect(_:)):
+            return model.link != .notConnected
+        default:
+            return true
+        }
+    }
+
+    // MARK: Commands (see `AppCommands`); only the ones that are built
+
+    @objc func toggleLeftSidebar(_ sender: Any?) { model.showsSidebar.toggle() }
+    @objc func toggleRightSidebar(_ sender: Any?) { model.showsDetail.toggle() }
+    @objc func toggleBottomSidebar(_ sender: Any?) { model.showsConsole.toggle() }
+    @objc func findItemsInSidebar(_ sender: Any?) { model.focusSidebarSearch() }
+
+    @objc func newTab(_ sender: Any?) { model.newTab() }
+    @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
+    @objc func selectNextTab(_ sender: Any?) { model.selectNextTab() }
+    @objc func selectPreviousTab(_ sender: Any?) { model.selectPreviousTab() }
+
+    @objc func selectTabAtIndex(_ sender: Any?) {
+        if let item = sender as? NSMenuItem {
+            model.selectTab(number: item.tag)
+        }
+    }
+
+    /// Closes the current tab; with no tab left, the window.
+    @objc func closeTab(_ sender: Any?) {
+        if model.selectedTabID != nil {
+            model.closeCurrentTab()
+        } else {
+            window?.performClose(sender)
+        }
+    }
+
+    @objc func chooseSafeMode(_ sender: Any?) {
+        if let raw = (sender as? NSMenuItem)?.representedObject as? String, let mode = SafeMode(rawValue: raw) {
+            model.setSafeMode(mode)
+        }
+    }
+
+    @objc func chooseStyle(_ sender: Any?) {
+        if let id = (sender as? NSMenuItem)?.representedObject as? String, let style = AppStyle.named(id) {
+            model.setStyle(style)
+        }
+    }
+
+    @objc func reloadWorkspace(_ sender: Any?) {
+        let model = model
+        Task { await model.reloadItems() }
+    }
+
+    @objc func reconnect(_ sender: Any?) {
+        let model = model
+        Task { await model.connect() }
+    }
+
+    @objc func disconnect(_ sender: Any?) {
+        let model = model
+        Task { await model.disconnect() }
+    }
+
+    @objc func editConnection(_ sender: Any?) {
+        infoPopover?.close()
+        onEditConnection(model.connection.id)
+    }
+
+    @objc func showConnectionInfo(_ sender: Any?) {
+        if let open = infoPopover, open.isShown {
+            open.close()
+            return
+        }
+        guard let anchor = window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.status })?.view else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ConnectionInfoView(
+            model: model, appearance: appearanceStore,
+            edit: { [weak self] in self?.editConnection(nil) },
+            reconnect: { [weak self] in self?.reconnect(nil) },
+            disconnect: { [weak self] in self?.disconnect(nil) }
+        ))
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        infoPopover = popover
+    }
+}
+
+/// The workspace window. It adds the one key of the toolbar that has no menu item.
+final class WorkspaceWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command, event.charactersIgnoringModifiers == "e" {
+            // ⌘E: a SQL editor tab, as the toolbar's "SQL File" button.
+            return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}

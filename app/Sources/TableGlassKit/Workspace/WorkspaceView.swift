@@ -1,0 +1,469 @@
+import SwiftUI
+
+/// The content of a workspace window: item list on the left, tabs with their
+/// content in the middle, row detail on the right, console log at the bottom.
+struct WorkspaceView: View {
+    @Bindable var model: WorkspaceModel
+    let appearance: AppearanceStore
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var style: AppStyle {
+        appearance.style(for: model.connection.look, dark: colorScheme == .dark)
+    }
+
+    var body: some View {
+        HSplitView {
+            if model.showsSidebar {
+                WorkspaceSidebar(model: model, style: style)
+                    .frame(minWidth: 230, idealWidth: 250, maxWidth: 420)
+            }
+            VSplitView {
+                VStack(spacing: 0) {
+                    WorkspaceTabBar(model: model, style: style)
+                    Divider()
+                    tabContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(minWidth: 320, minHeight: 160)
+                if model.showsConsole {
+                    ConsoleLogView(model: model, style: style)
+                        .frame(minHeight: 80, idealHeight: 170, maxHeight: 500)
+                }
+            }
+            .layoutPriority(1)
+            if model.showsDetail {
+                RowDetailSidebar(style: style)
+                    .frame(minWidth: 200, idealWidth: 260, maxWidth: 480)
+            }
+        }
+        .foregroundStyle(style.foreground.color)
+        .tint(style.accent.color)
+        .frame(minWidth: 760, minHeight: 440)
+        .alert("Rename Tab", isPresented: Binding(
+            get: { model.renaming != nil },
+            set: { if !$0 { model.renaming = nil } }
+        )) {
+            TextField("Tab name", text: Binding(
+                get: { model.renaming?.text ?? "" },
+                set: { model.renaming?.text = $0 }
+            ))
+            .uiID("rename.name")
+            Button("Cancel", role: .cancel) { model.renaming = nil }
+            Button("OK") { model.finishRename() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Leave the name empty to show the tab's own title again.")
+        }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        if let tab = model.selectedTab {
+            switch tab.kind {
+            case .empty:
+                Placeholder(
+                    symbol: "square.dashed", title: "Empty tab",
+                    text: "Choose an item in the list on the left, or press ⌘E for a SQL editor.", style: style
+                )
+            case .query:
+                Placeholder(
+                    symbol: "text.cursor", title: "SQL editor",
+                    text: "The SQL editor is not built yet. It comes with the next parts of TableGlass.", style: style
+                )
+            case .item(let name):
+                Placeholder(
+                    symbol: "tablecells", title: name,
+                    text: "The data grid is not built yet. It comes with the next part of TableGlass.", style: style
+                )
+            }
+        } else {
+            Placeholder(
+                symbol: "rectangle.on.rectangle", title: "No tab is open",
+                text: "Press ⌘T for a new tab, or ⌘P to open anything by name.", style: style
+            )
+        }
+    }
+}
+
+/// The text shown in the middle of a pane that has nothing to show yet.
+struct Placeholder: View {
+    let symbol: String
+    let title: String
+    let text: String
+    let style: AppStyle
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(style.secondary)
+            Text(title)
+                .font(.headline)
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(style.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: Left sidebar
+
+struct WorkspaceSidebar: View {
+    @Bindable var model: WorkspaceModel
+    let style: AppStyle
+
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Picker("", selection: $model.sidebarMode) {
+                ForEach(SidebarMode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .uiID("sidebar.mode")
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(style.secondary)
+                TextField("", text: $model.sidebarSearch, prompt: Text(searchPrompt).foregroundStyle(style.secondary))
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onExitCommand { model.sidebarSearch = "" }
+                    .uiID("sidebar.search")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if model.sidebarMode == .items, !model.sections.isEmpty {
+                itemList
+            } else if model.sidebarMode == .items, model.link == .connecting || model.isLoadingItems {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Placeholder(symbol: emptySymbol, title: emptyTitle, text: emptyText, style: style)
+            }
+        }
+        .padding(.horizontal, 10)
+        // Below the toolbar, which the content runs under.
+        .padding(.top, 8)
+        .onChange(of: model.sidebarSearchFocus) { searchFocused = true }
+    }
+
+    @ViewBuilder private var itemList: some View {
+        let sections = model.visibleSections
+        if sections.isEmpty {
+            Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
+        } else {
+            List(selection: $model.selectedItemID) {
+                ForEach(sections) { section in
+                    // A plain row, not a section header: a pinned header draws a line under itself.
+                    Text(section.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(style.secondary)
+                        .padding(.top, 6)
+                        .selectionDisabled()
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                        .listRowBackground(Color.clear)
+                    Group {
+                        ForEach(section.items) { item in
+                            Label(item.name, systemImage: symbol(item.kind))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .uiID("item.\(item.name)")
+                                .tag(item.id)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                                // The same soft selection as the connection list; the system's solid bar is off.
+                                .listRowBackground(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
+                                        .background(SystemSelectionHider())
+                                )
+                                .contextMenu {
+                                    Button("Open in new tab") { model.openItem(item, inNewTab: true) }
+                                    Button("Copy name") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.name, forType: .string)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+            // Plain, not sidebar: the sidebar style keeps a row bold after the selection moves on.
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .onChange(of: model.selectedItemID) { _, selected in
+                if let item = sections.flatMap(\.items).first(where: { $0.id == selected }) {
+                    model.openItem(item)
+                }
+            }
+            .uiID("sidebar.items")
+        }
+    }
+
+    private func symbol(_ kind: SidebarItem.Kind) -> String {
+        switch kind {
+        case .table: "tablecells"
+        case .view: "eye"
+        case .function: "function"
+        case .key: "key"
+        case .database: "cylinder"
+        }
+    }
+
+    private var searchPrompt: String {
+        switch model.sidebarMode {
+        case .items: "Search for item..."
+        case .queries: "Search for query..."
+        case .history: "Search for history..."
+        }
+    }
+
+    private var emptySymbol: String {
+        switch model.sidebarMode {
+        case .items: "cylinder.split.1x2"
+        case .queries: "star"
+        case .history: "clock"
+        }
+    }
+
+    private var emptyTitle: String {
+        switch model.sidebarMode {
+        case .items:
+            switch model.link {
+            case .connected: "No items"
+            case .failed: "Could not connect"
+            case .connecting: "Connecting"
+            case .notConnected: "Not connected"
+            }
+        case .queries: "No saved queries"
+        case .history: "No history yet"
+        }
+    }
+
+    private var emptyText: String {
+        switch model.sidebarMode {
+        case .items:
+            switch model.link {
+            case .connected: "This database has no tables, views or functions yet."
+            case .failed(let message): message + "\n\nPress ⇧⌘R to try again."
+            case .connecting: ""
+            case .notConnected: "Press ⇧⌘R to connect."
+            }
+        case .queries: "Queries you save as favorites are listed here."
+        case .history: "Every query you run is listed here."
+        }
+    }
+}
+
+// MARK: Tab bar
+
+struct WorkspaceTabBar: View {
+    @Bindable var model: WorkspaceModel
+    let style: AppStyle
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(model.tabs) { tab in
+                        TabButton(model: model, tab: tab, style: style)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            Button {
+                model.newTab()
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("New Tab (⌘T)")
+            .accessibilityLabel("New Tab")
+            .uiID("tabs.new")
+            .padding(.trailing, 8)
+        }
+        .frame(height: 32)
+        .contextMenu {
+            Button("New Tab") { model.newTab() }
+        }
+    }
+}
+
+private struct TabButton: View {
+    @Bindable var model: WorkspaceModel
+    let tab: WorkspaceTab
+    let style: AppStyle
+
+    private var isSelected: Bool { model.selectedTabID == tab.id }
+    private var hovering: Bool { model.hoveredTabID == tab.id }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.caption)
+                .foregroundStyle(style.secondary)
+            Text(tab.title)
+                .lineLimit(1)
+            if tab.hasPendingChanges {
+                Circle()
+                    .fill(style.accent.color)
+                    .frame(width: 6, height: 6)
+                    .accessibilityLabel("Has changes that are not committed")
+            }
+            Button {
+                model.closeTab(tab.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(style.secondary)
+            .opacity(isSelected || hovering ? 1 : 0)
+            .help("Close Tab (⌘W)")
+            .accessibilityLabel("Close Tab")
+            .uiID("tab.close.\(tab.title)")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .frame(height: 24)
+        .frame(minWidth: 90, maxWidth: 220)
+        .background(
+            isSelected ? AnyShapeStyle(style.accent.color.opacity(0.24)) : AnyShapeStyle(.quaternary.opacity(hovering ? 0.7 : 0.35)),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { model.select(tab.id) }
+        .onHover { inside in
+            if inside {
+                model.hoveredTabID = tab.id
+            } else if model.hoveredTabID == tab.id {
+                model.hoveredTabID = nil
+            }
+        }
+        .draggable(tab.id.uuidString)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first.flatMap(UUID.init) else { return false }
+            model.moveTab(id, to: tab.id)
+            return true
+        }
+        .contextMenu {
+            Button("New Tab") { model.newTab() }
+            Button("Rename Tab") { model.beginRename(tab.id) }
+            Divider()
+            Button("Close Tab") { model.closeTab(tab.id) }
+            Button("Close other Tabs") { model.closeOtherTabs(than: tab.id) }
+                .disabled(model.tabs.count < 2)
+            Button("Close Tabs to the Right") { model.closeTabs(rightOf: tab.id) }
+                .disabled(model.tabs.last?.id == tab.id)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .uiID("tab.\(tab.title)")
+    }
+
+    private var symbol: String {
+        switch tab.kind {
+        case .empty: "square.dashed"
+        case .query: "text.cursor"
+        case .item: "tablecells"
+        }
+    }
+}
+
+// MARK: Console log
+
+struct ConsoleLogView: View {
+    @Bindable var model: WorkspaceModel
+    let style: AppStyle
+
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Console log")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(style.secondary)
+                Spacer()
+                Button {
+                    model.clearConsole()
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(style.secondary)
+                .disabled(model.console.isEmpty)
+                .help("Clear")
+                .accessibilityLabel("Clear")
+                .uiID("console.clear")
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            Divider()
+            if model.console.isEmpty {
+                Text("Statements sent to the server are listed here.")
+                    .font(.callout)
+                    .foregroundStyle(style.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 3) {
+                            ForEach(model.console) { entry in
+                                (Text("-- \(Self.time.string(from: entry.time))\n").foregroundStyle(style.secondary)
+                                    + Text(entry.text))
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .id(entry.id)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                    }
+                    .onChange(of: model.console.last?.id) { _, last in
+                        if let last {
+                            proxy.scrollTo(last, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+        .uiID("console")
+    }
+}
+
+// MARK: Row detail sidebar
+
+struct RowDetailSidebar: View {
+    let style: AppStyle
+
+    var body: some View {
+        Placeholder(
+            symbol: "sidebar.right", title: "No row selected",
+            text: "Select a row to see and edit its values here.", style: style
+        )
+        // Below the toolbar, which the content runs under.
+        .padding(.top, 8)
+        .uiID("detail")
+    }
+}

@@ -1,13 +1,36 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let appearanceStore = AppearanceStore()
     private var welcomeWindow: WelcomeWindowController?
+    private var settingsWindow: SettingsWindowController?
+    private var connector: CoreConnector?
+    /// The open workspace windows, in the order they were opened.
+    private var workspaces: [WorkspaceWindowController] = []
+    #if DEBUG
+    private var debugDriver: DebugDriver?
+    #endif
+    private lazy var welcomeModel = makeWelcomeModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
         showWelcomeWindow()
+        #if DEBUG
+        // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
+        switch UserDefaults.standard.string(forKey: "debug.appearance") {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
+        openDebugSheet()
+        if let folder = UserDefaults.standard.string(forKey: "debug.driver") {
+            let driver = DebugDriver(folder: URL(fileURLWithPath: folder))
+            driver.start()
+            debugDriver = driver
+        }
+        #endif
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -21,11 +44,238 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    private func showWelcomeWindow() {
-        if welcomeWindow == nil {
-            welcomeWindow = WelcomeWindowController(appearanceStore: appearanceStore)
+    #if DEBUG
+    /// `-debug.open <what>` opens one of the welcome window's sheets at launch, for
+    /// pictures: chooser, group, import, form:<driver>, or edit:<connection name>.
+    private func openDebugSheet() {
+        guard let what = UserDefaults.standard.string(forKey: "debug.open") else { return }
+        let model = welcomeModel
+        switch what {
+        case "chooser": model.newConnection()
+        case "group": model.newGroup()
+        case "import": model.importFromURL()
+        default:
+            let parts = what.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            if parts[0] == "form", let driver = Driver(rawValue: parts[1]) {
+                model.newConnection()
+                if case .driverChooser(let chooser) = model.sheet {
+                    chooser.onCreate(driver)
+                }
+            } else if parts[0] == "edit", let found = model.store.allConnections.first(where: { $0.name == parts[1] }) {
+                model.edit(found.id)
+            }
         }
-        welcomeWindow?.showWindow(nil)
-        welcomeWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+    #endif
+
+    private func makeWelcomeModel() -> WelcomeModel {
+        let defaults = UserDefaults.standard
+        // `-connections.file <path>` uses another list, and `-secrets.memory YES`
+        // keeps passwords out of the Keychain: for trying the app without touching real data.
+        let file = defaults.string(forKey: "connections.file").map { URL(fileURLWithPath: $0) }
+            ?? ConnectionStore.standardFileURL()
+        let secrets: SecretStore = defaults.bool(forKey: "secrets.memory") ? MemorySecretStore() : KeychainSecretStore()
+        let connector = CoreConnector(secrets: secrets)
+        self.connector = connector
+        let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
+        model.copy = { text in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        model.connect = { [weak self] connection in
+            await self?.openWorkspace(connection)
+        }
+        model.chooseExportFile = { [weak self] name in
+            await self?.chooseFile(saveAs: name)
+        }
+        model.chooseImportFile = { [weak self] in
+            await self?.chooseFile(saveAs: nil)
+        }
+        return model
+    }
+
+    // MARK: Workspace windows
+
+    /// Shows the workspace window of a connection: the open one, or a new one once
+    /// the connection is made. Returns the reason when it could not connect; the
+    /// welcome window then stays, as in the reference app.
+    private func openWorkspace(_ connection: SavedConnection) async -> String? {
+        if let open = workspaces.first(where: { $0.model.connection.id == connection.id }) {
+            show(open.window)
+            welcomeWindow?.close()
+            return nil
+        }
+        let store = welcomeModel.store
+        let model = WorkspaceModel(connection: connection, connector: connector)
+        await model.connect()
+        if case .failed(let reason) = model.link {
+            return reason
+        }
+        model.persist = { changed in
+            try? store.save(changed)
+        }
+        model.newTab(.empty)
+        let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
+        controller.tagColor = { store.tagColor($0).map(HexColor.init) }
+        controller.onClose = { [weak self] closed in
+            self?.workspaces.removeAll { $0 === closed }
+            if self?.workspaces.isEmpty == true {
+                self?.showWelcomeWindow()
+            }
+        }
+        controller.onEditConnection = { [weak self] id in
+            // The form is a window of its own; the connection list stays closed.
+            self?.makeWelcomeWindow()
+            self?.welcomeModel.edit(id)
+        }
+        workspaces.append(controller)
+        show(controller.window)
+        followConnections()
+        welcomeWindow?.close()
+        return nil
+    }
+
+    /// A save panel (with a name) or an open panel (without) for connection files.
+    private func chooseFile(saveAs name: String?) async -> URL? {
+        #if DEBUG
+        if let url = DebugDriver.panelURL() {
+            return url
+        }
+        #endif
+        let type = UTType(filenameExtension: ConnectionExport.fileExtension) ?? .json
+        let panel: NSSavePanel
+        if let name {
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [type]
+        } else {
+            let open = NSOpenPanel()
+            open.allowsMultipleSelection = false
+            open.canChooseDirectories = false
+            open.allowedContentTypes = [type, .json]
+            open.prompt = "Import"
+            panel = open
+        }
+        return await panel.begin() == .OK ? panel.url : nil
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // A connection file opened from the Finder.
+        for url in urls where url.isFileURL {
+            showWelcomeWindow()
+            welcomeModel.importFile(at: url)
+        }
+    }
+
+    /// Brings a window forward; to the very front only when the app is in front.
+    private func show(_ window: NSWindow?) {
+        if NSApp.isActive {
+            window?.makeKeyAndOrderFront(nil)
+        } else {
+            window?.orderFront(nil)
+        }
+    }
+
+    /// Hands a connection that was edited in the form to its open workspace window.
+    private func followConnections() {
+        guard !workspaces.isEmpty else { return }
+        withObservationTracking {
+            for connection in welcomeModel.store.allConnections {
+                workspaces.first { $0.model.connection.id == connection.id }?.model.update(connection)
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followConnections() }
+        }
+    }
+
+    // MARK: Commands of the app itself (see `AppCommands`)
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(AppCommands.chooseStyle(_:)):
+            let id = item.representedObject as? String
+            item.state = id == appearanceStore.lightStyle.id || id == appearanceStore.darkStyle.id ? .on : .off
+            return true
+        case #selector(AppCommands.selectNextWorkspace(_:)), #selector(AppCommands.selectPreviousWorkspace(_:)):
+            return workspaces.count > 1
+        default:
+            return true
+        }
+    }
+
+    /// "File > New Workspace": the connection list, to open another connection.
+    @objc func newWorkspace(_ sender: Any?) {
+        showWelcomeWindow()
+    }
+
+    @objc func openConnection(_ sender: Any?) {
+        showWelcomeWindow()
+    }
+
+    @objc func newConnection(_ sender: Any?) {
+        showWelcomeWindow()
+        welcomeModel.newConnection()
+    }
+
+    /// ⌘W in a window that has no tabs closes the window.
+    @objc func closeTab(_ sender: Any?) {
+        (NSApp.keyWindow ?? NSApp.mainWindow)?.performClose(sender)
+    }
+
+    /// Chosen with no workspace in front: the style becomes the standard one.
+    @objc func chooseStyle(_ sender: Any?) {
+        guard let id = (sender as? NSMenuItem)?.representedObject as? String, let style = AppStyle.named(id) else { return }
+        if style.isDark {
+            appearanceStore.darkStyle = style
+        } else {
+            appearanceStore.lightStyle = style
+        }
+    }
+
+    @objc func selectNextWorkspace(_ sender: Any?) {
+        stepWorkspace(by: 1)
+    }
+
+    @objc func selectPreviousWorkspace(_ sender: Any?) {
+        stepWorkspace(by: -1)
+    }
+
+    private func stepWorkspace(by offset: Int) {
+        guard workspaces.count > 1 else { return }
+        let front = workspaces.firstIndex { $0.window?.isKeyWindow == true } ?? 0
+        show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
+    }
+
+    @objc func showPreferences(_ sender: Any?) {
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(appearanceStore: appearanceStore)
+        }
+        show(settingsWindow?.window)
+    }
+
+    /// "Theme > Theme Settings" opens the same pane.
+    @objc func showThemeSettings(_ sender: Any?) {
+        showPreferences(sender)
+    }
+
+    @objc func openChangelogs(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/releases")!)
+    }
+
+    @objc func reportBug(_ sender: Any?) {
+        NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/issues")!)
+    }
+
+    /// The welcome window's controller also runs the connection form window.
+    private func makeWelcomeWindow() {
+        if welcomeWindow == nil {
+            welcomeWindow = WelcomeWindowController(model: welcomeModel, appearanceStore: appearanceStore)
+        }
+    }
+
+    private func showWelcomeWindow() {
+        makeWelcomeWindow()
+        show(welcomeWindow?.window)
     }
 }

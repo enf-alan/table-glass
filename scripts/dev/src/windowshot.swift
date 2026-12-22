@@ -29,18 +29,25 @@ final class StripeView: NSView {
 
 struct Failure: Error, CustomStringConvertible { let description: String }
 
+/// The app's windows: the main one first (the largest), then any sheet or dialog on it.
 @MainActor
-func findWindow(of appName: String) async throws -> SCWindow {
-    // Wait until the window exists and has stopped changing size (it animates open).
-    var last: CGRect = .null
-    for _ in 0..<40 {
+func findWindows(of appName: String) async throws -> [SCWindow] {
+    // Wait until the windows exist and have stopped changing (they animate open,
+    // and a sheet arrives a moment after its window).
+    var last: [CGRect] = []
+    var stable = 0
+    for _ in 0..<48 {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let candidates = content.windows.filter {
+        let windows = content.windows.filter {
             $0.owningApplication?.applicationName == appName && $0.windowLayer == 0 && $0.frame.width > 100
-        }
-        if let w = candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
-            if w.frame == last { return w }
-            last = w.frame
+        }.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
+        let frames = windows.map(\.frame)
+        if !frames.isEmpty && frames == last {
+            stable += 1
+            if stable >= 3 { return windows }
+        } else {
+            stable = 0
+            last = frames
         }
         try await Task.sleep(for: .milliseconds(250))
     }
@@ -55,13 +62,16 @@ func run() async throws {
     let appName = args[1]
     let wantsBackdrop = args.contains("--backdrop")
 
-    let target = try await findWindow(of: appName)
-    var included: [SCWindow] = [target]
+    let windows = try await findWindows(of: appName)
+    let target = windows[0]
+    var included: [SCWindow] = windows
+    // The picture covers the main window and whatever sheet reaches beyond it.
+    let area = windows.reduce(target.frame) { $0.union($1.frame) }
 
     var backdrop: NSWindow?
     if wantsBackdrop {
         let screenHeight = NSScreen.screens[0].frame.height
-        let f = target.frame
+        let f = area
         let frame = NSRect(x: f.minX, y: screenHeight - f.minY - f.height, width: f.width, height: f.height)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = StripeView(frame: NSRect(origin: .zero, size: frame.size))
@@ -83,7 +93,7 @@ func run() async throws {
     }
     let filter = SCContentFilter(display: display, including: included)
     let config = SCStreamConfiguration()
-    let rect = target.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+    let rect = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
     let scale = CGFloat(filter.pointPixelScale)
     config.sourceRect = rect
     config.width = Int(rect.width * scale)
@@ -98,7 +108,7 @@ func run() async throws {
     }
     CGImageDestinationAddImage(dest, image, nil)
     guard CGImageDestinationFinalize(dest) else { throw Failure(description: "cannot write \(out.path)") }
-    print("\(out.lastPathComponent): \(image.width)x\(image.height) px, window \(Int(target.frame.width))x\(Int(target.frame.height))")
+    print("\(out.lastPathComponent): \(image.width)x\(image.height) px, window \(Int(target.frame.width))x\(Int(target.frame.height)), \(windows.count) window\(windows.count == 1 ? "" : "s")")
 }
 
 let app = NSApplication.shared

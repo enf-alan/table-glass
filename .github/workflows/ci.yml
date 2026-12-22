@@ -23,8 +23,16 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The same servers and seed data as on a developer's Mac, in Docker.
+      - name: Start the test databases
+        run: |
+          command -v sqlite3 >/dev/null || sudo apt-get install -y sqlite3
+          CONTAINER=docker scripts/testdb/up.sh
       - name: Test
         run: cargo test -p tableglass-core
+        env:
+          # A test whose server is missing fails here instead of being skipped.
+          TG_TEST_REQUIRE_SERVERS: "1"
 
   app:
     name: Mac app

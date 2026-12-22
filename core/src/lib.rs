@@ -2,22 +2,73 @@
 //!
 //! Everything that talks to a database lives here, so it can be tested
 //! without the app. The Swift app calls it through UniFFI.
+//!
+//! - [`connect_sql`] opens PostgreSQL, MySQL, MariaDB or SQLite and gives a
+//!   [`SqlConnection`]: metadata, queries, table pages and edits.
+//! - [`connect_key_value`] opens Redis or Valkey ([`KeyValueConnection`]).
+//! - [`connect_document`] opens MongoDB ([`DocumentConnection`]).
+//! - [`test_connection`] tries a configuration and names the server.
+//!
+//! Passwords are passed in with each [`ConnectionConfig`] and never stored.
 
 uniffi::setup_scaffolding!();
 
+mod config;
 mod engine;
+mod error;
+mod keyvalue;
+mod mongo;
+mod mysql;
+mod postgres;
+mod split;
+mod sql;
+pub mod sqlgen;
+mod sqlite;
+mod tls;
+mod tunnel;
+mod types;
 
+pub use config::{
+    ConnectionConfig, SshAuth, SshTunnel, TlsMode, default_connection_config, parse_connection_url,
+};
 pub use engine::{Engine, EngineInfo, supported_engines};
+pub use error::CoreError;
+pub use keyvalue::{
+    CommandResult, KeyDatabase, KeyInfo, KeyScanPage, KeyValueConnection, RedisReply,
+    connect_key_value,
+};
+pub use mongo::{
+    CollectionInfo, CollectionKind, DocumentConnection, DocumentDatabase, DocumentIndex,
+    FindRequest, FindResult, connect_document,
+};
+pub use split::split_statements;
+pub use sql::{SqlConnection, connect_sql};
+pub use types::*;
 
-/// An error the app can show to the user.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum CoreError {
-    /// The database (or its client library) reported a problem.
-    #[error("{message}")]
-    Database { message: String },
-    /// A background task of the core stopped before it finished.
-    #[error("The task stopped before it finished: {message}")]
-    Internal { message: String },
+/// Tries a configuration: connects, asks the server who it is, disconnects.
+/// Returns a short line such as "PostgreSQL 18.1".
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn test_connection(config: ConnectionConfig) -> Result<String, CoreError> {
+    match config.engine {
+        Engine::Postgres | Engine::Mysql | Engine::Mariadb | Engine::Sqlite => {
+            let connection = connect_sql(config).await?;
+            let version = connection.server_version().await;
+            connection.disconnect().await;
+            version
+        }
+        Engine::Redis | Engine::Valkey => {
+            let connection = connect_key_value(config).await?;
+            let version = connection.server_version().await;
+            connection.disconnect().await;
+            version
+        }
+        Engine::Mongodb => {
+            let connection = connect_document(config).await?;
+            let version = connection.server_version().await;
+            connection.disconnect().await;
+            version
+        }
+    }
 }
 
 /// The version of the core, shown in the app's About window.
