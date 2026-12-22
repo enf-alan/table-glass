@@ -165,7 +165,16 @@ struct WorkspaceSidebar: View {
         } else {
             List(selection: $model.selectedItemID) {
                 ForEach(sections) { section in
-                    Section {
+                    // A plain row, not a section header: a pinned header draws a line under itself.
+                    Text(section.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(style.secondary)
+                        .padding(.top, 6)
+                        .selectionDisabled()
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                        .listRowBackground(Color.clear)
+                    Group {
                         ForEach(section.items) { item in
                             Label(item.name, systemImage: symbol(item.kind))
                                 .lineLimit(1)
@@ -173,7 +182,13 @@ struct WorkspaceSidebar: View {
                                 .uiID("item.\(item.name)")
                                 .tag(item.id)
                                 .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                                // The same soft selection as the connection list; the system's solid bar is off.
+                                .listRowBackground(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
+                                        .background(SystemSelectionHider())
+                                )
                                 .contextMenu {
                                     Button("Open in new tab") { model.openItem(item, inNewTab: true) }
                                     Button("Copy name") {
@@ -182,16 +197,12 @@ struct WorkspaceSidebar: View {
                                     }
                                 }
                         }
-                    } header: {
-                        Text(section.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(style.secondary)
                     }
                 }
             }
-            .listStyle(.sidebar)
+            // Plain, not sidebar: the sidebar style keeps a row bold after the selection moves on.
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .padding(.horizontal, -10)
             .onChange(of: model.selectedItemID) { _, selected in
                 if let item = sections.flatMap(\.items).first(where: { $0.id == selected }) {
                     model.openItem(item)

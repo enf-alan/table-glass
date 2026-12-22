@@ -69,6 +69,10 @@ struct WelcomeView: View {
             GroupEditorView(model: editor) { model.sheet = nil }
         case .importURL(let importer):
             ImportURLView(model: importer) { model.sheet = nil }
+        case .export(let exporter):
+            ExportView(model: exporter) { model.sheet = nil }
+        case .importFile(let importer):
+            ImportFileView(model: importer) { model.sheet = nil }
         }
     }
 
@@ -276,6 +280,10 @@ struct WelcomeView: View {
         }
         Divider()
         sortMenu
+        Menu("Export Connections") {
+            Button("Export all...") { model.export(nil) }
+            Button(isGroup ? "Export this group..." : "Export this connection..") { model.export(id) }
+        }
         Divider()
         Button("Delete", role: .destructive) { model.requestDelete(id) }
     }
@@ -285,6 +293,10 @@ struct WelcomeView: View {
         newMenu
         Divider()
         sortMenu
+        Menu("Export Connections") {
+            Button("Export all...") { model.export(nil) }
+                .disabled(model.store.items.isEmpty)
+        }
     }
 
     private var newMenu: some View {
@@ -294,6 +306,7 @@ struct WelcomeView: View {
             Divider()
             Menu("Import Connection") {
                 Button("From URL...") { model.importFromURL() }
+                Button("From File...") { model.importFromFile() }
             }
         }
     }
@@ -454,7 +467,7 @@ struct TagPill: View {
 }
 
 /// Switches off the solid selection bar of the table a list row sits in.
-private struct SystemSelectionHider: NSViewRepresentable {
+struct SystemSelectionHider: NSViewRepresentable {
     func makeNSView(context: Context) -> Finder { Finder() }
     func updateNSView(_ view: Finder, context: Context) { view.apply() }
 

@@ -59,7 +59,9 @@ struct ConnectionStoreTests {
         #expect(store.loadError != nil)
         #expect(store.items.isEmpty)
 
-        try store.add(connection("Shop"))
+        // A change is refused out loud, and leaves the file and the list as they were.
+        #expect(throws: ConnectionStore.Unreadable.self) { try store.add(connection("Shop")) }
+        #expect(store.items.isEmpty)
         #expect(try String(contentsOf: file, encoding: .utf8) == "{ this is not json")
 
         try store.reset()

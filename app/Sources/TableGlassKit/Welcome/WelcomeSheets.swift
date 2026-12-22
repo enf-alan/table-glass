@@ -44,8 +44,10 @@ struct DriverChooserView: View {
             HStack {
                 Menu("Import Connection") {
                     Button("From URL...") { model.onImportURL() }
+                    Button("From File...") { model.onImportFile() }
                 }
                 .fixedSize()
+                .uiID("chooser.import")
                 Button("New Group") { model.onNewGroup() }
                     .uiID("chooser.newGroup")
                 Spacer()

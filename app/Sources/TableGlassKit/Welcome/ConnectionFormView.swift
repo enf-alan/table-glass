@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 /// The connection form. The common part comes first, then the driver's own
 /// fields, then "Over SSH", then the buttons.
 struct ConnectionFormView: View {
+    /// The Tag popup's value for its "Add/remove tags..." entry; no tag can have this name.
+    private static let manageTags = "\u{1}manage-tags"
+
     @Bindable var form: ConnectionFormModel
     let style: AppStyle
     let onSave: () -> Void
@@ -51,6 +54,11 @@ struct ConnectionFormView: View {
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(style.foreground.color)
         .tint(style.accent.color)
+        // On the whole form, not on the Tag popup: the popup is rebuilt when the
+        // window loses the keyboard to the sheet, which would close the sheet.
+        .sheet(item: $form.tagManager) { manager in
+            TagManagerView(model: manager) { form.tagManager = nil }
+        }
     }
 
     private var fields: some View {
@@ -108,12 +116,27 @@ struct ConnectionFormView: View {
                     .help("Any color")
                     Spacer()
                     Text("Tag")
-                    Picker("Tag", selection: $form.draft.tag) {
+                    Picker(
+                        "Tag",
+                        selection: Binding(
+                            get: { form.draft.tag },
+                            set: { chosen in
+                                // The last entry opens the tag manager and leaves the tag as it is.
+                                if chosen == Self.manageTags {
+                                    form.openTagManager()
+                                } else {
+                                    form.draft.tag = chosen
+                                }
+                            }
+                        )
+                    ) {
                         Text("NO TAG").tag("")
                         Divider()
                         ForEach(form.tags) { tag in
                             Text(tag.name).tag(tag.name)
                         }
+                        Divider()
+                        Text("Add/remove tags...").tag(Self.manageTags)
                     }
                     .labelsHidden()
                     .frame(width: 150)

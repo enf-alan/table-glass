@@ -12,6 +12,8 @@ public final class WelcomeModel {
         case form(ConnectionFormModel)
         case group(GroupEditorModel)
         case importURL(ImportURLModel)
+        case export(ExportModel)
+        case importFile(ImportFileModel)
 
         public var id: UUID {
             switch self {
@@ -19,6 +21,8 @@ public final class WelcomeModel {
             case .form(let model): model.id
             case .group(let model): model.id
             case .importURL(let model): model.id
+            case .export(let model): model.id
+            case .importFile(let model): model.id
             }
         }
     }
@@ -84,6 +88,10 @@ public final class WelcomeModel {
         }
         chooser.onNewGroup = { [weak self] in self?.newGroup() }
         chooser.onImportURL = { [weak self] in self?.importFromURL() }
+        chooser.onImportFile = { [weak self] in
+            self?.sheet = nil
+            self?.importFromFile()
+        }
         sheet = .driverChooser(chooser)
     }
 
@@ -231,6 +239,100 @@ public final class WelcomeModel {
         sheet = .importURL(model)
     }
 
+    // MARK: Export and import files
+
+    /// Asks where to save an export file; `nil` when the user cancels.
+    @ObservationIgnored public var chooseExportFile: @MainActor (String) async -> URL? = { _ in nil }
+    /// Asks which export file to import; `nil` when the user cancels.
+    @ObservationIgnored public var chooseImportFile: @MainActor () async -> URL? = { nil }
+
+    /// Opens the export window for one connection or group, or with `nil` for the whole list.
+    public func export(_ id: UUID?) {
+        let items: [LibraryItem]
+        let title: String
+        let name: String
+        if let id, let item = store.item(id) {
+            items = [item]
+            if case .group = item {
+                title = "Export the group \"\(item.name)\""
+            } else {
+                title = "Export \"\(item.name)\""
+            }
+            name = item.name
+        } else {
+            items = store.items
+            title = "Export all connections"
+            name = "TableGlass connections"
+        }
+        let safe = name.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
+        let model = ExportModel(
+            title: title, suggestedName: safe + "." + ConnectionExport.fileExtension,
+            items: items, tags: store.tags, secrets: secrets
+        )
+        model.chooseFile = { [weak self] suggested in await self?.chooseExportFile(suggested) }
+        sheet = .export(model)
+    }
+
+    public func importFromFile() {
+        Task { await importFromFileNow() }
+    }
+
+    public func importFromFileNow() async {
+        guard let url = await chooseImportFile() else { return }
+        importFile(at: url)
+    }
+
+    /// Imports an export file. A protected one asks for its password first.
+    public func importFile(at url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            if try ConnectionExport.isProtected(data) {
+                let model = ImportFileModel(fileName: url.lastPathComponent, data: data)
+                model.onImport = { [weak self] contents in
+                    self?.sheet = nil
+                    self?.finishImport(contents)
+                }
+                sheet = .importFile(model)
+            } else {
+                finishImport(try ConnectionExport.decode(data))
+            }
+        } catch {
+            alert = Alert(
+                title: "\"\(url.lastPathComponent)\" could not be imported", message: error.localizedDescription,
+                confirmLabel: nil, isDestructive: false, confirm: {}
+            )
+        }
+    }
+
+    private func finishImport(_ contents: ConnectionExport.Contents) {
+        guard !contents.items.isEmpty else {
+            alert = Alert(
+                title: "Nothing to import", message: "The file has no connections.",
+                confirmLabel: nil, isDestructive: false, confirm: {}
+            )
+            return
+        }
+        attempt {
+            let renewed = ConnectionExport.withNewIDs(contents.items)
+            try store.importItems(renewed.items, tags: contents.tags)
+            for (old, new) in renewed.ids {
+                for (kind, value) in contents.secrets[old.uuidString] ?? [:] {
+                    if let kind = SecretKind(rawValue: kind) {
+                        try secrets.setSecret(value, kind, for: new)
+                    }
+                }
+            }
+            search = ""
+            selection = renewed.items.first?.id
+            let count = ExportModel.count(connections: contents.connections.count, groups: contents.groupCount)
+            let withPasswords = contents.secrets.isEmpty ? "The file had no passwords in it." : "Passwords from the file were stored too."
+            alert = Alert(
+                title: "Imported \(count)", message: "They are at the end of the list. \(withPasswords)",
+                confirmLabel: nil, isDestructive: false, confirm: {}
+            )
+        }
+    }
+
     // MARK: Groups
 
     public func newGroup() {
@@ -316,6 +418,7 @@ public final class DriverChooserModel: Identifiable {
     @ObservationIgnored public var onCreate: @MainActor (Driver) -> Void = { _ in }
     @ObservationIgnored public var onNewGroup: @MainActor () -> Void = {}
     @ObservationIgnored public var onImportURL: @MainActor () -> Void = {}
+    @ObservationIgnored public var onImportFile: @MainActor () -> Void = {}
 
     public init() {}
 

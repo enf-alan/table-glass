@@ -15,8 +15,22 @@ final class DebugDriver: NSObject {
     private let folder: URL
     private var timer: Timer?
 
+    /// The driver's folder, for `panelURL()`.
+    nonisolated(unsafe) private static var sharedFolder: URL?
+
+    /// The file that open and save panels answer with while the driver runs: the
+    /// path written by `drive.sh panel <path>`. `nil` shows the real panel.
+    static func panelURL() -> URL? {
+        guard let file = sharedFolder?.appendingPathComponent("panel-path"),
+              let text = try? String(contentsOf: file, encoding: .utf8)
+        else { return nil }
+        let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.isEmpty ? nil : URL(fileURLWithPath: path)
+    }
+
     init(folder: URL) {
         self.folder = folder
+        Self.sharedFolder = folder
         super.init()
     }
 

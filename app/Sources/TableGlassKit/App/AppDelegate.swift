@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -85,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.connect = { [weak self] connection in
             await self?.openWorkspace(connection)
         }
+        model.chooseExportFile = { [weak self] name in
+            await self?.chooseFile(saveAs: name)
+        }
+        model.chooseImportFile = { [weak self] in
+            await self?.chooseFile(saveAs: nil)
+        }
         return model
     }
 
@@ -127,6 +134,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         followConnections()
         welcomeWindow?.close()
         return nil
+    }
+
+    /// A save panel (with a name) or an open panel (without) for connection files.
+    private func chooseFile(saveAs name: String?) async -> URL? {
+        #if DEBUG
+        if let url = DebugDriver.panelURL() {
+            return url
+        }
+        #endif
+        let type = UTType(filenameExtension: ConnectionExport.fileExtension) ?? .json
+        let panel: NSSavePanel
+        if let name {
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [type]
+        } else {
+            let open = NSOpenPanel()
+            open.allowsMultipleSelection = false
+            open.canChooseDirectories = false
+            open.allowedContentTypes = [type, .json]
+            open.prompt = "Import"
+            panel = open
+        }
+        return await panel.begin() == .OK ? panel.url : nil
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // A connection file opened from the Finder.
+        for url in urls where url.isFileURL {
+            showWelcomeWindow()
+            welcomeModel.importFile(at: url)
+        }
     }
 
     /// Brings a window forward; to the very front only when the app is in front.

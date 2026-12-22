@@ -117,8 +117,21 @@ public final class ConnectionStore {
         try save()
     }
 
+    /// Thrown by every change while the list file is unreadable.
+    public struct Unreadable: LocalizedError {
+        public var errorDescription: String? {
+            "The saved connection list cannot be read, so nothing can be added or changed. Close this message, then choose Retry once the file is fixed, or Reset… to start with an empty list."
+        }
+    }
+
     private func save() throws {
-        guard loadError == nil else { return }
+        // Never write over a file that could not be read: it may hold the user's list.
+        guard loadError == nil else {
+            // Nothing is shown from an unreadable file, so nothing is kept in memory either.
+            items = []
+            tags = ConnectionTag.defaults
+            throw Unreadable()
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(File(items: items, tags: tags))
@@ -276,6 +289,34 @@ public final class ConnectionStore {
     public func removeTag(_ name: String) throws {
         guard let tag = tags.first(where: { $0.name == name }), !tag.isDefault else { return }
         tags.removeAll { $0.name == name }
+        // Connections that carried it go back to no tag.
+        items = Self.clearingTag(name, in: items)
+        try save()
+    }
+
+    private static func clearingTag(_ name: String, in items: [LibraryItem]) -> [LibraryItem] {
+        items.map { item in
+            switch item {
+            case .connection(var connection):
+                if connection.tag == name { connection.tag = "" }
+                return .connection(connection)
+            case .group(var group):
+                group.items = clearingTag(name, in: group.items)
+                return .group(group)
+            }
+        }
+    }
+
+    // MARK: Import
+
+    /// Adds imported items at the end of the list, with the tags they use that
+    /// this list does not have yet.
+    public func importItems(_ new: [LibraryItem], tags imported: [ConnectionTag]) throws {
+        guard loadError == nil else { throw Unreadable() }
+        for tag in imported where !tags.contains(where: { $0.name.caseInsensitiveCompare(tag.name) == .orderedSame }) {
+            tags.append(ConnectionTag(name: tag.name, color: tag.color))
+        }
+        items.append(contentsOf: new)
         try save()
     }
 

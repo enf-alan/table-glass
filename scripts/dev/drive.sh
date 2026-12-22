@@ -17,6 +17,7 @@
 #   scripts/dev/drive.sh menu <title> <title>...    run a menu bar item
 #   scripts/dev/drive.sh alert <button title>       answer the alert that is up
 #   scripts/dev/drive.sh close [window title]       close a window
+#   scripts/dev/drive.sh panel [path]               the file that open and save panels answer with; no path: real panels
 #   scripts/dev/drive.sh shot <out.png>             picture of the app's windows only
 #   scripts/dev/drive.sh stop                       quit the app
 #
@@ -33,7 +34,7 @@ DIR="$ROOT/build/dev/driver"
 BIN="$ROOT/build/dev"
 SRC="$ROOT/scripts/dev/src"
 
-usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -ge 1 ] || usage
 OP="$1"; shift
 
@@ -113,6 +114,7 @@ case "$OP" in
     menu) [ $# -ge 1 ] || usage; send "$(json op=menu path="$(list "$@")")" ;;
     alert) [ $# -ge 1 ] || usage; send "$(json op=alert target="$1")" ;;
     close) send "$(json op=close target="${1:-}")" ;;
+    panel) mkdir -p "$DIR"; printf '%s' "${1:-}" > "$DIR/panel-path" ;;
     shot)
         [ $# -ge 1 ] || usage
         if [ ! -x "$BIN/windowshot" ] || [ "$SRC/windowshot.swift" -nt "$BIN/windowshot" ]; then

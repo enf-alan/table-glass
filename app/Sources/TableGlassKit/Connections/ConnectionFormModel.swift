@@ -72,6 +72,18 @@ public final class ConnectionFormModel: Identifiable {
     }
 
     public var tags: [ConnectionTag] { store.tags }
+    /// The tag manager, while it is open over the form.
+    public var tagManager: TagManagerModel?
+
+    public func openTagManager() {
+        let manager = TagManagerModel(store: store)
+        manager.onRemove = { [weak self] name in
+            if self?.draft.tag == name {
+                self?.draft.tag = ""
+            }
+        }
+        tagManager = manager
+    }
 
     /// The first thing wrong with the form, in words; `nil` when it can be saved.
     public func problem() -> String? {
