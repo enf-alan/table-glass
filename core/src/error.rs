@@ -42,6 +42,23 @@ pub enum CoreError {
 pub type Result<T> = std::result::Result<T, CoreError>;
 
 impl CoreError {
+    /// The same kind of error with its message rewritten.
+    pub(crate) fn map_message(mut self, change: impl FnOnce(&str) -> String) -> Self {
+        match &mut self {
+            CoreError::AuthFailed { message }
+            | CoreError::Unreachable { message }
+            | CoreError::UnknownDatabase { message }
+            | CoreError::Tls { message }
+            | CoreError::Ssh { message }
+            | CoreError::InvalidInput { message }
+            | CoreError::NotSupported { message }
+            | CoreError::Cancelled { message }
+            | CoreError::Database { message }
+            | CoreError::Internal { message } => *message = change(message),
+        }
+        self
+    }
+
     pub(crate) fn auth(message: impl Into<String>) -> Self {
         CoreError::AuthFailed {
             message: message.into(),

@@ -12,7 +12,26 @@ use crate::error::{CoreError, Result};
 /// An open tunnel. It closes when dropped.
 pub(crate) struct Tunnel {
     pub local_port: u16,
+    /// The database's own address, as the user wrote it.
+    target: String,
     task: tokio::task::JoinHandle<()>,
+}
+
+impl Tunnel {
+    /// Errors of the database driver name the local end of the tunnel,
+    /// which means nothing to the user: name the database's own address.
+    pub(crate) fn name_target(&self, error: CoreError) -> CoreError {
+        let local = format!("127.0.0.1:{}", self.local_port);
+        error.map_message(|message| message.replace(&local, &self.target))
+    }
+}
+
+/// `name_target` for a result, when there may be no tunnel.
+pub(crate) fn name_target<T>(tunnel: &Option<Tunnel>, result: Result<T>) -> Result<T> {
+    match (tunnel, result) {
+        (Some(tunnel), Err(error)) => Err(tunnel.name_target(error)),
+        (_, result) => result,
+    }
 }
 
 impl Drop for Tunnel {
@@ -58,6 +77,7 @@ pub(crate) async fn through_tunnel(
     };
     let tunnel = open(
         ssh,
+        &config.engine.info().name,
         config.host.clone(),
         config.port_or_default(),
         config.timeout(),
@@ -72,6 +92,7 @@ pub(crate) async fn through_tunnel(
 
 async fn open(
     ssh: &SshTunnel,
+    engine_name: &str,
     target_host: String,
     target_port: u16,
     timeout: std::time::Duration,
@@ -106,16 +127,13 @@ async fn open(
                 russh::Error::IO(io) => CoreError::unreachable(format!(
                     "Could not reach the SSH server at {server}: {io}"
                 )),
-                other => CoreError::ssh(format!(
-                    "Could not set up SSH with {server}: {other}"
-                )),
+                other => CoreError::ssh(format!("Could not set up SSH with {server}: {other}")),
             });
         }
         Ok(Ok(session)) => session,
     };
 
-    let ssh_error =
-        |e: russh::Error| CoreError::ssh(format!("SSH login at {server} failed: {e}"));
+    let ssh_error = |e: russh::Error| CoreError::ssh(format!("SSH login at {server} failed: {e}"));
     let result = match &ssh.auth {
         SshAuth::Password { password } => session
             .authenticate_password(ssh.user.as_str(), password.as_str())
@@ -148,6 +166,32 @@ async fn open(
             "The SSH server at {server} refused the {how} of user \"{}\".",
             ssh.user
         )));
+    }
+
+    // Ask the SSH server for the database once now, so that "the SSH server
+    // cannot reach the database" is said in those words.
+    let target = format!("{target_host}:{target_port}");
+    let probe = session.channel_open_direct_tcpip(
+        target_host.clone(),
+        u32::from(target_port),
+        "127.0.0.1",
+        0,
+    );
+    match tokio::time::timeout(timeout, probe).await {
+        Err(_) => {
+            return Err(CoreError::unreachable(format!(
+                "The SSH server at {server} got no answer from {engine_name} at {target} within {} seconds.",
+                timeout.as_secs()
+            )));
+        }
+        Ok(Err(e)) => {
+            return Err(CoreError::unreachable(format!(
+                "The SSH server at {server} could not reach {engine_name} at {target}: {e}"
+            )));
+        }
+        Ok(Ok(channel)) => {
+            let _ = channel.close().await;
+        }
     }
 
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -186,5 +230,9 @@ async fn open(
         }
     });
 
-    Ok(Tunnel { local_port, task })
+    Ok(Tunnel {
+        local_port,
+        target,
+        task,
+    })
 }

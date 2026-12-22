@@ -119,7 +119,11 @@ impl ConnectionConfig {
 
     /// "host:port" (or the socket, or the file) for messages.
     pub(crate) fn target(&self) -> String {
-        if let Some(path) = self.file_path.as_deref().filter(|_| self.engine == Engine::Sqlite) {
+        if let Some(path) = self
+            .file_path
+            .as_deref()
+            .filter(|_| self.engine == Engine::Sqlite)
+        {
             return path.to_string();
         }
         if let Some(socket) = &self.socket_path {
@@ -178,9 +182,11 @@ pub fn default_connection_config(engine: Engine) -> ConnectionConfig {
 #[uniffi::export]
 pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
     let text = url.trim();
-    let (scheme, rest) = text
-        .split_once(':')
-        .ok_or_else(|| CoreError::invalid("This is not a connection URL: it has no scheme (for example postgres://)."))?;
+    let (scheme, rest) = text.split_once(':').ok_or_else(|| {
+        CoreError::invalid(
+            "This is not a connection URL: it has no scheme (for example postgres://).",
+        )
+    })?;
     let scheme = scheme.to_ascii_lowercase();
     let (engine, tls_scheme) = match scheme.as_str() {
         "postgres" | "postgresql" => (Engine::Postgres, false),
@@ -222,9 +228,7 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
 
     let parsed = url::Url::parse(text).map_err(|e| {
         if text.contains(',') {
-            CoreError::not_supported(
-                "A URL with several hosts is not supported yet. Use one host.",
-            )
+            CoreError::not_supported("A URL with several hosts is not supported yet. Use one host.")
         } else {
             CoreError::invalid(format!("The connection URL could not be read: {e}"))
         }
@@ -290,10 +294,11 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
         config.tls = TlsMode::Disabled;
     }
     if matches!(engine, Engine::Redis | Engine::Valkey) && !config.database.is_empty() {
-        config
-            .database
-            .parse::<u32>()
-            .map_err(|_| CoreError::invalid("The database of a Redis URL must be a number, as in redis://host/0."))?;
+        config.database.parse::<u32>().map_err(|_| {
+            CoreError::invalid(
+                "The database of a Redis URL must be a number, as in redis://host/0.",
+            )
+        })?;
     }
     Ok(config)
 }
@@ -332,9 +337,7 @@ fn percent_decode(text: &str) -> Result<String> {
                 .get(i + 1..i + 3)
                 .and_then(|h| std::str::from_utf8(h).ok())
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-                .ok_or_else(|| {
-                    CoreError::invalid("The connection URL has a broken % escape.")
-                })?;
+                .ok_or_else(|| CoreError::invalid("The connection URL has a broken % escape."))?;
             out.push(hex);
             i += 3;
         } else {
@@ -376,15 +379,17 @@ mod tests {
 
     #[test]
     fn reads_mysql_and_mariadb_urls() {
-        let c = parse_connection_url("mysql://root:secret@127.0.0.1:3307/app?ssl-mode=REQUIRED".into())
-            .unwrap();
+        let c =
+            parse_connection_url("mysql://root:secret@127.0.0.1:3307/app?ssl-mode=REQUIRED".into())
+                .unwrap();
         assert_eq!(c.engine, Engine::Mysql);
         assert_eq!(c.port, Some(3307));
         assert_eq!(c.tls, TlsMode::Required);
         let c = parse_connection_url("mariadb://u@h/d?ssl-mode=VERIFY_IDENTITY".into()).unwrap();
         assert_eq!(c.engine, Engine::Mariadb);
         assert_eq!(c.tls, TlsMode::VerifyFull);
-        let c = parse_connection_url("mysql://u@localhost/d?socket=/tmp/mysql.sock".into()).unwrap();
+        let c =
+            parse_connection_url("mysql://u@localhost/d?socket=/tmp/mysql.sock".into()).unwrap();
         assert_eq!(c.socket_path.as_deref(), Some("/tmp/mysql.sock"));
     }
 
@@ -452,7 +457,10 @@ mod tests {
             "sqlite:",
         ] {
             let err = parse_connection_url(bad.into()).unwrap_err();
-            assert!(matches!(err, CoreError::InvalidInput { .. }), "{bad}: {err:?}");
+            assert!(
+                matches!(err, CoreError::InvalidInput { .. }),
+                "{bad}: {err:?}"
+            );
         }
         assert!(matches!(
             parse_connection_url("mongodb+srv://cluster.example.com/db".into()).unwrap_err(),

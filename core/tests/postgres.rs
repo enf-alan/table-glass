@@ -58,7 +58,12 @@ async fn tls_failure() {
     assert!(error.message().contains("encrypted"), "{error:?}");
     // …while "preferred" goes on without it.
     config.tls = TlsMode::Preferred;
-    assert!(test_connection(config).await.unwrap().starts_with("PostgreSQL "));
+    assert!(
+        test_connection(config)
+            .await
+            .unwrap()
+            .starts_with("PostgreSQL ")
+    );
 }
 
 #[tokio::test]
@@ -73,7 +78,12 @@ async fn connects_from_a_url() {
         database()
     );
     let config = parse_connection_url(url).unwrap();
-    assert!(test_connection(config).await.unwrap().starts_with("PostgreSQL "));
+    assert!(
+        test_connection(config)
+            .await
+            .unwrap()
+            .starts_with("PostgreSQL ")
+    );
 }
 
 #[tokio::test]
@@ -82,7 +92,11 @@ async fn databases_schemas_and_objects() {
     let conn = f.connect().await;
 
     let databases = conn.list_databases().await.unwrap();
-    let current: Vec<&str> = databases.iter().filter(|d| d.is_current).map(|d| d.name.as_str()).collect();
+    let current: Vec<&str> = databases
+        .iter()
+        .filter(|d| d.is_current)
+        .map(|d| d.name.as_str())
+        .collect();
     assert_eq!(current, ["tableglass"]);
     assert!(databases.iter().any(|d| d.name == "tableglass_other"));
     assert!(databases.iter().all(|d| !d.name.starts_with("template")));
@@ -100,23 +114,47 @@ async fn databases_schemas_and_objects() {
             .unwrap_or_else(|| panic!("{name} is missing from {objects:?}"))
             .kind
     };
-    for table in ["customers", "products", "orders", "order_items", "all_types", "empty_table",
-                  "no_primary_key", "Weird Table", "big_table"] {
+    for table in [
+        "customers",
+        "products",
+        "orders",
+        "order_items",
+        "all_types",
+        "empty_table",
+        "no_primary_key",
+        "Weird Table",
+        "big_table",
+    ] {
         assert_eq!(kind(table), ObjectKind::Table, "{table}");
     }
     assert_eq!(kind("active_customers"), ObjectKind::View);
     assert_eq!(kind("order_totals"), ObjectKind::MaterializedView);
     assert_eq!(kind("customer_order_count"), ObjectKind::Function);
-    let function = objects.iter().find(|o| o.name == "customer_order_count").unwrap();
-    assert_eq!(function.arguments.as_deref(), Some("wanted_customer integer"));
+    let function = objects
+        .iter()
+        .find(|o| o.name == "customer_order_count")
+        .unwrap();
+    assert_eq!(
+        function.arguments.as_deref(),
+        Some("wanted_customer integer")
+    );
     let customers = objects.iter().find(|o| o.name == "customers").unwrap();
     assert_eq!(customers.comment.as_deref(), Some("People who buy things"));
     assert_eq!(customers.schema.as_deref(), Some("public"));
 
     let sales = conn.list_objects(Some("sales".into())).await.unwrap();
-    assert_eq!(sales.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["regions"]);
+    assert_eq!(
+        sales.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+        ["regions"]
+    );
     let regions = conn
-        .fetch_page(page_of(TableRef::in_schema("sales", "regions"), vec![], vec![sort("code", false)], 10, 0))
+        .fetch_page(page_of(
+            TableRef::in_schema("sales", "regions"),
+            vec![],
+            vec![sort("code", false)],
+            10,
+            0,
+        ))
         .await
         .unwrap();
     assert_eq!(regions.rows.len(), 3);
@@ -127,7 +165,11 @@ async fn databases_schemas_and_objects() {
     other.database = "tableglass_other".into();
     let other = connect_sql(other).await.unwrap();
     let notes = other.list_objects(None).await.unwrap();
-    assert!(notes.iter().any(|o| o.name == "notes" && o.kind == ObjectKind::Table));
+    assert!(
+        notes
+            .iter()
+            .any(|o| o.name == "notes" && o.kind == ObjectKind::Table)
+    );
 }
 
 #[tokio::test]
@@ -137,10 +179,29 @@ async fn table_structure() {
 
     let customers = conn.table_structure(f.table("customers")).await.unwrap();
     assert_eq!(customers.comment.as_deref(), Some("People who buy things"));
-    let by_name = |name: &str| customers.columns.iter().find(|c| c.name == name).unwrap().clone();
+    let by_name = |name: &str| {
+        customers
+            .columns
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .clone()
+    };
     assert_eq!(
-        customers.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["id", "name", "email", "country", "is_active", "notes", "created_at"]
+        customers
+            .columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "id",
+            "name",
+            "email",
+            "country",
+            "is_active",
+            "notes",
+            "created_at"
+        ]
     );
     let id = by_name("id");
     assert!(id.is_primary_key && id.is_auto_increment && !id.nullable);
@@ -154,15 +215,32 @@ async fn table_structure() {
     let notes = by_name("notes");
     assert!(notes.nullable && notes.default_value.is_none() && notes.comment.is_none());
     assert_eq!(by_name("created_at").data_type, "timestamp with time zone");
-    assert!(customers.indexes.iter().any(|i| i.is_primary && i.columns == ["id"] && i.is_unique));
-    assert!(customers.indexes.iter().any(|i| !i.is_primary && i.is_unique && i.columns == ["email"]));
+    assert!(
+        customers
+            .indexes
+            .iter()
+            .any(|i| i.is_primary && i.columns == ["id"] && i.is_unique)
+    );
+    assert!(
+        customers
+            .indexes
+            .iter()
+            .any(|i| !i.is_primary && i.is_unique && i.columns == ["email"])
+    );
 
     let orders = conn.table_structure(f.table("orders")).await.unwrap();
-    let index = orders.indexes.iter().find(|i| i.name == "orders_status_placed_idx").unwrap();
+    let index = orders
+        .indexes
+        .iter()
+        .find(|i| i.name == "orders_status_placed_idx")
+        .unwrap();
     assert_eq!(index.columns, ["status", "placed_at"]);
     assert!(!index.is_unique && !index.is_primary);
     assert_eq!(index.method.as_deref(), Some("btree"));
-    assert_eq!(orders.indexes[0].name, "orders_pkey", "the primary key comes first");
+    assert_eq!(
+        orders.indexes[0].name, "orders_pkey",
+        "the primary key comes first"
+    );
     assert_eq!(orders.foreign_keys.len(), 1);
     let key = &orders.foreign_keys[0];
     assert_eq!(key.columns, ["customer_id"]);
@@ -176,7 +254,10 @@ async fn table_structure() {
     assert_eq!(trigger.name, "orders_touch_updated_at");
     assert_eq!(trigger.timing, "BEFORE");
     assert_eq!(trigger.event, "UPDATE");
-    assert!(trigger.definition.contains("touch_updated_at()"), "{trigger:?}");
+    assert!(
+        trigger.definition.contains("touch_updated_at()"),
+        "{trigger:?}"
+    );
     let status = orders.columns.iter().find(|c| c.name == "status").unwrap();
     assert_eq!(status.data_type, "order_status");
 
@@ -186,15 +267,34 @@ async fn table_structure() {
     assert_eq!(items.foreign_keys.len(), 2);
 
     // Views and materialized views have columns too.
-    let view = conn.list_columns(f.table("active_customers")).await.unwrap();
+    let view = conn
+        .list_columns(f.table("active_customers"))
+        .await
+        .unwrap();
     assert_eq!(view.len(), 4);
     let totals = conn.list_columns(f.table("order_totals")).await.unwrap();
     assert_eq!(totals.len(), 3);
-    assert_eq!(conn.list_indexes(f.table("big_table")).await.unwrap().len(), 2);
-    assert!(conn.list_foreign_keys(f.table("customers")).await.unwrap().is_empty());
-    assert!(conn.list_triggers(f.table("customers")).await.unwrap().is_empty());
+    assert_eq!(
+        conn.list_indexes(f.table("big_table")).await.unwrap().len(),
+        2
+    );
+    assert!(
+        conn.list_foreign_keys(f.table("customers"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        conn.list_triggers(f.table("customers"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
-    let error = conn.table_structure(f.table("no_such_table")).await.unwrap_err();
+    let error = conn
+        .table_structure(f.table("no_such_table"))
+        .await
+        .unwrap_err();
     assert!(error.message().contains("no_such_table"), "{error:?}");
 }
 
@@ -259,28 +359,88 @@ fn expected_rows() -> (Vec<(&'static str, Value)>, Vec<Value>) {
         ("c_bigint", int(1234567890123)),
         ("c_numeric", dec("12345.678900")),
         ("c_real", Value::Float { value: 1.5 }),
-        ("c_double", Value::Float { value: 2.718281828459045 }),
+        (
+            "c_double",
+            Value::Float {
+                value: std::f64::consts::E,
+            },
+        ),
         ("c_money", text("$19.99")),
         ("c_boolean", Value::Bool { value: true }),
         ("c_char", text("abc  ")),
         ("c_varchar", text("varchar value")),
         ("c_text", text("text value")),
-        ("c_bytea", Value::Bytes { value: vec![0xde, 0xad, 0xbe, 0xef] }),
-        ("c_date", Value::Date { value: "2026-12-22".into() }),
-        ("c_time", Value::Time { value: "13:45:30".into() }),
-        ("c_timetz", Value::Time { value: "13:45:30+08".into() }),
-        ("c_timestamp", Value::DateTime { value: "2026-12-22 13:45:30".into() }),
-        ("c_timestamptz", Value::DateTimeTz { value: "2026-12-22 13:45:30+00".into() }),
+        (
+            "c_bytea",
+            Value::Bytes {
+                value: vec![0xde, 0xad, 0xbe, 0xef],
+            },
+        ),
+        (
+            "c_date",
+            Value::Date {
+                value: "2026-12-22".into(),
+            },
+        ),
+        (
+            "c_time",
+            Value::Time {
+                value: "13:45:30".into(),
+            },
+        ),
+        (
+            "c_timetz",
+            Value::Time {
+                value: "13:45:30+08".into(),
+            },
+        ),
+        (
+            "c_timestamp",
+            Value::DateTime {
+                value: "2026-12-22 13:45:30".into(),
+            },
+        ),
+        (
+            "c_timestamptz",
+            Value::DateTimeTz {
+                value: "2026-12-22 13:45:30+00".into(),
+            },
+        ),
         ("c_interval", text("1 day 02:03:04")),
-        ("c_uuid", Value::Uuid { value: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11".into() }),
-        ("c_json", Value::Json { value: "{\"a\": 1, \"b\": [1, 2]}".into() }),
-        ("c_jsonb", Value::Json { value: "{\"a\": 1, \"b\": [1, 2]}".into() }),
+        (
+            "c_uuid",
+            Value::Uuid {
+                value: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11".into(),
+            },
+        ),
+        (
+            "c_json",
+            Value::Json {
+                value: "{\"a\": 1, \"b\": [1, 2]}".into(),
+            },
+        ),
+        (
+            "c_jsonb",
+            Value::Json {
+                value: "{\"a\": 1, \"b\": [1, 2]}".into(),
+            },
+        ),
         ("c_xml", text("<a>text</a>")),
         ("c_inet", text("192.168.1.10")),
         ("c_cidr", text("10.0.0.0/8")),
         ("c_macaddr", text("08:00:2b:01:02:03")),
-        ("c_int_array", Value::Array { values: vec![int(1), int(2), int(3)] }),
-        ("c_text_array", Value::Array { values: vec![text("one"), text("two words"), text("with \"quote\"")] }),
+        (
+            "c_int_array",
+            Value::Array {
+                values: vec![int(1), int(2), int(3)],
+            },
+        ),
+        (
+            "c_text_array",
+            Value::Array {
+                values: vec![text("one"), text("two words"), text("with \"quote\"")],
+            },
+        ),
         ("c_int4range", text("[1,10)")),
         ("c_tsvector", text("'brown':3 'fox':4 'quick':2 'the':1")),
         ("c_point", text("(1.5,2.5)")),
@@ -295,28 +455,46 @@ fn expected_rows() -> (Vec<(&'static str, Value)>, Vec<Value>) {
         int(9223372036854775807),
         dec("-0.000001"),
         Value::Float { value: f64::NAN },
-        Value::Float { value: f64::INFINITY },
+        Value::Float {
+            value: f64::INFINITY,
+        },
         text("-$0.01"),
         Value::Bool { value: false },
         text("     "),
         text(""),
         text(""),
         Value::Bytes { value: vec![] },
-        Value::Date { value: "0001-01-01".into() },
-        Value::Time { value: "00:00:00".into() },
-        Value::Time { value: "23:59:59.999999-12".into() },
-        Value::DateTime { value: "9999-12-31 23:59:59.999999".into() },
-        Value::DateTimeTz { value: "1970-01-01 00:00:00+00".into() },
+        Value::Date {
+            value: "0001-01-01".into(),
+        },
+        Value::Time {
+            value: "00:00:00".into(),
+        },
+        Value::Time {
+            value: "23:59:59.999999-12".into(),
+        },
+        Value::DateTime {
+            value: "9999-12-31 23:59:59.999999".into(),
+        },
+        Value::DateTimeTz {
+            value: "1970-01-01 00:00:00+00".into(),
+        },
         text("-1 years"),
-        Value::Uuid { value: "00000000-0000-0000-0000-000000000000".into() },
-        Value::Json { value: "null".into() },
+        Value::Uuid {
+            value: "00000000-0000-0000-0000-000000000000".into(),
+        },
+        Value::Json {
+            value: "null".into(),
+        },
         Value::Json { value: "[]".into() },
         text("<empty/>"),
         text("::1"),
         text("::/0"),
         text("ff:ff:ff:ff:ff:ff"),
         Value::Array { values: vec![] },
-        Value::Array { values: vec![Value::Null, text("")] },
+        Value::Array {
+            values: vec![Value::Null, text("")],
+        },
         text("empty"),
         text(""),
         text("(0,0)"),
@@ -329,7 +507,9 @@ fn expected_rows() -> (Vec<(&'static str, Value)>, Vec<Value>) {
 
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float { value: x }, Value::Float { value: y }) => (x.is_nan() && y.is_nan()) || x == y,
+        (Value::Float { value: x }, Value::Float { value: y }) => {
+            (x.is_nan() && y.is_nan()) || x == y
+        }
         _ => a == b,
     }
 }
@@ -341,9 +521,17 @@ async fn every_type() {
     let (ordinary, edge) = expected_rows();
 
     // The same values must come back from a typed-in query and from a table page.
-    let typed_in = run_ok(&conn, "SELECT * FROM all_types ORDER BY id").await.remove(0);
+    let typed_in = run_ok(&conn, "SELECT * FROM all_types ORDER BY id")
+        .await
+        .remove(0);
     let page = conn
-        .fetch_page(page_of(f.table("all_types"), vec![], vec![sort("id", false)], 10, 0))
+        .fetch_page(page_of(
+            f.table("all_types"),
+            vec![],
+            vec![sort("id", false)],
+            10,
+            0,
+        ))
         .await
         .unwrap();
     for (what, columns, rows) in [
@@ -354,14 +542,27 @@ async fn every_type() {
         assert_eq!(columns.len(), ordinary.len(), "{what}");
         for (i, (name, expected)) in ordinary.iter().enumerate() {
             assert_eq!(&columns[i].name, name, "{what}");
-            assert!(same(&rows[0][i], expected), "{what} row 1 {name}: {:?} is not {expected:?}", rows[0][i]);
-            assert!(same(&rows[1][i], &edge[i]), "{what} row 2 {name}: {:?} is not {:?}", rows[1][i], edge[i]);
+            assert!(
+                same(&rows[0][i], expected),
+                "{what} row 1 {name}: {:?} is not {expected:?}",
+                rows[0][i]
+            );
+            assert!(
+                same(&rows[1][i], &edge[i]),
+                "{what} row 2 {name}: {:?} is not {:?}",
+                rows[1][i],
+                edge[i]
+            );
             if i > 0 {
                 assert_eq!(rows[2][i], Value::Null, "{what} row 3 {name}");
             }
         }
     }
-    let type_of = |name: &str| typed_in.columns[column_index(&typed_in.columns, name)].type_name.clone();
+    let type_of = |name: &str| {
+        typed_in.columns[column_index(&typed_in.columns, name)]
+            .type_name
+            .clone()
+    };
     assert_eq!(type_of("c_integer"), "int4");
     assert_eq!(type_of("c_text_array"), "_text");
     assert_eq!(type_of("c_enum"), "mood");
@@ -370,24 +571,54 @@ async fn every_type() {
     // Every value can be written back as it was read: update row 1 with its
     // own values plus row 2's, in a transaction that is rolled back.
     let names: Vec<&str> = ordinary.iter().map(|(n, _)| *n).collect();
-    let to_edge: Vec<CellValue> = names.iter().zip(&edge).skip(1).map(|(n, v)| cell(n, v.clone())).collect();
+    let to_edge: Vec<CellValue> = names
+        .iter()
+        .zip(&edge)
+        .skip(1)
+        .map(|(n, v)| cell(n, v.clone()))
+        .collect();
     let to_null: Vec<CellValue> = names.iter().skip(1).map(|n| cell(n, Value::Null)).collect();
-    let to_ordinary: Vec<CellValue> = ordinary.iter().skip(1).map(|(n, v)| cell(n, v.clone())).collect();
+    let to_ordinary: Vec<CellValue> = ordinary
+        .iter()
+        .skip(1)
+        .map(|(n, v)| cell(n, v.clone()))
+        .collect();
     let edits = EditSet {
         table: f.table("all_types"),
         key_is_primary: true,
         edits: vec![
-            RowEdit::Update { key: vec![cell("id", int(1))], changes: to_edge },
-            RowEdit::Update { key: vec![cell("id", int(2))], changes: to_null },
-            RowEdit::Update { key: vec![cell("id", int(3))], changes: to_ordinary.clone() },
-            RowEdit::Insert { values: std::iter::once(cell("id", int(4))).chain(to_ordinary).collect() },
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: to_edge,
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(2))],
+                changes: to_null,
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(3))],
+                changes: to_ordinary.clone(),
+            },
+            RowEdit::Insert {
+                values: std::iter::once(cell("id", int(4)))
+                    .chain(to_ordinary)
+                    .collect(),
+            },
         ],
     };
-    assert_eq!(conn.check_edits(edits.clone()).await.unwrap().rows_affected, vec![1, 1, 1, 1]);
-    assert_eq!(number(&scalar(&conn, "SELECT COUNT(*) FROM all_types").await), 3.0);
+    assert_eq!(
+        conn.check_edits(edits.clone()).await.unwrap().rows_affected,
+        vec![1, 1, 1, 1]
+    );
+    assert_eq!(
+        number(&scalar(&conn, "SELECT COUNT(*) FROM all_types").await),
+        3.0
+    );
     // The preview is SQL the server accepts as it stands.
     let preview = conn.preview_edits(edits).unwrap().join("\n");
-    let run = conn.run_query(format!("BEGIN;\n{preview}\nROLLBACK;"), None).await;
+    let run = conn
+        .run_query(format!("BEGIN;\n{preview}\nROLLBACK;"), None)
+        .await;
     assert!(run.failure.is_none(), "{:?}\n{preview}", run.failure);
     assert_eq!(run.results.len(), 6);
     assert!(run.results[1..5].iter().all(|r| r.rows_affected == Some(1)));
@@ -398,9 +629,15 @@ async fn every_type() {
     let by_values = EditSet {
         table: f.table("all_types"),
         key_is_primary: false,
-        edits: vec![RowEdit::Update { key: all_columns, changes: vec![cell("c_text", text("changed"))] }],
+        edits: vec![RowEdit::Update {
+            key: all_columns,
+            changes: vec![cell("c_text", text("changed"))],
+        }],
     };
-    assert_eq!(conn.check_edits(by_values).await.unwrap().rows_affected, vec![1]);
+    assert_eq!(
+        conn.check_edits(by_values).await.unwrap().rows_affected,
+        vec![1]
+    );
 
     // Expressions and odd results.
     let results = run_ok(
@@ -418,19 +655,45 @@ async fn every_type() {
         row[2],
         Value::Array {
             values: vec![
-                Value::Array { values: vec![int(1), int(2)] },
-                Value::Array { values: vec![int(3), int(4)] },
+                Value::Array {
+                    values: vec![int(1), int(2)]
+                },
+                Value::Array {
+                    values: vec![int(3), int(4)]
+                },
             ]
         }
     );
     assert_eq!(row[3], Value::Null);
-    assert_eq!(row[4], Value::Json { value: "null".into() });
+    assert_eq!(
+        row[4],
+        Value::Json {
+            value: "null".into()
+        }
+    );
     assert_eq!(row[5], text("00:00:00"));
     assert_eq!(row[6], int(10));
-    assert_eq!(row[7], Value::Array { values: vec![Value::Date { value: "2026-01-02".into() }] });
-    assert_eq!(row[8], Value::Array { values: vec![dec("1.50"), Value::Null] });
+    assert_eq!(
+        row[7],
+        Value::Array {
+            values: vec![Value::Date {
+                value: "2026-01-02".into()
+            }]
+        }
+    );
+    assert_eq!(
+        row[8],
+        Value::Array {
+            values: vec![dec("1.50"), Value::Null]
+        }
+    );
     assert_eq!(row[9], text("happy"));
-    assert_eq!(row[10], Value::Array { values: vec![text("sad"), text("ok")] });
+    assert_eq!(
+        row[10],
+        Value::Array {
+            values: vec![text("sad"), text("ok")]
+        }
+    );
     assert_eq!(row[11], Value::Bytes { value: vec![0x41] });
 
     // INSERT … RETURNING gives rows, not just a count.
@@ -461,7 +724,10 @@ async fn a_failed_statement_leaves_the_earlier_ones_done() {
     let failure = run.failure.unwrap();
     assert_eq!(failure.statement_index, 2);
     assert!(failure.message.contains("division by zero"), "{failure:?}");
-    assert_eq!(number(&scalar(&conn, "SELECT COUNT(*) FROM tg_psql").await), 1.0);
+    assert_eq!(
+        number(&scalar(&conn, "SELECT COUNT(*) FROM tg_psql").await),
+        1.0
+    );
 
     // A function body with semicolons stays one statement.
     let results = run_ok(

@@ -17,17 +17,31 @@ use crate::tunnel::Tunnel;
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum RedisReply {
     Nil,
-    Int { value: i64 },
-    Double { value: f64 },
-    Bool { value: bool },
+    Int {
+        value: i64,
+    },
+    Double {
+        value: f64,
+    },
+    Bool {
+        value: bool,
+    },
     /// A status line such as "OK" or "PONG".
-    Status { value: String },
+    Status {
+        value: String,
+    },
     /// A string that is valid UTF-8.
-    Text { value: String },
+    Text {
+        value: String,
+    },
     /// A string that is not text.
-    Bytes { value: Vec<u8> },
+    Bytes {
+        value: Vec<u8>,
+    },
     /// A list of replies. Maps come as key, value, key, value.
-    Array { items: Vec<RedisReply> },
+    Array {
+        items: Vec<RedisReply>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -85,17 +99,16 @@ fn name_of(config: &ConnectionConfig) -> &'static str {
 }
 
 fn map_err(e: redis::RedisError) -> CoreError {
-    match e.kind() {
-        redis::ErrorKind::Server(_) => {
-            let code = e.code().unwrap_or("ERR");
-            let detail = e.detail().unwrap_or("");
-            CoreError::database(format!("{code} {detail}").trim().to_string())
-        }
-        redis::ErrorKind::Io => {
-            CoreError::database(format!("The connection to the server was lost: {e}"))
-        }
-        _ => CoreError::database(e.to_string()),
+    // An answer from the server: its code and its own words.
+    if let Some(code) = e.code() {
+        let code = code.trim_matches('"');
+        let detail = e.detail().unwrap_or("");
+        return CoreError::database(format!("{code} {detail}").trim().to_string());
     }
+    if e.is_io_error() {
+        return CoreError::database(format!("The connection to the server was lost: {e}"));
+    }
+    CoreError::database(e.to_string())
 }
 
 fn connect_error(e: redis::RedisError, config: &ConnectionConfig) -> CoreError {
@@ -132,11 +145,21 @@ fn connect_error(e: redis::RedisError, config: &ConnectionConfig) -> CoreError {
     }
     let lower = text.to_ascii_lowercase();
     if config.tls != TlsMode::Disabled
-        && (lower.contains("tls") || lower.contains("ssl") || lower.contains("certificate")
+        && (lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("certificate")
             || lower.contains("handshake"))
     {
         return CoreError::tls(format!(
             "Could not set up an encrypted connection to {name} at {target}: {text}"
+        ));
+    }
+    if e.is_timeout() && config.tls != TlsMode::Disabled && config.tls != TlsMode::Preferred {
+        // A server without TLS reads the handshake as a half-typed command
+        // and waits for the rest of it.
+        return CoreError::tls(format!(
+            "{name} at {target} did not answer the request for an encrypted connection within {} seconds. The server may not have TLS turned on.",
+            config.timeout().as_secs()
         ));
     }
     if e.is_timeout() {
@@ -252,7 +275,9 @@ pub(crate) fn split_command_line(line: &str) -> Result<Vec<Vec<u8>>> {
         loop {
             let Some(&b) = bytes.get(i) else {
                 if quote.is_some() {
-                    return Err(CoreError::invalid("The command has a quote that is never closed."));
+                    return Err(CoreError::invalid(
+                        "The command has a quote that is never closed.",
+                    ));
                 }
                 break;
             };
@@ -320,12 +345,24 @@ pub async fn connect_key_value(config: ConnectionConfig) -> Result<Arc<KeyValueC
     let database: i64 = if config.database.trim().is_empty() {
         0
     } else {
-        config.database.trim().parse().map_err(|_| {
-            CoreError::invalid("The database must be a number, such as 0.")
-        })?
+        config
+            .database
+            .trim()
+            .parse()
+            .map_err(|_| CoreError::invalid("The database must be a number, such as 0."))?
     };
     let (config, tunnel) = crate::tunnel::through_tunnel(&config).await?;
-    let conn = open(&config, database).await?;
+    let opened = async {
+        let mut conn = open(&config, database).await?;
+        // A server that wants a password lets the connection open and
+        // refuses the first command, so ask something now.
+        redis::cmd("PING")
+            .query_async::<redis::Value>(&mut conn)
+            .await
+            .map_err(|e| connect_error(e, &config))?;
+        Ok(conn)
+    };
+    let conn = crate::tunnel::name_target(&tunnel, opened.await)?;
     Ok(Arc::new(KeyValueConnection {
         engine: config.engine,
         config,
@@ -414,12 +451,12 @@ impl KeyValueConnection {
     pub async fn list_databases(&self) -> Result<Vec<KeyDatabase>> {
         // Hosted services often refuse CONFIG; 16 is the usual number.
         let mut total: u32 = 16;
-        if let Ok(redis::Value::Array(items)) =
-            self.send(redis::cmd("CONFIG").arg("GET").arg("databases")).await
+        if let Ok(redis::Value::Array(items)) = self
+            .send(redis::cmd("CONFIG").arg("GET").arg("databases"))
+            .await
+            && let Some(redis::Value::BulkString(b)) = items.get(1)
         {
-            if let Some(redis::Value::BulkString(b)) = items.get(1) {
-                total = String::from_utf8_lossy(b).parse().unwrap_or(16);
-            }
+            total = String::from_utf8_lossy(b).parse().unwrap_or(16);
         }
         let keyspace = match self.send(redis::cmd("INFO").arg("keyspace")).await? {
             redis::Value::BulkString(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -455,13 +492,16 @@ impl KeyValueConnection {
 
     /// Switches this connection to another database.
     pub async fn select_database(&self, index: u32) -> Result<()> {
-        self.send(redis::cmd("SELECT").arg(index)).await.map_err(|e| {
-            if e.message().contains("out of range") || e.message().contains("invalid DB index") {
-                CoreError::unknown_database(format!("There is no database number {index}."))
-            } else {
-                e
-            }
-        })?;
+        self.send(redis::cmd("SELECT").arg(index))
+            .await
+            .map_err(|e| {
+                if e.message().contains("out of range") || e.message().contains("invalid DB index")
+                {
+                    CoreError::unknown_database(format!("There is no database number {index}."))
+                } else {
+                    e
+                }
+            })?;
         self.database
             .store(i64::from(index), std::sync::atomic::Ordering::SeqCst);
         Ok(())
@@ -544,14 +584,13 @@ impl KeyValueConnection {
         let started = Instant::now();
         let value = self.send(&command).await?;
         // Keep track of SELECT typed by hand, so a reconnect returns to it.
-        if upper == "SELECT" {
-            if let Some(index) = rest
+        if upper == "SELECT"
+            && let Some(index) = rest
                 .first()
                 .and_then(|a| String::from_utf8_lossy(a).parse::<i64>().ok())
-            {
-                self.database
-                    .store(index, std::sync::atomic::Ordering::SeqCst);
-            }
+        {
+            self.database
+                .store(index, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(CommandResult {
             reply: reply_of(value),
@@ -571,8 +610,7 @@ impl KeyValueConnection {
     }
 
     pub async fn disconnect(&self) {
-        self.closed
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         self.cancel.notify_waiters();
         self.conn.lock().await.take();
     }
@@ -593,8 +631,14 @@ mod tests {
     #[test]
     fn splits_like_redis_cli() {
         assert_eq!(words("GET greeting"), ["GET", "greeting"]);
-        assert_eq!(words("  SET  k   \"hello world\"  "), ["SET", "k", "hello world"]);
-        assert_eq!(words("SET k 'it\\'s' \"a\\\"b\\n\""), ["SET", "k", "it's", "a\"b\n"]);
+        assert_eq!(
+            words("  SET  k   \"hello world\"  "),
+            ["SET", "k", "hello world"]
+        );
+        assert_eq!(
+            words("SET k 'it\\'s' \"a\\\"b\\n\""),
+            ["SET", "k", "it's", "a\"b\n"]
+        );
         assert_eq!(words("SET k \"\""), ["SET", "k", ""]);
         assert_eq!(words(""), Vec::<String>::new());
         assert_eq!(

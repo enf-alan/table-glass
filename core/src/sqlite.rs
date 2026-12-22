@@ -213,7 +213,9 @@ fn structure(conn: &Connection, table: &TableRef) -> rusqlite::Result<TableStruc
     // A single INTEGER PRIMARY KEY column is the row id: SQLite fills it in.
     let key_count = columns.iter().filter(|c| c.is_primary_key).count();
     for column in &mut columns {
-        if column.is_primary_key && key_count == 1 && column.data_type.eq_ignore_ascii_case("INTEGER")
+        if column.is_primary_key
+            && key_count == 1
+            && column.data_type.eq_ignore_ascii_case("INTEGER")
         {
             column.is_auto_increment = true;
         }
@@ -368,7 +370,9 @@ impl SqliteDriver {
     {
         let shared = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
-            let guard = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             match guard.as_ref() {
                 Some(conn) => work(conn),
                 None => Err(CoreError::database("The connection is closed.")),
@@ -417,7 +421,9 @@ impl SqlDriver for SqliteDriver {
 
     async fn list_objects(&self, schema: Option<String>) -> Result<Vec<DbObject>> {
         self.with_conn(move |conn| {
-            let schema = schema.filter(|s| !s.is_empty()).unwrap_or_else(|| "main".into());
+            let schema = schema
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "main".into());
             let mut statement = conn
                 .prepare(&format!(
                     "SELECT name, type FROM {}.sqlite_master \
@@ -566,7 +572,9 @@ mod tests {
     #[test]
     fn reads_the_head_of_a_trigger() {
         assert_eq!(
-            trigger_head("CREATE TRIGGER t AFTER UPDATE OF status, total ON orders\nBEGIN UPDATE x SET a = 1; END"),
+            trigger_head(
+                "CREATE TRIGGER t AFTER UPDATE OF status, total ON orders\nBEGIN UPDATE x SET a = 1; END"
+            ),
             ("AFTER".to_string(), "UPDATE".to_string())
         );
         assert_eq!(
@@ -585,16 +593,24 @@ mod tests {
             from_sql_value(ValueRef::Integer(1), "BOOLEAN"),
             Value::Bool { value: true }
         );
-        assert_eq!(from_sql_value(ValueRef::Integer(2), "BOOLEAN"), Value::int(2));
+        assert_eq!(
+            from_sql_value(ValueRef::Integer(2), "BOOLEAN"),
+            Value::int(2)
+        );
         assert_eq!(
             from_sql_value(ValueRef::Text(b"maybe"), "BOOLEAN"),
             Value::text("maybe")
         );
         assert_eq!(
             from_sql_value(ValueRef::Text(b"2026-12-22"), "DATE"),
-            Value::Date { value: "2026-12-22".into() }
+            Value::Date {
+                value: "2026-12-22".into()
+            }
         );
-        assert_eq!(from_sql_value(ValueRef::Integer(20261222), "DATE"), Value::int(20261222));
+        assert_eq!(
+            from_sql_value(ValueRef::Integer(20261222), "DATE"),
+            Value::int(20261222)
+        );
         assert_eq!(from_sql_value(ValueRef::Text(b""), "TEXT"), Value::text(""));
         assert_eq!(from_sql_value(ValueRef::Null, "TEXT"), Value::Null);
     }

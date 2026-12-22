@@ -20,9 +20,8 @@ pub(crate) fn native_connector(config: &ConnectionConfig) -> Result<native_tls::
         let pem = std::fs::read(path).map_err(|e| {
             CoreError::tls(format!("Could not read the certificate file {path}: {e}"))
         })?;
-        let certificate = native_tls::Certificate::from_pem(&pem).map_err(|e| {
-            CoreError::tls(format!("{path} is not a PEM certificate: {e}"))
-        })?;
+        let certificate = native_tls::Certificate::from_pem(&pem)
+            .map_err(|e| CoreError::tls(format!("{path} is not a PEM certificate: {e}")))?;
         builder.add_root_certificate(certificate);
     }
     builder

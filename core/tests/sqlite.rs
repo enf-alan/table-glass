@@ -8,7 +8,10 @@ use tableglass_core::*;
 fn seeded_path() -> String {
     env(
         "TG_TEST_SQLITE_PATH",
-        &format!("{}/../build/testdb/tableglass.sqlite", env!("CARGO_MANIFEST_DIR")),
+        &format!(
+            "{}/../build/testdb/tableglass.sqlite",
+            env!("CARGO_MANIFEST_DIR")
+        ),
     )
 }
 
@@ -46,7 +49,8 @@ struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("tableglass-test-{}-{name}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("tableglass-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         Scratch(path)
     }
@@ -73,7 +77,10 @@ async fn test_connection_names_the_library() {
 async fn a_missing_file_is_not_created() {
     let scratch = Scratch::new("missing.sqlite");
     let error = test_connection(scratch.config()).await.unwrap_err();
-    assert!(matches!(error, CoreError::UnknownDatabase { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::UnknownDatabase { .. }),
+        "{error:?}"
+    );
     assert!(error.message().contains("does not exist"), "{error:?}");
     assert!(!scratch.0.exists());
 
@@ -85,16 +92,26 @@ async fn a_missing_file_is_not_created() {
     let mut folder = default_connection_config(Engine::Sqlite);
     folder.file_path = Some(std::env::temp_dir().to_string_lossy().into_owned());
     let error = test_connection(folder).await.unwrap_err();
-    assert!(matches!(error, CoreError::UnknownDatabase { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::UnknownDatabase { .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
 async fn a_file_that_is_not_a_database_is_refused() {
     let scratch = Scratch::new("not-a-database.sqlite");
-    std::fs::write(&scratch.0, "This is a text file, not a database. ".repeat(40)).unwrap();
+    std::fs::write(
+        &scratch.0,
+        "This is a text file, not a database. ".repeat(40),
+    )
+    .unwrap();
     let error = test_connection(scratch.config()).await.unwrap_err();
     assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
-    assert!(error.message().contains("is not a SQLite database"), "{error:?}");
+    assert!(
+        error.message().contains("is not a SQLite database"),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -103,14 +120,26 @@ async fn a_new_file_is_made_only_when_asked() {
     let mut config = scratch.config();
     config.create_file = true;
     let conn = connect_sql(config).await.unwrap();
-    run_ok(&conn, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t (v) VALUES ('a'), ('b')").await;
+    run_ok(
+        &conn,
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t (v) VALUES ('a'), ('b')",
+    )
+    .await;
     conn.disconnect().await;
     assert!(scratch.0.exists());
 
     // The same file from a URL, with what was saved in it.
-    let url = format!("sqlite://{}", scratch.0.to_string_lossy().replace(' ', "%20"));
-    let conn = connect_sql(parse_connection_url(url).unwrap()).await.unwrap();
-    assert_eq!(conn.count_rows(TableRef::new("t"), vec![]).await.unwrap(), 2);
+    let url = format!(
+        "sqlite://{}",
+        scratch.0.to_string_lossy().replace(' ', "%20")
+    );
+    let conn = connect_sql(parse_connection_url(url).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        conn.count_rows(TableRef::new("t"), vec![]).await.unwrap(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -129,12 +158,24 @@ async fn databases_and_objects() {
             .unwrap_or_else(|| panic!("{name} is missing from {objects:?}"))
             .kind
     };
-    for table in ["customers", "products", "orders", "order_items", "all_types", "empty_table",
-                  "no_primary_key", "Weird Table", "big_table"] {
+    for table in [
+        "customers",
+        "products",
+        "orders",
+        "order_items",
+        "all_types",
+        "empty_table",
+        "no_primary_key",
+        "Weird Table",
+        "big_table",
+    ] {
         assert_eq!(kind(table), ObjectKind::Table, "{table}");
     }
     assert_eq!(kind("active_customers"), ObjectKind::View);
-    assert!(objects.iter().all(|o| !o.name.starts_with("sqlite_")), "internal tables are hidden");
+    assert!(
+        objects.iter().all(|o| !o.name.starts_with("sqlite_")),
+        "internal tables are hidden"
+    );
 
     // An attached database is listed and can be browsed by its name.
     // (The file has to exist: the connection does not create files unless asked.)
@@ -149,9 +190,18 @@ async fn databases_and_objects() {
         ),
     )
     .await;
-    assert!(conn.list_databases().await.unwrap().iter().any(|d| d.name == "extra" && !d.is_current));
+    assert!(
+        conn.list_databases()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.name == "extra" && !d.is_current)
+    );
     let extra = conn.list_objects(Some("extra".into())).await.unwrap();
-    assert_eq!(extra.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["things"]);
+    assert_eq!(
+        extra.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+        ["things"]
+    );
     let things = TableRef::in_schema("extra", "things");
     assert_eq!(conn.count_rows(things.clone(), vec![]).await.unwrap(), 1);
     assert_eq!(conn.list_columns(things).await.unwrap().len(), 2);
@@ -164,10 +214,29 @@ async fn table_structure() {
 
     let customers = conn.table_structure(f.table("customers")).await.unwrap();
     assert_eq!(
-        customers.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["id", "name", "email", "country", "is_active", "notes", "created_at"]
+        customers
+            .columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "id",
+            "name",
+            "email",
+            "country",
+            "is_active",
+            "notes",
+            "created_at"
+        ]
     );
-    let by_name = |name: &str| customers.columns.iter().find(|c| c.name == name).unwrap().clone();
+    let by_name = |name: &str| {
+        customers
+            .columns
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .clone()
+    };
     let id = by_name("id");
     assert!(id.is_primary_key && id.is_auto_increment && !id.nullable);
     assert_eq!(id.data_type, "INTEGER");
@@ -176,11 +245,20 @@ async fn table_structure() {
     assert!(!country.nullable && !country.is_primary_key && !country.is_auto_increment);
     assert!(by_name("notes").nullable);
     assert_eq!(by_name("notes").default_value, None);
-    assert!(customers.indexes.iter().any(|i| i.is_unique && i.columns == ["email"]));
+    assert!(
+        customers
+            .indexes
+            .iter()
+            .any(|i| i.is_unique && i.columns == ["email"])
+    );
     assert!(customers.triggers.is_empty() && customers.foreign_keys.is_empty());
 
     let orders = conn.table_structure(f.table("orders")).await.unwrap();
-    let index = orders.indexes.iter().find(|i| i.name == "orders_status_placed_idx").unwrap();
+    let index = orders
+        .indexes
+        .iter()
+        .find(|i| i.name == "orders_status_placed_idx")
+        .unwrap();
     assert_eq!(index.columns, ["status", "placed_at"]);
     assert!(!index.is_unique && !index.is_primary);
     assert_eq!(orders.foreign_keys.len(), 1);
@@ -193,19 +271,40 @@ async fn table_structure() {
     assert_eq!(orders.triggers.len(), 1);
     let trigger = &orders.triggers[0];
     assert_eq!(
-        (trigger.name.as_str(), trigger.timing.as_str(), trigger.event.as_str()),
+        (
+            trigger.name.as_str(),
+            trigger.timing.as_str(),
+            trigger.event.as_str()
+        ),
         ("orders_touch_updated_at", "AFTER", "UPDATE")
     );
-    assert!(trigger.definition.starts_with("CREATE TRIGGER"), "{trigger:?}");
+    assert!(
+        trigger.definition.starts_with("CREATE TRIGGER"),
+        "{trigger:?}"
+    );
 
     let items = conn.table_structure(f.table("order_items")).await.unwrap();
     assert_eq!(items.columns.iter().filter(|c| c.is_primary_key).count(), 2);
     assert!(items.columns.iter().all(|c| !c.is_auto_increment));
-    assert!(items.indexes.iter().any(|i| i.is_primary && i.columns == ["order_id", "product_id"]));
+    assert!(
+        items
+            .indexes
+            .iter()
+            .any(|i| i.is_primary && i.columns == ["order_id", "product_id"])
+    );
     assert_eq!(items.foreign_keys.len(), 2);
 
-    assert_eq!(conn.list_columns(f.table("active_customers")).await.unwrap().len(), 4);
-    let error = conn.table_structure(f.table("no_such_table")).await.unwrap_err();
+    assert_eq!(
+        conn.list_columns(f.table("active_customers"))
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+    let error = conn
+        .table_structure(f.table("no_such_table"))
+        .await
+        .unwrap_err();
     assert!(error.message().contains("no_such_table"), "{error:?}");
 }
 
@@ -264,33 +363,105 @@ async fn every_type() {
     let float = |value: f64| Value::Float { value };
     let bytes = |b: &[u8]| Value::Bytes { value: b.to_vec() };
     let json = |s: &str| Value::Json { value: s.into() };
-    let names = ["id", "c_integer", "c_real", "c_text", "c_blob", "c_numeric", "c_boolean", "c_date",
-                 "c_datetime", "c_json", "c_untyped"];
+    let names = [
+        "id",
+        "c_integer",
+        "c_real",
+        "c_text",
+        "c_blob",
+        "c_numeric",
+        "c_boolean",
+        "c_date",
+        "c_datetime",
+        "c_json",
+        "c_untyped",
+    ];
     let expected: Vec<Vec<Value>> = vec![
-        vec![int(1), int(123456), float(2.718281828459045), text("text value"), bytes(&[0xde, 0xad, 0xbe, 0xef]),
-             float(12345.6789), Value::Bool { value: true }, Value::Date { value: "2026-12-22".into() },
-             Value::DateTime { value: "2026-12-22 13:45:30".into() }, json("{\"a\": 1, \"b\": [1, 2]}"), text("anything")],
-        vec![int(2), int(i64::MIN), float(-0.000001), text(""), bytes(&[]), int(0), Value::Bool { value: false },
-             Value::Date { value: "0001-01-01".into() }, Value::DateTime { value: "9999-12-31 23:59:59".into() },
-             json("[]"), int(42)],
-        vec![int(3), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null,
-             Value::Null, Value::Null, Value::Null],
+        vec![
+            int(1),
+            int(123456),
+            float(std::f64::consts::E),
+            text("text value"),
+            bytes(&[0xde, 0xad, 0xbe, 0xef]),
+            float(12345.6789),
+            Value::Bool { value: true },
+            Value::Date {
+                value: "2026-12-22".into(),
+            },
+            Value::DateTime {
+                value: "2026-12-22 13:45:30".into(),
+            },
+            json("{\"a\": 1, \"b\": [1, 2]}"),
+            text("anything"),
+        ],
+        vec![
+            int(2),
+            int(i64::MIN),
+            float(-0.000001),
+            text(""),
+            bytes(&[]),
+            int(0),
+            Value::Bool { value: false },
+            Value::Date {
+                value: "0001-01-01".into(),
+            },
+            Value::DateTime {
+                value: "9999-12-31 23:59:59".into(),
+            },
+            json("[]"),
+            int(42),
+        ],
+        vec![
+            int(3),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ],
         // SQLite keeps what it is given: text in number columns, numbers in date columns.
-        vec![int(4), text("text in an integer column"), text("not a number"), text("12345"),
-             text("text in a blob column"), text("abc"), text("maybe"), int(20261222), int(1798000000),
-             json("not json"), bytes(&[0x00, 0xff])],
+        vec![
+            int(4),
+            text("text in an integer column"),
+            text("not a number"),
+            text("12345"),
+            text("text in a blob column"),
+            text("abc"),
+            text("maybe"),
+            int(20261222),
+            int(1798000000),
+            json("not json"),
+            bytes(&[0x00, 0xff]),
+        ],
     ];
 
-    let typed_in = run_ok(&conn, "SELECT * FROM all_types ORDER BY id").await.remove(0);
+    let typed_in = run_ok(&conn, "SELECT * FROM all_types ORDER BY id")
+        .await
+        .remove(0);
     let page = conn
-        .fetch_page(page_of(f.table("all_types"), vec![], vec![sort("id", false)], 10, 0))
+        .fetch_page(page_of(
+            f.table("all_types"),
+            vec![],
+            vec![sort("id", false)],
+            10,
+            0,
+        ))
         .await
         .unwrap();
     for (what, columns, rows) in [
         ("query", &typed_in.columns, &typed_in.rows),
         ("page", &page.columns, &page.rows),
     ] {
-        assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), names, "{what}");
+        assert_eq!(
+            columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            names,
+            "{what}"
+        );
         assert_eq!(rows, &expected, "{what}");
     }
     assert_eq!(typed_in.columns[1].type_name, "INTEGER");
@@ -300,24 +471,52 @@ async fn every_type() {
     // Every value can be written back as it was read, in a transaction that
     // is rolled back; a new row with the same values reads back the same.
     let cells = |row: &[Value]| -> Vec<CellValue> {
-        names.iter().zip(row).skip(1).map(|(n, v)| cell(n, v.clone())).collect()
+        names
+            .iter()
+            .zip(row)
+            .skip(1)
+            .map(|(n, v)| cell(n, v.clone()))
+            .collect()
     };
     let edits = EditSet {
         table: f.table("all_types"),
         key_is_primary: true,
         edits: vec![
-            RowEdit::Update { key: vec![cell("id", int(1))], changes: cells(&expected[1]) },
-            RowEdit::Update { key: vec![cell("id", int(2))], changes: cells(&expected[2]) },
-            RowEdit::Update { key: vec![cell("id", int(3))], changes: cells(&expected[3]) },
-            RowEdit::Update { key: vec![cell("id", int(4))], changes: cells(&expected[0]) },
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: cells(&expected[1]),
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(2))],
+                changes: cells(&expected[2]),
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(3))],
+                changes: cells(&expected[3]),
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(4))],
+                changes: cells(&expected[0]),
+            },
         ],
     };
-    assert_eq!(conn.check_edits(edits.clone()).await.unwrap().rows_affected, vec![1, 1, 1, 1]);
+    assert_eq!(
+        conn.check_edits(edits.clone()).await.unwrap().rows_affected,
+        vec![1, 1, 1, 1]
+    );
     let preview = conn.preview_edits(edits).unwrap().join("\n");
-    let run = conn.run_query(format!("BEGIN;\n{preview}\nROLLBACK;"), None).await;
+    let run = conn
+        .run_query(format!("BEGIN;\n{preview}\nROLLBACK;"), None)
+        .await;
     assert!(run.failure.is_none(), "{:?}\n{preview}", run.failure);
-    assert!(run.results[1..5].iter().all(|r| r.rows_affected == Some(1)), "{:?}", run.results);
-    let again = run_ok(&conn, "SELECT * FROM all_types ORDER BY id").await.remove(0);
+    assert!(
+        run.results[1..5].iter().all(|r| r.rows_affected == Some(1)),
+        "{:?}",
+        run.results
+    );
+    let again = run_ok(&conn, "SELECT * FROM all_types ORDER BY id")
+        .await
+        .remove(0);
     assert_eq!(again.rows, expected, "nothing was saved");
 
     // Without a primary key the row is found by all its values.
@@ -326,17 +525,36 @@ async fn every_type() {
             table: f.table("all_types"),
             key_is_primary: false,
             edits: vec![RowEdit::Update {
-                key: names.iter().zip(row).map(|(n, v)| cell(n, v.clone())).collect(),
+                key: names
+                    .iter()
+                    .zip(row)
+                    .map(|(n, v)| cell(n, v.clone()))
+                    .collect(),
                 changes: vec![cell("c_text", text("changed"))],
             }],
         };
-        assert_eq!(conn.check_edits(by_values).await.unwrap().rows_affected, vec![1], "{row:?}");
+        assert_eq!(
+            conn.check_edits(by_values).await.unwrap().rows_affected,
+            vec![1],
+            "{row:?}"
+        );
     }
 
-    let results = run_ok(&conn, "SELECT 1 + 1, 1 / 2.0, 'a' || 'b', x'00ff', NULL, 9223372036854775807").await;
+    let results = run_ok(
+        &conn,
+        "SELECT 1 + 1, 1 / 2.0, 'a' || 'b', x'00ff', NULL, 9223372036854775807",
+    )
+    .await;
     assert_eq!(
         results[0].rows[0],
-        vec![int(2), float(0.5), text("ab"), bytes(&[0, 255]), Value::Null, int(i64::MAX)]
+        vec![
+            int(2),
+            float(0.5),
+            text("ab"),
+            bytes(&[0, 255]),
+            Value::Null,
+            int(i64::MAX)
+        ]
     );
 }
 
@@ -358,10 +576,15 @@ async fn statement_counts_and_foreign_keys() {
     .await;
     let affected: Vec<Option<u64>> = results.iter().map(|r| r.rows_affected).collect();
     // A statement that changes no row reports 0, not the count before it.
-    assert_eq!(affected, [Some(0), Some(0), Some(3), Some(0), Some(1), None]);
+    assert_eq!(
+        affected,
+        [Some(0), Some(0), Some(3), Some(0), Some(1), None]
+    );
     assert_eq!(results[5].rows, vec![vec![int(1), int(1)]]);
 
     // Foreign keys are enforced.
-    let run = conn.run_query("INSERT INTO child VALUES (2, 99)".into(), None).await;
+    let run = conn
+        .run_query("INSERT INTO child VALUES (2, 99)".into(), None)
+        .await;
     assert!(run.failure.unwrap().message.contains("FOREIGN KEY"));
 }

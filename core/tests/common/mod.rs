@@ -112,7 +112,13 @@ pub fn sort(column: &str, descending: bool) -> Sort {
         descending,
     }
 }
-pub fn page_of(table: TableRef, filters: Vec<Filter>, sorts: Vec<Sort>, limit: u32, offset: u64) -> PageRequest {
+pub fn page_of(
+    table: TableRef,
+    filters: Vec<Filter>,
+    sorts: Vec<Sort>,
+    limit: u32,
+    offset: u64,
+) -> PageRequest {
     PageRequest {
         table,
         filters,
@@ -238,7 +244,9 @@ pub async fn check_unreachable_host(f: &Flavor) {
     let error = test_connection(config.clone()).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(
-        error.message().contains(&format!("{}:{}", config.host, config.port.unwrap())),
+        error
+            .message()
+            .contains(&format!("{}:{}", config.host, config.port.unwrap())),
         "the message should name the address: {error:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -248,7 +256,10 @@ pub async fn check_unknown_database(f: &Flavor) {
     let mut config = f.config.clone();
     config.database = "no_such_database".into();
     let error = test_connection(config).await.unwrap_err();
-    assert!(matches!(error, CoreError::UnknownDatabase { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::UnknownDatabase { .. }),
+        "{error:?}"
+    );
     assert!(error.message().contains("no_such_database"), "{error:?}");
 }
 
@@ -256,12 +267,21 @@ pub async fn check_empty_table(f: &Flavor) {
     let conn = f.connect().await;
     let table = f.table("empty_table");
     let page = conn
-        .fetch_page(page_of(table.clone(), vec![], vec![sort("id", false)], 50, 0))
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            50,
+            0,
+        ))
         .await
         .unwrap();
     assert!(page.rows.is_empty());
     assert_eq!(
-        page.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
         ["id", "name", "note"]
     );
     assert_eq!(conn.count_rows(table.clone(), vec![]).await.unwrap(), 0);
@@ -272,7 +292,11 @@ pub async fn check_empty_table(f: &Flavor) {
     assert!(!columns[1].nullable && !columns[1].is_primary_key);
     assert!(columns[2].nullable);
     assert!(
-        columns[2].default_value.as_deref().unwrap_or("").contains("default note"),
+        columns[2]
+            .default_value
+            .as_deref()
+            .unwrap_or("")
+            .contains("default note"),
         "{:?}",
         columns[2]
     );
@@ -295,7 +319,11 @@ pub async fn check_no_primary_key(f: &Flavor) {
         .await
         .unwrap();
     assert_eq!(page.rows.len(), 4);
-    let nulls = page.rows.iter().filter(|r| r[0].is_null() && r[1].is_null()).count();
+    let nulls = page
+        .rows
+        .iter()
+        .filter(|r| r[0].is_null() && r[1].is_null())
+        .count();
     assert_eq!(nulls, 1, "one row is all NULL");
 
     // Two rows are identical. Changing "one of them" must change exactly one,
@@ -315,15 +343,20 @@ pub async fn check_no_primary_key(f: &Flavor) {
     };
     let preview = conn.preview_edits(edits.clone()).unwrap();
     assert_eq!(preview.len(), 2);
-    assert!(preview[0].starts_with("UPDATE ") && preview[0].contains("'same'"), "{preview:?}");
+    assert!(
+        preview[0].starts_with("UPDATE ") && preview[0].contains("'same'"),
+        "{preview:?}"
+    );
     assert!(preview[1].starts_with("DELETE FROM "), "{preview:?}");
     let applied = conn.check_edits(edits).await.unwrap();
     assert_eq!(applied.rows_affected, vec![1, 1]);
 
     // check_edits rolled back: the table is as it was.
     assert_eq!(conn.count_rows(table.clone(), vec![]).await.unwrap(), 4);
-    let same = vec![filter("label", FilterOperator::Equal, vec![text("same")]),
-                    filter("amount", FilterOperator::Equal, vec![int(1)])];
+    let same = vec![
+        filter("label", FilterOperator::Equal, vec![text("same")]),
+        filter("amount", FilterOperator::Equal, vec![int(1)]),
+    ];
     assert_eq!(conn.count_rows(table.clone(), same).await.unwrap(), 2);
 
     // A key that matches no row is an error, not a silent nothing.
@@ -354,7 +387,11 @@ pub async fn check_weird_table(f: &Flavor) {
         .fetch_page(page_of(
             table.clone(),
             vec![
-                filter("Column With Space", FilterOperator::Equal, vec![text("spaces")]),
+                filter(
+                    "Column With Space",
+                    FilterOperator::Equal,
+                    vec![text("spaces")],
+                ),
                 filter("select", FilterOperator::Like, vec![text("reserved%")]),
                 filter(f.weird_column, FilterOperator::IsNotNull, vec![]),
             ],
@@ -396,8 +433,15 @@ pub async fn check_weird_table(f: &Flavor) {
             },
         ],
     };
-    assert_eq!(conn.check_edits(edits).await.unwrap().rows_affected, vec![1, 1, 1]);
-    assert_eq!(conn.count_rows(table, vec![]).await.unwrap(), 2, "rolled back");
+    assert_eq!(
+        conn.check_edits(edits).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
+    assert_eq!(
+        conn.count_rows(table, vec![]).await.unwrap(),
+        2,
+        "rolled back"
+    );
 
     let structure = conn.table_structure(f.table("Weird Table")).await.unwrap();
     assert!(structure.columns[0].is_primary_key);
@@ -411,7 +455,11 @@ pub async fn check_unicode(f: &Flavor) {
     let page = conn
         .fetch_page(page_of(
             customers.clone(),
-            vec![filter("name", FilterOperator::Equal, vec![text("山田太郎")])],
+            vec![filter(
+                "name",
+                FilterOperator::Equal,
+                vec![text("山田太郎")],
+            )],
             vec![],
             10,
             0,
@@ -468,10 +516,18 @@ pub async fn check_unicode(f: &Flavor) {
         key_is_primary: true,
         edits: vec![
             RowEdit::Insert {
-                values: vec![cell("id", int(1)), cell("名前", text("日本 🙂")), cell("größe €", int(7))],
+                values: vec![
+                    cell("id", int(1)),
+                    cell("名前", text("日本 🙂")),
+                    cell("größe €", int(7)),
+                ],
             },
             RowEdit::Insert {
-                values: vec![cell("id", int(2)), cell("名前", text("")), cell("größe €", Value::Null)],
+                values: vec![
+                    cell("id", int(2)),
+                    cell("名前", text("")),
+                    cell("größe €", Value::Null),
+                ],
             },
             RowEdit::Update {
                 key: vec![cell("id", int(1))],
@@ -479,11 +535,18 @@ pub async fn check_unicode(f: &Flavor) {
             },
         ],
     };
-    assert_eq!(conn.apply_edits(edits).await.unwrap().rows_affected, vec![1, 1, 1]);
+    assert_eq!(
+        conn.apply_edits(edits).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
     let page = conn
         .fetch_page(page_of(
             table.clone(),
-            vec![filter("名前", FilterOperator::NotEqual, vec![text("nobody")])],
+            vec![filter(
+                "名前",
+                FilterOperator::NotEqual,
+                vec![text("nobody")],
+            )],
             vec![sort("größe €", true), sort("id", false)],
             10,
             0,
@@ -491,7 +554,10 @@ pub async fn check_unicode(f: &Flavor) {
         .await
         .unwrap();
     assert_eq!(
-        page.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
         ["id", "名前", "größe €"]
     );
     assert_eq!(page.rows.len(), 2);
@@ -503,7 +569,14 @@ pub async fn check_unicode(f: &Flavor) {
     assert_eq!(second[1], text(""));
     assert_eq!(second[2], Value::Null);
 
-    let results = run_ok(&conn, &format!("SELECT {col_a} AS {} FROM {quoted} WHERE id = 1", sqlgen_quote(f, "näme ✓"))).await;
+    let results = run_ok(
+        &conn,
+        &format!(
+            "SELECT {col_a} AS {} FROM {quoted} WHERE id = 1",
+            sqlgen_quote(f, "näme ✓")
+        ),
+    )
+    .await;
     assert_eq!(results[0].columns[0].name, "näme ✓");
     assert_eq!(string(&results[0].rows[0][0]), "日本 🙂");
     run_ok(&conn, &format!("DROP TABLE {quoted}")).await;
@@ -520,18 +593,30 @@ fn sqlgen_quote(f: &Flavor, name: &str) -> String {
 pub async fn check_big_table(f: &Flavor) {
     let conn = f.connect().await;
     let table = f.table("big_table");
-    assert_eq!(conn.count_rows(table.clone(), vec![]).await.unwrap(), 1_000_000);
+    assert_eq!(
+        conn.count_rows(table.clone(), vec![]).await.unwrap(),
+        1_000_000
+    );
 
     // The first page and the last, short one.
     let page = conn
-        .fetch_page(page_of(table.clone(), vec![], vec![sort("id", false)], 100, 0))
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            0,
+        ))
         .await
         .unwrap();
     assert_eq!(page.rows.len(), 100);
     assert_eq!(number(&page.rows[0][0]), 1.0);
     assert_eq!(number(&page.rows[99][0]), 100.0);
     assert_eq!(
-        page.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
         ["id", "group_id", "amount", "label", "created_at"]
     );
     assert_eq!(number(&page.rows[1][2]), 3.0);
@@ -539,7 +624,13 @@ pub async fn check_big_table(f: &Flavor) {
     assert!(string(&page.rows[1][4]).starts_with("2026-01-01 00:00:02"));
 
     let page = conn
-        .fetch_page(page_of(table.clone(), vec![], vec![sort("id", false)], 100, 999_950))
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            999_950,
+        ))
         .await
         .unwrap();
     assert_eq!(page.rows.len(), 50);
@@ -547,7 +638,13 @@ pub async fn check_big_table(f: &Flavor) {
 
     // Past the end: no rows, no error.
     let page = conn
-        .fetch_page(page_of(table.clone(), vec![], vec![sort("id", false)], 100, 2_000_000))
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            2_000_000,
+        ))
         .await
         .unwrap();
     assert!(page.rows.is_empty());
@@ -555,9 +652,18 @@ pub async fn check_big_table(f: &Flavor) {
 
     // Filters, with every value as a parameter.
     let group = vec![filter("group_id", FilterOperator::Equal, vec![int(7)])];
-    assert_eq!(conn.count_rows(table.clone(), group.clone()).await.unwrap(), 1000);
+    assert_eq!(
+        conn.count_rows(table.clone(), group.clone()).await.unwrap(),
+        1000
+    );
     let page = conn
-        .fetch_page(page_of(table.clone(), group.clone(), vec![sort("id", true)], 3, 1))
+        .fetch_page(page_of(
+            table.clone(),
+            group.clone(),
+            vec![sort("id", true)],
+            3,
+            1,
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -566,48 +672,147 @@ pub async fn check_big_table(f: &Flavor) {
     );
 
     let cases: Vec<(Vec<Filter>, u64)> = vec![
-        (vec![filter("id", FilterOperator::Between, vec![int(10), int(19)])], 10),
-        (vec![filter("id", FilterOperator::In, vec![int(1), int(500_000), int(1_000_000), int(0)])], 3),
-        (vec![filter("id", FilterOperator::NotIn, vec![int(1), int(2)]),
-              filter("id", FilterOperator::LessOrEqual, vec![int(10)])], 8),
-        (vec![filter("label", FilterOperator::Like, vec![text("row 99999%")])], 11),
-        (vec![filter("label", FilterOperator::Contains, vec![text("99999")])], 19),
-        (vec![filter("id", FilterOperator::Like, vec![text("99999_")])], 10),
-        (vec![filter("label", FilterOperator::Equal, vec![text("row 123456")]),
-              filter("group_id", FilterOperator::NotEqual, vec![int(0)])], 1),
-        (vec![filter("id", FilterOperator::Greater, vec![int(999_990)]),
-              filter("amount", FilterOperator::Less, vec![Value::Decimal { value: "1499997.00".into() }])], 7),
-        (vec![filter("id", FilterOperator::GreaterOrEqual, vec![int(999_999)])], 2),
+        (
+            vec![filter(
+                "id",
+                FilterOperator::Between,
+                vec![int(10), int(19)],
+            )],
+            10,
+        ),
+        (
+            vec![filter(
+                "id",
+                FilterOperator::In,
+                vec![int(1), int(500_000), int(1_000_000), int(0)],
+            )],
+            3,
+        ),
+        (
+            vec![
+                filter("id", FilterOperator::NotIn, vec![int(1), int(2)]),
+                filter("id", FilterOperator::LessOrEqual, vec![int(10)]),
+            ],
+            8,
+        ),
+        (
+            vec![filter(
+                "label",
+                FilterOperator::Like,
+                vec![text("row 99999%")],
+            )],
+            11,
+        ),
+        (
+            vec![filter(
+                "label",
+                FilterOperator::Contains,
+                vec![text("99999")],
+            )],
+            19,
+        ),
+        (
+            vec![filter("id", FilterOperator::Like, vec![text("99999_")])],
+            10,
+        ),
+        (
+            vec![
+                filter("label", FilterOperator::Equal, vec![text("row 123456")]),
+                filter("group_id", FilterOperator::NotEqual, vec![int(0)]),
+            ],
+            1,
+        ),
+        (
+            vec![
+                filter("id", FilterOperator::Greater, vec![int(999_990)]),
+                filter(
+                    "amount",
+                    FilterOperator::Less,
+                    vec![Value::Decimal {
+                        value: "1499997.00".into(),
+                    }],
+                ),
+            ],
+            7,
+        ),
+        (
+            vec![filter(
+                "id",
+                FilterOperator::GreaterOrEqual,
+                vec![int(999_999)],
+            )],
+            2,
+        ),
         (vec![filter("label", FilterOperator::IsNull, vec![])], 0),
-        (vec![Filter { column: String::new(), operator: FilterOperator::RawSql, values: vec![],
-                       raw_sql: Some("id % 250000 = 0 OR id = 1".into()) }], 5),
-        (vec![filter("created_at", FilterOperator::Less, vec![text("2026-01-01 00:01:00")])], 59),
+        (
+            vec![Filter {
+                column: String::new(),
+                operator: FilterOperator::RawSql,
+                values: vec![],
+                raw_sql: Some("id % 250000 = 0 OR id = 1".into()),
+            }],
+            5,
+        ),
+        (
+            vec![filter(
+                "created_at",
+                FilterOperator::Less,
+                vec![text("2026-01-01 00:01:00")],
+            )],
+            59,
+        ),
         (vec![filter("label", FilterOperator::In, vec![])], 0),
     ];
     for (filters, expected) in cases {
-        let found = conn.count_rows(table.clone(), filters.clone()).await.unwrap();
+        let found = conn
+            .count_rows(table.clone(), filters.clone())
+            .await
+            .unwrap();
         assert_eq!(found, expected, "{filters:?}");
         let page = conn
-            .fetch_page(page_of(table.clone(), filters.clone(), vec![sort("id", false)], 30, 0))
+            .fetch_page(page_of(
+                table.clone(),
+                filters.clone(),
+                vec![sort("id", false)],
+                30,
+                0,
+            ))
             .await
             .unwrap();
         assert_eq!(page.rows.len() as u64, expected.min(30), "{filters:?}");
     }
 
     // A value that would be dangerous if it were pasted into the SQL.
-    let hostile = vec![filter("label", FilterOperator::Equal, vec![text("x' OR '1'='1")])];
+    let hostile = vec![filter(
+        "label",
+        FilterOperator::Equal,
+        vec![text("x' OR '1'='1")],
+    )];
     assert_eq!(conn.count_rows(table.clone(), hostile).await.unwrap(), 0);
 
     // A filter that makes no sense is refused before anything is sent.
     let error = conn
-        .count_rows(table.clone(), vec![filter("id", FilterOperator::Between, vec![int(1)])])
+        .count_rows(
+            table.clone(),
+            vec![filter("id", FilterOperator::Between, vec![int(1)])],
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
 
     // A column that does not exist is the server's error, passed on.
     let error = conn
-        .fetch_page(page_of(table, vec![filter("no_such_column", FilterOperator::Equal, vec![int(1)])], vec![], 1, 0))
+        .fetch_page(page_of(
+            table,
+            vec![filter(
+                "no_such_column",
+                FilterOperator::Equal,
+                vec![int(1)],
+            )],
+            vec![],
+            1,
+            0,
+        ))
         .await
         .unwrap_err();
     assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
@@ -664,7 +869,13 @@ pub async fn check_multiple_statements(f: &Flavor) {
     assert_eq!(run.results[2].rows_affected, Some(2));
     let rows = &run.results[3];
     assert_eq!(rows.rows_affected, None);
-    assert_eq!(rows.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "label"]);
+    assert_eq!(
+        rows.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "label"]
+    );
     assert_eq!(rows.rows.len(), 3);
     assert_eq!(string(&rows.rows[0][1]), "one");
     assert_eq!(string(&rows.rows[2][1]), "x");
@@ -676,7 +887,10 @@ pub async fn check_multiple_statements(f: &Flavor) {
 
     // The row limit keeps the first rows and says that more came.
     let run = conn
-        .run_query(format!("SELECT id FROM {table} ORDER BY id; SELECT 1"), Some(2))
+        .run_query(
+            format!("SELECT id FROM {table} ORDER BY id; SELECT 1"),
+            Some(2),
+        )
         .await;
     assert!(run.failure.is_none());
     assert_eq!(run.results[0].rows.len(), 2);
@@ -691,7 +905,10 @@ pub async fn check_multiple_statements(f: &Flavor) {
     let run = conn.run_query("SELEC 1".into(), None).await;
     let failure = run.failure.expect("syntax error");
     assert_eq!(failure.statement_index, 0);
-    assert!(failure.message.to_lowercase().contains("syntax"), "{failure:?}");
+    assert!(
+        failure.message.to_lowercase().contains("syntax"),
+        "{failure:?}"
+    );
     run_ok(&conn, &format!("DROP TABLE {table}")).await;
 }
 
@@ -724,14 +941,26 @@ pub async fn check_edits(f: &Flavor) {
     };
     let preview = conn.preview_edits(good.clone()).unwrap();
     assert_eq!(preview.len(), 3);
-    assert!(preview[0].contains("'Ada King'") && preview[0].ends_with(';'), "{preview:?}");
+    assert!(
+        preview[0].contains("'Ada King'") && preview[0].ends_with(';'),
+        "{preview:?}"
+    );
     assert!(preview[1].starts_with("INSERT INTO "), "{preview:?}");
     assert!(preview[2].starts_with("DELETE FROM "), "{preview:?}");
     let applied = conn.check_edits(good.clone()).await.unwrap();
     assert_eq!(applied.rows_affected, vec![1, 1, 1]);
-    assert_eq!(scalar(&conn, "SELECT name FROM customers WHERE id = 1").await, before);
-    assert_eq!(conn.count_rows(customers.clone(), vec![]).await.unwrap(), 200);
-    assert_eq!(number(&scalar(&conn, "SELECT COUNT(*) FROM orders").await), 1000.0);
+    assert_eq!(
+        scalar(&conn, "SELECT name FROM customers WHERE id = 1").await,
+        before
+    );
+    assert_eq!(
+        conn.count_rows(customers.clone(), vec![]).await.unwrap(),
+        200
+    );
+    assert_eq!(
+        number(&scalar(&conn, "SELECT COUNT(*) FROM orders").await),
+        1000.0
+    );
 
     // 2. An edit set whose last edit fails: the earlier edits are undone too.
     let mut bad = good.clone();
@@ -743,8 +972,14 @@ pub async fn check_edits(f: &Flavor) {
     });
     let error = conn.apply_edits(bad).await.unwrap_err();
     assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
-    assert_eq!(scalar(&conn, "SELECT name FROM customers WHERE id = 1").await, before);
-    assert_eq!(conn.count_rows(customers.clone(), vec![]).await.unwrap(), 200);
+    assert_eq!(
+        scalar(&conn, "SELECT name FROM customers WHERE id = 1").await,
+        before
+    );
+    assert_eq!(
+        conn.count_rows(customers.clone(), vec![]).await.unwrap(),
+        200
+    );
 
     // 3. A key that matches nothing fails the set, and nothing is saved.
     let stale = EditSet {
@@ -762,8 +997,14 @@ pub async fn check_edits(f: &Flavor) {
         ],
     };
     let error = conn.apply_edits(stale).await.unwrap_err();
-    assert!(error.message().contains("Edit 2 matched no row"), "{error:?}");
-    assert_eq!(string(&scalar(&conn, "SELECT country FROM customers WHERE id = 2").await), "DE");
+    assert!(
+        error.message().contains("Edit 2 matched no row"),
+        "{error:?}"
+    );
+    assert_eq!(
+        string(&scalar(&conn, "SELECT country FROM customers WHERE id = 2").await),
+        "DE"
+    );
 
     // 4. Saving a cell with the value it already has still counts as one row.
     let same = EditSet {
@@ -785,9 +1026,18 @@ pub async fn check_edits(f: &Flavor) {
             changes: vec![cell("quantity", int(77))],
         }],
     };
-    assert_eq!(conn.check_edits(items).await.unwrap().rows_affected, vec![1]);
     assert_eq!(
-        number(&scalar(&conn, "SELECT quantity FROM order_items WHERE order_id = 1 AND product_id = 4").await),
+        conn.check_edits(items).await.unwrap().rows_affected,
+        vec![1]
+    );
+    assert_eq!(
+        number(
+            &scalar(
+                &conn,
+                "SELECT quantity FROM order_items WHERE order_id = 1 AND product_id = 4"
+            )
+            .await
+        ),
         2.0
     );
 
@@ -805,21 +1055,36 @@ pub async fn check_edits(f: &Flavor) {
         table: temp.clone(),
         key_is_primary: true,
         edits: vec![
-            RowEdit::Insert { values: vec![cell("label", text("a")), cell("amount", int(1))] },
-            RowEdit::Insert { values: vec![cell("label", text("b"))] },
+            RowEdit::Insert {
+                values: vec![cell("label", text("a")), cell("amount", int(1))],
+            },
+            RowEdit::Insert {
+                values: vec![cell("label", text("b"))],
+            },
             RowEdit::Insert { values: vec![] },
         ],
     };
-    assert_eq!(conn.apply_edits(first).await.unwrap().rows_affected, vec![1, 1, 1]);
+    assert_eq!(
+        conn.apply_edits(first).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
     let second = EditSet {
         table: temp.clone(),
         key_is_primary: true,
         edits: vec![
-            RowEdit::Update { key: vec![cell("id", int(1))], changes: vec![cell("amount", Value::Null), cell("label", text("a2"))] },
-            RowEdit::Delete { key: vec![cell("id", int(2))] },
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: vec![cell("amount", Value::Null), cell("label", text("a2"))],
+            },
+            RowEdit::Delete {
+                key: vec![cell("id", int(2))],
+            },
         ],
     };
-    assert_eq!(conn.apply_edits(second).await.unwrap().rows_affected, vec![1, 1]);
+    assert_eq!(
+        conn.apply_edits(second).await.unwrap().rows_affected,
+        vec![1, 1]
+    );
     let page = conn
         .fetch_page(page_of(temp, vec![], vec![sort("id", false)], 10, 0))
         .await
@@ -829,6 +1094,10 @@ pub async fn check_edits(f: &Flavor) {
     assert_eq!(string(&page.rows[0][1]), "a2");
     assert_eq!(page.rows[0][2], Value::Null);
     assert_eq!(number(&page.rows[1][0]), 3.0);
-    assert_eq!(string(&page.rows[1][1]), "fresh", "the default filled the empty insert");
+    assert_eq!(
+        string(&page.rows[1][1]),
+        "fresh",
+        "the default filled the empty insert"
+    );
     run_ok(&conn, "DROP TABLE tg_edits").await;
 }

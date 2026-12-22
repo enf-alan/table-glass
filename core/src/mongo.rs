@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
@@ -74,6 +75,10 @@ pub struct FindResult {
 pub struct DocumentConnection {
     client: mongodb::Client,
     cancel: Notify,
+    /// Goes into the comment of every find and count, so that `cancel` can
+    /// find the work on the server and stop it there.
+    tag: String,
+    next_operation: AtomicU64,
     _tunnel: Option<Tunnel>,
 }
 
@@ -81,9 +86,9 @@ fn map_err(e: mongodb::error::Error) -> CoreError {
     match e.kind.as_ref() {
         ErrorKind::Command(command) => CoreError::database(command.message.clone()),
         ErrorKind::Authentication { message, .. } => CoreError::auth(message.clone()),
-        ErrorKind::ServerSelection { .. } | ErrorKind::Io(_) => CoreError::database(format!(
-            "The connection to the server was lost: {e}"
-        )),
+        ErrorKind::ServerSelection { .. } | ErrorKind::Io(_) => {
+            CoreError::database(format!("The connection to the server was lost: {e}"))
+        }
         _ => CoreError::database(e.to_string()),
     }
 }
@@ -165,6 +170,13 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
     }
     config.validate()?;
     let (config, tunnel) = crate::tunnel::through_tunnel(&config).await?;
+    let connect_error = |e: mongodb::error::Error, config: &ConnectionConfig| {
+        let error = connect_error(e, config);
+        match &tunnel {
+            Some(tunnel) => tunnel.name_target(error),
+            None => error,
+        }
+    };
 
     let mut options = ClientOptions::default();
     options.hosts = vec![match &config.socket_path {
@@ -205,17 +217,35 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
         }
     });
 
-    let client =
-        mongodb::Client::with_options(options).map_err(|e| connect_error(e, &config))?;
+    let client = mongodb::Client::with_options(options).map_err(|e| connect_error(e, &config))?;
     // The driver connects lazily; a ping makes it connect and log in now.
     client
         .database("admin")
         .run_command(doc! { "ping": 1 })
         .await
         .map_err(|e| connect_error(e, &config))?;
+    if config.user.is_empty() {
+        // A ping is answered without logging in. Listing is not, so this
+        // tells now whether the server wants a user name.
+        let listed = client
+            .database("admin")
+            .run_command(doc! { "listDatabases": 1, "nameOnly": true })
+            .await;
+        if let Err(e) = listed
+            && matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 13)
+        {
+            return Err(connect_error(e, &config));
+        }
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     Ok(Arc::new(DocumentConnection {
         client,
         cancel: Notify::new(),
+        tag: format!("tableglass-{}-{nanos}", std::process::id()),
+        next_operation: AtomicU64::new(1),
         _tunnel: tunnel,
     }))
 }
@@ -231,6 +261,61 @@ impl DocumentConnection {
             _ = self.cancel.notified() => Err(CoreError::cancelled()),
         }
     }
+
+    /// Like `cancellable`, for work that carries `comment`: on cancel the
+    /// server is told to stop it too.
+    async fn killable<T>(
+        &self,
+        comment: &str,
+        work: impl Future<Output = std::result::Result<T, mongodb::error::Error>>,
+    ) -> Result<T> {
+        tokio::select! {
+            result = work => result.map_err(|e| {
+                // 11601: the work was stopped on the server.
+                if matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 11601) {
+                    CoreError::cancelled()
+                } else {
+                    map_err(e)
+                }
+            }),
+            _ = self.cancel.notified() => {
+                // Best effort: a user who may not see or stop operations
+                // still gets the answer "cancelled" at once.
+                let _ = tokio::time::timeout(Duration::from_secs(3), self.kill(comment)).await;
+                Err(CoreError::cancelled())
+            }
+        }
+    }
+
+    fn next_comment(&self) -> String {
+        format!(
+            "{}-{}",
+            self.tag,
+            self.next_operation.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    /// Stops, on the server, the operations that carry `comment`.
+    async fn kill(&self, comment: &str) -> std::result::Result<(), mongodb::error::Error> {
+        let admin = self.client.database("admin");
+        let running: Vec<Document> = admin
+            .aggregate(vec![
+                doc! { "$currentOp": { "allUsers": false, "localOps": false } },
+                doc! { "$match": { "command.comment": comment } },
+                doc! { "$project": { "opid": 1 } },
+            ])
+            .await?
+            .try_collect()
+            .await?;
+        for operation in running {
+            if let Some(id) = operation.get("opid") {
+                admin
+                    .run_command(doc! { "killOp": 1, "op": id.clone() })
+                    .await?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -245,16 +330,15 @@ impl DocumentConnection {
                     .await
             })
             .await?;
-        Ok(format!(
-            "MongoDB {}",
-            info.get_str("version").unwrap_or("")
-        )
-        .trim()
-        .to_string())
+        Ok(format!("MongoDB {}", info.get_str("version").unwrap_or(""))
+            .trim()
+            .to_string())
     }
 
     pub async fn list_databases(&self) -> Result<Vec<DocumentDatabase>> {
-        let databases = self.cancellable(async { self.client.list_databases().await }).await?;
+        let databases = self
+            .cancellable(async { self.client.list_databases().await })
+            .await?;
         Ok(databases
             .into_iter()
             .map(|d| DocumentDatabase {
@@ -322,7 +406,11 @@ impl DocumentConnection {
             .client
             .database(&request.database)
             .collection::<Document>(&request.collection);
-        let mut find = coll.find(filter).skip(request.skip);
+        let comment = self.next_comment();
+        let mut find = coll
+            .find(filter)
+            .skip(request.skip)
+            .comment(Bson::String(comment.clone()));
         if request.limit > 0 {
             find = find.limit(i64::from(request.limit));
         }
@@ -333,7 +421,7 @@ impl DocumentConnection {
             find = find.sort(sort);
         }
         let documents: Vec<Document> = self
-            .cancellable(async { find.await?.try_collect().await })
+            .killable(&comment, async { find.await?.try_collect().await })
             .await?;
         Ok(FindResult {
             documents: documents
@@ -356,12 +444,38 @@ impl DocumentConnection {
             .client
             .database(&database)
             .collection::<Document>(&collection);
-        self.cancellable(async { coll.count_documents(filter).await })
-            .await
+        let comment = self.next_comment();
+        self.killable(&comment, async {
+            coll.count_documents(filter)
+                .comment(Bson::String(comment.clone()))
+                .await
+        })
+        .await
     }
 
-    /// Stops waiting for what is running now. The server ends the work when
-    /// it notices that nobody reads the answer.
+    /// How many finds and counts of this connection the server is still
+    /// working on. After `cancel` it goes back to 0.
+    pub async fn running_operations(&self) -> Result<u32> {
+        let prefix = format!("^{}-", self.tag);
+        let running: Vec<Document> = self
+            .cancellable(async {
+                self.client
+                    .database("admin")
+                    .aggregate(vec![
+                        doc! { "$currentOp": { "allUsers": false, "localOps": false } },
+                        doc! { "$match": { "command.comment": { "$regex": prefix } } },
+                        doc! { "$project": { "opid": 1 } },
+                    ])
+                    .await?
+                    .try_collect()
+                    .await
+            })
+            .await?;
+        Ok(running.len() as u32)
+    }
+
+    /// Stops what is running now. A find or a count is also stopped on the
+    /// server.
     pub fn cancel(&self) {
         self.cancel.notify_waiters();
     }
@@ -384,9 +498,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(d.keys().collect::<Vec<_>>(), ["age", "name"]);
-        let d = parse_document("filter", Some(r#"{"_id": {"$oid": "c00000000000000000000001"}}"#))
-            .unwrap()
-            .unwrap();
+        let d = parse_document(
+            "filter",
+            Some(r#"{"_id": {"$oid": "c00000000000000000000001"}}"#),
+        )
+        .unwrap()
+        .unwrap();
         assert!(matches!(d.get("_id"), Some(Bson::ObjectId(_))));
         assert!(parse_document("filter", Some("{name: 1}")).is_err());
         assert!(parse_document("sort", Some("[1]")).is_err());

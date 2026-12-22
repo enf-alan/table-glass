@@ -1,0 +1,16 @@
+# Stands in for the `whoami` crate, which tokio-postgres uses for one thing:
+# the name of the logged-in user, when a connection names no user.
+#
+# The real crate also reads the computer's name through the
+# SystemConfiguration framework, and a static library cannot say that it
+# needs a framework: the app would have to link it by hand. This one has only
+# the function that is used, and needs nothing.
+[package]
+name = "whoami"
+version = "2.1.3"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -61,19 +61,22 @@ pub(crate) async fn open_driver(
 ) -> Result<(Box<dyn SqlDriver>, Option<Tunnel>)> {
     config.validate()?;
     let (config, tunnel) = crate::tunnel::through_tunnel(config).await?;
-    let driver: Box<dyn SqlDriver> = match config.engine {
-        Engine::Postgres => Box::new(crate::postgres::PostgresDriver::connect(&config).await?),
-        Engine::Mysql | Engine::Mariadb => {
-            Box::new(crate::mysql::MysqlDriver::connect(&config).await?)
-        }
-        Engine::Sqlite => Box::new(crate::sqlite::SqliteDriver::connect(&config).await?),
-        other => {
-            return Err(CoreError::invalid(format!(
-                "{} is not a SQL database.",
-                other.info().name
-            )));
-        }
+    let opened: Result<Box<dyn SqlDriver>> = match config.engine {
+        Engine::Postgres => crate::postgres::PostgresDriver::connect(&config)
+            .await
+            .map(|d| Box::new(d) as Box<dyn SqlDriver>),
+        Engine::Mysql | Engine::Mariadb => crate::mysql::MysqlDriver::connect(&config)
+            .await
+            .map(|d| Box::new(d) as Box<dyn SqlDriver>),
+        Engine::Sqlite => crate::sqlite::SqliteDriver::connect(&config)
+            .await
+            .map(|d| Box::new(d) as Box<dyn SqlDriver>),
+        other => Err(CoreError::invalid(format!(
+            "{} is not a SQL database.",
+            other.info().name
+        ))),
     };
+    let driver = crate::tunnel::name_target(&tunnel, opened)?;
     Ok((driver, tunnel))
 }
 

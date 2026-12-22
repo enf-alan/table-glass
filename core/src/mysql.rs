@@ -187,7 +187,14 @@ fn type_name(column: &Column) -> String {
     if column.flags().contains(ColumnFlags::UNSIGNED_FLAG)
         && matches!(
             base,
-            "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" | "DECIMAL" | "FLOAT" | "DOUBLE"
+            "TINYINT"
+                | "SMALLINT"
+                | "MEDIUMINT"
+                | "INT"
+                | "BIGINT"
+                | "DECIMAL"
+                | "FLOAT"
+                | "DOUBLE"
         )
     {
         format!("{base} UNSIGNED")
@@ -294,7 +301,9 @@ fn convert(value: MyValue, column: &Column) -> Value {
                 }
                 MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE => Value::Date { value: text() },
                 MYSQL_TYPE_TIME | MYSQL_TYPE_TIME2 => Value::Time { value: text() },
-                MYSQL_TYPE_DATETIME | MYSQL_TYPE_DATETIME2 | MYSQL_TYPE_TIMESTAMP
+                MYSQL_TYPE_DATETIME
+                | MYSQL_TYPE_DATETIME2
+                | MYSQL_TYPE_TIMESTAMP
                 | MYSQL_TYPE_TIMESTAMP2 => Value::DateTime { value: text() },
                 MYSQL_TYPE_JSON => Value::Json { value: text() },
                 MYSQL_TYPE_GEOMETRY => Value::Bytes { value: bytes },
@@ -408,7 +417,8 @@ impl MysqlDriver {
             Some(s) => MyValue::Bytes(s.as_bytes().to_vec()),
             None => MyValue::NULL,
         };
-        let params = Params::Positional(vec![schema, MyValue::Bytes(table.name.as_bytes().to_vec())]);
+        let params =
+            Params::Positional(vec![schema, MyValue::Bytes(table.name.as_bytes().to_vec())]);
         Ok(self.query(sql, params).await?.1)
     }
 
@@ -733,7 +743,9 @@ impl SqlDriver for MysqlDriver {
         let conn = guard
             .as_mut()
             .ok_or_else(|| CoreError::database("The connection is closed."))?;
-        conn.query_drop("START TRANSACTION").await.map_err(map_err)?;
+        conn.query_drop("START TRANSACTION")
+            .await
+            .map_err(map_err)?;
         let mut affected = Vec::with_capacity(statements.len());
         let mut outcome = Ok(());
         for (index, statement) in statements.iter().enumerate() {

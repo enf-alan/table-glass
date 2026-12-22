@@ -230,7 +230,10 @@ mod tests {
     fn comments_do_not_split_and_do_not_count_as_statements() {
         assert_eq!(
             split_statements("-- one; two\nSELECT 1; /* a; /* nested; */ b; */ SELECT 2; -- end"),
-            vec!["-- one; two\nSELECT 1", "/* a; /* nested; */ b; */ SELECT 2"]
+            vec![
+                "-- one; two\nSELECT 1",
+                "/* a; /* nested; */ b; */ SELECT 2"
+            ]
         );
     }
 

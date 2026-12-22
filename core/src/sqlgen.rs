@@ -219,7 +219,11 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
             let values: Vec<&Value> = filter.values.iter().filter(|v| !v.is_null()).collect();
             if values.is_empty() {
                 // IN () is not SQL; an empty list matches nothing.
-                b.push(if filter.operator == In { "1 = 0" } else { "1 = 1" });
+                b.push(if filter.operator == In {
+                    "1 = 0"
+                } else {
+                    "1 = 1"
+                });
             } else {
                 b.ident(&filter.column);
                 b.push(if filter.operator == In {
@@ -299,7 +303,10 @@ pub fn page_query(
     b.push(&quote_table(dialect, &request.table));
     push_where(&mut b, &request.filters)?;
     push_order(&mut b, &request.sorts);
-    b.push(&format!(" LIMIT {} OFFSET {}", request.limit, request.offset));
+    b.push(&format!(
+        " LIMIT {} OFFSET {}",
+        request.limit, request.offset
+    ));
     Ok(b.finish())
 }
 
@@ -506,14 +513,23 @@ mod tests {
 
     #[test]
     fn quotes_identifiers_per_engine() {
-        assert_eq!(quote_ident(Dialect::Postgres, "quote\"inside"), "\"quote\"\"inside\"");
-        assert_eq!(quote_ident(Dialect::Sqlite, "Weird Table"), "\"Weird Table\"");
+        assert_eq!(
+            quote_ident(Dialect::Postgres, "quote\"inside"),
+            "\"quote\"\"inside\""
+        );
+        assert_eq!(
+            quote_ident(Dialect::Sqlite, "Weird Table"),
+            "\"Weird Table\""
+        );
         assert_eq!(quote_ident(Dialect::Mysql, "back`tick"), "`back``tick`");
         assert_eq!(
             quote_table(Dialect::Postgres, &TableRef::in_schema("sales", "regions")),
             "\"sales\".\"regions\""
         );
-        assert_eq!(quote_table(Dialect::Mysql, &TableRef::new("select")), "`select`");
+        assert_eq!(
+            quote_table(Dialect::Mysql, &TableRef::new("select")),
+            "`select`"
+        );
     }
 
     #[test]
@@ -526,7 +542,10 @@ mod tests {
         };
         assert_eq!(literal(Dialect::Postgres, &bytes), "'\\xdead'");
         assert_eq!(literal(Dialect::Sqlite, &bytes), "X'dead'");
-        assert_eq!(literal(Dialect::Postgres, &Value::Bool { value: true }), "TRUE");
+        assert_eq!(
+            literal(Dialect::Postgres, &Value::Bool { value: true }),
+            "TRUE"
+        );
         assert_eq!(literal(Dialect::Mysql, &Value::Bool { value: true }), "1");
         assert_eq!(literal(Dialect::Mysql, &Value::Null), "NULL");
         assert_eq!(
@@ -534,12 +553,22 @@ mod tests {
             "'NaN'"
         );
         assert_eq!(
-            literal(Dialect::Postgres, &Value::Decimal { value: "-12.50".into() }),
+            literal(
+                Dialect::Postgres,
+                &Value::Decimal {
+                    value: "-12.50".into()
+                }
+            ),
             "-12.50"
         );
         // A "decimal" that is not a number must not reach the SQL unquoted.
         assert_eq!(
-            literal(Dialect::Postgres, &Value::Decimal { value: "1; DROP TABLE x".into() }),
+            literal(
+                Dialect::Postgres,
+                &Value::Decimal {
+                    value: "1; DROP TABLE x".into()
+                }
+            ),
             "'1; DROP TABLE x'"
         );
     }
@@ -550,10 +579,22 @@ mod tests {
             table: TableRef::new("Weird Table"),
             filters: vec![
                 filter("Id", FilterOperator::GreaterOrEqual, vec![Value::int(1)]),
-                filter("select", FilterOperator::Contains, vec![Value::text("50%_off!")]),
-                filter("quote\"inside", FilterOperator::In, vec![Value::text("a"), Value::Null, Value::text("b")]),
+                filter(
+                    "select",
+                    FilterOperator::Contains,
+                    vec![Value::text("50%_off!")],
+                ),
+                filter(
+                    "quote\"inside",
+                    FilterOperator::In,
+                    vec![Value::text("a"), Value::Null, Value::text("b")],
+                ),
                 filter("Column With Space", FilterOperator::IsNull, vec![]),
-                filter("Id", FilterOperator::Between, vec![Value::int(1), Value::int(9)]),
+                filter(
+                    "Id",
+                    FilterOperator::Between,
+                    vec![Value::int(1), Value::int(9)],
+                ),
                 Filter {
                     column: String::new(),
                     operator: FilterOperator::RawSql,
@@ -562,8 +603,14 @@ mod tests {
                 },
             ],
             sorts: vec![
-                Sort { column: "select".into(), descending: true },
-                Sort { column: "Id".into(), descending: false },
+                Sort {
+                    column: "select".into(),
+                    descending: true,
+                },
+                Sort {
+                    column: "Id".into(),
+                    descending: false,
+                },
             ],
             limit: 50,
             offset: 100,
@@ -578,7 +625,9 @@ mod tests {
         assert_eq!(pg.params.len(), 6);
         assert_eq!(pg.params[1], Value::text("%50!%!_off!!%"));
         let my = page_query(Dialect::Mysql, &request, None).unwrap();
-        assert!(my.sql.starts_with("SELECT * FROM `Weird Table` WHERE `Id` >= ? AND `select` LIKE ? ESCAPE '!'"));
+        assert!(my.sql.starts_with(
+            "SELECT * FROM `Weird Table` WHERE `Id` >= ? AND `select` LIKE ? ESCAPE '!'"
+        ));
         assert!(my.preview.contains("`quote\"inside` IN ('a', 'b')"));
     }
 
@@ -624,26 +673,43 @@ mod tests {
             edits: vec![
                 RowEdit::Update {
                     key: vec![cell("id", Value::int(7))],
-                    changes: vec![cell("name", Value::text("O'Neil")), cell("notes", Value::Null)],
+                    changes: vec![
+                        cell("name", Value::text("O'Neil")),
+                        cell("notes", Value::Null),
+                    ],
                 },
                 RowEdit::Insert {
-                    values: vec![cell("name", Value::text("New")), cell("is_active", Value::Bool { value: true })],
+                    values: vec![
+                        cell("name", Value::text("New")),
+                        cell("is_active", Value::Bool { value: true }),
+                    ],
                 },
                 RowEdit::Insert { values: vec![] },
-                RowEdit::Delete { key: vec![cell("id", Value::int(9))] },
+                RowEdit::Delete {
+                    key: vec![cell("id", Value::int(9))],
+                },
             ],
         };
         let pg = edit_statements(Dialect::Postgres, &edits).unwrap();
-        assert_eq!(pg[0].sql, "UPDATE \"customers\" SET \"name\" = $1, \"notes\" = $2 WHERE \"id\" = $3");
+        assert_eq!(
+            pg[0].sql,
+            "UPDATE \"customers\" SET \"name\" = $1, \"notes\" = $2 WHERE \"id\" = $3"
+        );
         assert_eq!(
             pg[0].preview,
             "UPDATE \"customers\" SET \"name\" = 'O''Neil', \"notes\" = NULL WHERE \"id\" = 7"
         );
-        assert_eq!(pg[1].preview, "INSERT INTO \"customers\" (\"name\", \"is_active\") VALUES ('New', TRUE)");
+        assert_eq!(
+            pg[1].preview,
+            "INSERT INTO \"customers\" (\"name\", \"is_active\") VALUES ('New', TRUE)"
+        );
         assert_eq!(pg[2].sql, "INSERT INTO \"customers\" DEFAULT VALUES");
         assert_eq!(pg[3].sql, "DELETE FROM \"customers\" WHERE \"id\" = $1");
         let my = edit_statements(Dialect::Mysql, &edits).unwrap();
-        assert_eq!(my[0].sql, "UPDATE `customers` SET `name` = ?, `notes` = ? WHERE `id` = ?");
+        assert_eq!(
+            my[0].sql,
+            "UPDATE `customers` SET `name` = ?, `notes` = ? WHERE `id` = ?"
+        );
         assert_eq!(my[2].sql, "INSERT INTO `customers` () VALUES ()");
     }
 
@@ -653,7 +719,10 @@ mod tests {
             table: TableRef::new("no_primary_key"),
             key_is_primary: false,
             edits: vec![RowEdit::Delete {
-                key: vec![cell("label", Value::text("same")), cell("amount", Value::int(1))],
+                key: vec![
+                    cell("label", Value::text("same")),
+                    cell("amount", Value::int(1)),
+                ],
             }],
         };
         assert_eq!(

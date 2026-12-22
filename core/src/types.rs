@@ -9,26 +9,54 @@
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum Value {
     Null,
-    Bool { value: bool },
-    Int { value: i64 },
+    Bool {
+        value: bool,
+    },
+    Int {
+        value: i64,
+    },
     /// Only for unsigned 64-bit columns (MySQL `BIGINT UNSIGNED`).
-    UInt { value: u64 },
-    Float { value: f64 },
-    Decimal { value: String },
-    Text { value: String },
-    Bytes { value: Vec<u8> },
+    UInt {
+        value: u64,
+    },
+    Float {
+        value: f64,
+    },
+    Decimal {
+        value: String,
+    },
+    Text {
+        value: String,
+    },
+    Bytes {
+        value: Vec<u8>,
+    },
     /// `2026-12-22`
-    Date { value: String },
+    Date {
+        value: String,
+    },
     /// `13:45:30`, with fraction and zone offset when the column has them.
-    Time { value: String },
+    Time {
+        value: String,
+    },
     /// `2026-12-22 13:45:30`, no time zone.
-    DateTime { value: String },
+    DateTime {
+        value: String,
+    },
     /// `2026-12-22 13:45:30+00`, with a zone offset.
-    DateTimeTz { value: String },
-    Uuid { value: String },
+    DateTimeTz {
+        value: String,
+    },
+    Uuid {
+        value: String,
+    },
     /// JSON as the server wrote it.
-    Json { value: String },
-    Array { values: Vec<Value> },
+    Json {
+        value: String,
+    },
+    Array {
+        values: Vec<Value>,
+    },
 }
 
 impl Value {
@@ -87,7 +115,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())
@@ -113,7 +141,19 @@ pub(crate) fn pg_array_literal(values: &[Value]) -> String {
                 let quote = text.is_empty()
                     || text.eq_ignore_ascii_case("NULL")
                     || text.chars().any(|c| {
-                        matches!(c, '"' | '\\' | '{' | '}' | ',' | ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+                        matches!(
+                            c,
+                            '"' | '\\'
+                                | '{'
+                                | '}'
+                                | ','
+                                | ' '
+                                | '\t'
+                                | '\n'
+                                | '\r'
+                                | '\x0b'
+                                | '\x0c'
+                        )
                     });
                 if !quote {
                     out.push_str(&text);
@@ -379,8 +419,12 @@ pub enum RowEdit {
         changes: Vec<CellValue>,
     },
     /// Columns left out get their default.
-    Insert { values: Vec<CellValue> },
-    Delete { key: Vec<CellValue> },
+    Insert {
+        values: Vec<CellValue>,
+    },
+    Delete {
+        key: Vec<CellValue>,
+    },
 }
 
 /// The pending changes of one table.

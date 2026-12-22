@@ -94,7 +94,7 @@ fn map_err(e: tokio_postgres::Error) -> CoreError {
         return CoreError::database(db_message(db));
     }
     if e.is_closed() {
-        return CoreError::database("The connection to the server was lost.");
+        return CoreError::database("The connection is closed.");
     }
     CoreError::database(e.to_string())
 }
@@ -135,7 +135,9 @@ fn connect_error(e: tokio_postgres::Error, config: &ConnectionConfig) -> CoreErr
     if text.starts_with("error connecting to server") || text.contains("timeout") {
         return CoreError::unreachable(format!("Could not reach PostgreSQL at {target}: {cause}"));
     }
-    CoreError::database(format!("Could not connect to PostgreSQL at {target}: {text}"))
+    CoreError::database(format!(
+        "Could not connect to PostgreSQL at {target}: {text}"
+    ))
 }
 
 impl PostgresDriver {
@@ -889,11 +891,16 @@ mod tests {
 
     #[test]
     fn types_plain_values() {
-        assert_eq!(text_to_value(&Type::BOOL, "t".into()), Value::Bool { value: true });
+        assert_eq!(
+            text_to_value(&Type::BOOL, "t".into()),
+            Value::Bool { value: true }
+        );
         assert_eq!(text_to_value(&Type::INT8, "-42".into()), Value::int(-42));
         assert_eq!(
             text_to_value(&Type::FLOAT8, "Infinity".into()),
-            Value::Float { value: f64::INFINITY }
+            Value::Float {
+                value: f64::INFINITY
+            }
         );
         assert!(matches!(
             text_to_value(&Type::FLOAT4, "NaN".into()),
@@ -901,29 +908,44 @@ mod tests {
         ));
         assert_eq!(
             text_to_value(&Type::NUMERIC, "12345.678900".into()),
-            Value::Decimal { value: "12345.678900".into() }
+            Value::Decimal {
+                value: "12345.678900".into()
+            }
         );
         assert_eq!(
             text_to_value(&Type::BYTEA, "\\xdeadbeef".into()),
-            Value::Bytes { value: vec![0xde, 0xad, 0xbe, 0xef] }
+            Value::Bytes {
+                value: vec![0xde, 0xad, 0xbe, 0xef]
+            }
         );
-        assert_eq!(text_to_value(&Type::BYTEA, "\\x".into()), Value::Bytes { value: vec![] });
+        assert_eq!(
+            text_to_value(&Type::BYTEA, "\\x".into()),
+            Value::Bytes { value: vec![] }
+        );
         assert_eq!(text_to_value(&Type::TEXT, String::new()), Value::text(""));
     }
 
     #[test]
     fn reads_bytea_in_escape_form() {
-        assert_eq!(decode_bytea("a\\\\b\\000\\377"), Some(vec![b'a', b'\\', b'b', 0, 255]));
+        assert_eq!(
+            decode_bytea("a\\\\b\\000\\377"),
+            Some(vec![b'a', b'\\', b'b', 0, 255])
+        );
     }
 
     #[test]
     fn reads_arrays() {
         assert_eq!(
             text_to_value(&Type::INT4_ARRAY, "{1,2,NULL}".into()),
-            Value::Array { values: vec![Value::int(1), Value::int(2), Value::Null] }
+            Value::Array {
+                values: vec![Value::int(1), Value::int(2), Value::Null]
+            }
         );
         assert_eq!(
-            text_to_value(&Type::TEXT_ARRAY, r#"{one,"two words","with \"quote\"","NULL",""}"#.into()),
+            text_to_value(
+                &Type::TEXT_ARRAY,
+                r#"{one,"two words","with \"quote\"","NULL",""}"#.into()
+            ),
             Value::Array {
                 values: vec![
                     Value::text("one"),
@@ -942,12 +964,19 @@ mod tests {
             text_to_value(&Type::INT4_ARRAY, "[0:1]={{1,2},{3,4}}".into()),
             Value::Array {
                 values: vec![
-                    Value::Array { values: vec![Value::int(1), Value::int(2)] },
-                    Value::Array { values: vec![Value::int(3), Value::int(4)] },
+                    Value::Array {
+                        values: vec![Value::int(1), Value::int(2)]
+                    },
+                    Value::Array {
+                        values: vec![Value::int(3), Value::int(4)]
+                    },
                 ]
             }
         );
         // Not an array literal (int2vector writes "1 2"): kept as text.
-        assert_eq!(text_to_value(&Type::INT2_VECTOR, "1 2".into()), Value::text("1 2"));
+        assert_eq!(
+            text_to_value(&Type::INT2_VECTOR, "1 2".into()),
+            Value::text("1 2")
+        );
     }
 }
