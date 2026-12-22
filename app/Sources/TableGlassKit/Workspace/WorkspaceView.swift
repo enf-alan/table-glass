@@ -111,6 +111,12 @@ struct WorkspaceView: View {
         } message: {
             Text("This cannot be undone. Saved queries are kept.")
         }
+        .sheet(isPresented: Binding(get: { model.safePrompt != nil }, set: { if !$0 { model.answerSafePrompt(send: false) } })) {
+            if let prompt = model.safePrompt {
+                SafePromptView(model: model, prompt: prompt)
+                    .interactiveDismissDisabled()
+            }
+        }
         .sheet(isPresented: $model.showsDatabases) {
             DatabaseSwitcherView(model: model)
         }
