@@ -106,12 +106,20 @@ case "$OP" in
         rm -rf "$DIR"
         echo "stopped"
         ;;
-    tree | windows) send "$(json op="$OP")" ;;
+    tree | windows | keytrace) send "$(json op="$OP")" ;;
     click) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}")" ;;
     dclick) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}" count=2)" ;;
     type) [ $# -ge 2 ] || usage; send "$(json op=type target="$1" text="$2")" ;;
     key) [ $# -ge 1 ] || usage; K="$1"; shift; send "$(json op=key key="$K" modifiers="$(list "$@")")" ;;
-    choose) [ $# -ge 2 ] || usage; send "$(json op=choose target="$1" value="$2" index="${3:-0}")" > /dev/null; sleep 0.4; send "$(json op=menuresult)" ;;
+    choose)
+        # choose <popup> <item> [index]   or   choose <popup> <submenu> <item>...
+        [ $# -ge 2 ] || usage
+        if [ $# -ge 3 ] && ! [[ "$3" =~ ^[0-9]+$ ]]; then
+            T="$1"; shift; send "$(json op=choose target="$T" path="$(list "$@")")" > /dev/null
+        else
+            send "$(json op=choose target="$1" value="$2" index="${3:-0}")" > /dev/null
+        fi
+        sleep 0.4; send "$(json op=menuresult)" ;;
     context) [ $# -ge 2 ] || usage; T="$1"; shift; send "$(json op=context target="$T" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)" ;;
     toolbar) send "$(json op=toolbar target="${1:-}")" ;;
     slide) [ $# -ge 2 ] || usage; send "$(json op=slide target="$1" value="$2")" ;;
@@ -131,6 +139,10 @@ case "$OP" in
         else
             send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
         fi
+        ;;
+    complete)
+        # complete [n]   list the editor's suggestions at the caret, or accept number n (from 0)
+        if [ $# -ge 1 ]; then send "$(json op=complete index="$1")"; else send "$(json op=complete)"; fi
         ;;
     caret)
         # caret <offset> [length]   put the caret (or a selection) in the text view that has the keyboard

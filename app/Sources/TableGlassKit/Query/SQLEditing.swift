@@ -131,8 +131,43 @@ public final class EditorSettings {
         didSet { defaults.set(wrapLines, forKey: "editor.wrapLines") }
     }
 
+    /// What the editor suggests while typing.
+    public var suggestTables: Bool {
+        didSet { defaults.set(suggestTables, forKey: "editor.suggestTables") }
+    }
+
+    public var suggestFunctions: Bool {
+        didSet { defaults.set(suggestFunctions, forKey: "editor.suggestFunctions") }
+    }
+
+    public var suggestKeywords: Bool {
+        didSet { defaults.set(suggestKeywords, forKey: "editor.suggestKeywords") }
+    }
+
+    /// Put a space behind an accepted suggestion.
+    public var spaceAfterSuggestion: Bool {
+        didSet { defaults.set(spaceAfterSuggestion, forKey: "editor.spaceAfterSuggestion") }
+    }
+
+    public var completionOptions: CompletionOptions {
+        CompletionOptions(tables: suggestTables, functions: suggestFunctions, keywords: suggestKeywords)
+    }
+
+    public var suggestsNothing: Bool { completionOptions.nothing }
+
+    /// "Disable all suggestions": off for all three, or all three on again.
+    public func setSuggestions(off: Bool) {
+        suggestTables = !off
+        suggestFunctions = !off
+        suggestKeywords = !off
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        suggestTables = defaults.object(forKey: "editor.suggestTables") as? Bool ?? true
+        suggestFunctions = defaults.object(forKey: "editor.suggestFunctions") as? Bool ?? true
+        suggestKeywords = defaults.object(forKey: "editor.suggestKeywords") as? Bool ?? true
+        spaceAfterSuggestion = defaults.object(forKey: "editor.spaceAfterSuggestion") as? Bool ?? false
         let saved = defaults.double(forKey: "editor.fontSize")
         fontSize = Self.fontSizes.contains(saved) ? saved : 13
         wrapLines = defaults.object(forKey: "editor.wrapLines") as? Bool ?? true

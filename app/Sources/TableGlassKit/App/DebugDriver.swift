@@ -176,7 +176,7 @@ final class DebugDriver: NSObject {
             return try key(command["key"] as? String ?? "", modifiers: command["modifiers"] as? [String] ?? [])
         case "choose":
             // Opens the popup with a click, then picks the item from the open menu.
-            pendingMenuPath = [command["value"] as? String ?? ""]
+            pendingMenuPath = command["path"] as? [String] ?? [command["value"] as? String ?? ""]
             lastMenuResult = "the menu did not open"
             return try click(try find(target, index: index), count: 1, right: false)
         case "context":
@@ -184,6 +184,8 @@ final class DebugDriver: NSObject {
             pendingMenuPath = command["path"] as? [String] ?? []
             lastMenuResult = "the menu did not open"
             return try click(try find(target, index: index), count: 1, right: true)
+        case "keytrace":
+            return Self.keyTrace
         case "menuresult":
             return lastMenuResult
         case "slide":
@@ -226,6 +228,20 @@ final class DebugDriver: NSObject {
                 in: table, at: NSPoint(x: rect.midX, y: rect.midY), right: !path.isEmpty,
                 modifiers: try flags(command["modifiers"] as? [String] ?? []), count: command["count"] as? Int ?? 1
             )
+        case "complete":
+            // Lists what the editor suggests at the caret (the open list, or what Esc would show); with a number, picks that one.
+            guard let view = (Self.keyWindow ?? NSApp.keyWindow)?.firstResponder as? EditorTextView, let coordinator = view.coordinator else {
+                throw Failure(description: "no SQL editor has the keyboard")
+            }
+            let open = coordinator.popup.isVisible
+            let items = open ? coordinator.popup.items : coordinator.suggestions(forced: true)?.items ?? []
+            if let pick = command["index"] as? Int {
+                guard items.indices.contains(pick) else { throw Failure(description: "there are \(items.count) suggestions") }
+                coordinator.accept(items[pick])
+                return "accepted \(items[pick])"
+            }
+            let list = items.isEmpty ? "no suggestions" : items.prefix(12).joined(separator: " | ") + (items.count > 12 ? " | ... \(items.count) in all" : "")
+            return "\(open ? "list open, picked \(coordinator.popup.selected ?? "-")" : "list closed"): \(list)"
         case "caret":
             // Puts the caret (or a selection) in the text view that has the keyboard.
             guard let view = (Self.keyWindow ?? NSApp.keyWindow)?.firstResponder as? NSTextView else {
@@ -467,6 +483,8 @@ final class DebugDriver: NSObject {
         ("k", 40), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("`", 50),
     ].map { ($0.0, (code: UInt16($0.1), characters: $0.0)) })) { first, _ in first }
 
+    nonisolated(unsafe) private static var keyTrace = ""
+
     private func key(_ name: String, modifiers: [String]) throws -> String {
         guard let key = Self.keyCodes[name.lowercased()] else {
             throw Failure(description: "unknown key \"\(name)\"; known: \(Self.keyCodes.keys.sorted().joined(separator: ", "))")
@@ -497,9 +515,16 @@ final class DebugDriver: NSObject {
                 charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.code
             ) else { continue }
             DispatchQueue.main.async {
+                // A plain letter, digit or sign is typed text: AppKit gives it to the view that has the keyboard,
+                // and does not ask the menus first (or the system's Globe-E item would take every "e").
+                let typesText = flags.intersection([.command, .control]).isEmpty && key.characters.count == 1
+                    && key.characters.unicodeScalars.allSatisfy { $0.value > 32 && $0.value < 127 }
+                if type == .keyDown, !typesText {
+                    if window.performKeyEquivalent(with: event) { Self.keyTrace = "window took \(name)"; return }
+                    if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { Self.keyTrace = "menu took \(name)"; return }
+                }
                 if type == .keyDown {
-                    if window.performKeyEquivalent(with: event) { return }
-                    if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
+                    Self.keyTrace = "sent \(name), responder \(window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "-")"
                 }
                 window.sendEvent(event)
             }

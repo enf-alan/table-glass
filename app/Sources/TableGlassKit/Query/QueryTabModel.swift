@@ -81,6 +81,8 @@ public final class QueryTabModel {
     public private(set) var statusIsError = false
 
     @ObservationIgnored public var runner: QueryRunning?
+    /// The names of the database, for suggestions; asked each time, so it is always the current list.
+    @ObservationIgnored public var catalog: () -> CompletionCatalog = { CompletionCatalog() }
     /// Told every statement that runs, for the console log and the history.
     @ObservationIgnored public var onStatement: ((String, String) -> Void)?
     @ObservationIgnored private var cancelRequested = false

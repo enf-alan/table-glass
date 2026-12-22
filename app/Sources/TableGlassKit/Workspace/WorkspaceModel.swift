@@ -223,6 +223,7 @@ public final class WorkspaceModel {
                 self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
                 self?.library?.record(sql)
             }
+            made.catalog = { [weak self] in self?.completionCatalog ?? CompletionCatalog() }
             made.onFileStateChanged = { [weak self, weak made] in
                 guard let self, let made, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
                 self.tabs[index].fileName = made.fileURL?.lastPathComponent
@@ -234,6 +235,45 @@ public final class WorkspaceModel {
 
     public var currentQuery: QueryTabModel? {
         selectedTabID.flatMap { queries[$0] }
+    }
+
+    // MARK: Names for the editor's suggestions
+
+    /// The columns of the tables and views, by table name in small letters; read after the item list.
+    public private(set) var columnNames: [String: [String]] = [:]
+    @ObservationIgnored private var columnLoad: Task<Void, Never>?
+    /// More tables than this and their columns are not read ahead: the list would take too long.
+    public static let columnReadAheadLimit = 300
+
+    public var completionCatalog: CompletionCatalog {
+        let items = sections.flatMap(\.items)
+        return CompletionCatalog(
+            tables: items.filter { $0.kind == .table || $0.kind == .view }.map(\.name),
+            functions: items.filter { $0.kind == .function }.map(\.name),
+            columns: columnNames
+        )
+    }
+
+    /// Reads the column names of every table, one after the other, without holding anything up.
+    private func loadColumnNames() {
+        columnLoad?.cancel()
+        columnNames = [:]
+        guard let browser = backend?.browser else { return }
+        let tables = sections.flatMap(\.items).filter { $0.kind == .table || $0.kind == .view }.prefix(Self.columnReadAheadLimit)
+        columnLoad = Task { [weak self] in
+            for table in tables {
+                guard !Task.isCancelled else { return }
+                if let columns = try? await browser.columnInfo(table: table.name, schema: table.schema) {
+                    guard !Task.isCancelled else { return }
+                    self?.columnNames[table.name.lowercased()] = columns.map(\.name)
+                }
+            }
+        }
+    }
+
+    /// For tests: waits until the column names are read.
+    public func waitForColumnNames() async {
+        await columnLoad?.value
     }
 
     // MARK: History, saved queries and files
@@ -482,6 +522,7 @@ public final class WorkspaceModel {
             let loaded = try await backend.loadItems()
             guard mine == attempt else { return }
             sections = loaded
+            loadColumnNames()
             if let selected = selectedItemID, !loaded.contains(where: { $0.items.contains { $0.id == selected } }) {
                 selectedItemID = nil
             }
