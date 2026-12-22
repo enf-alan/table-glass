@@ -1,0 +1,191 @@
+import Foundation
+import Observation
+
+/// One SQL editor tab: its text, what ran, and what came back.
+@MainActor
+@Observable
+public final class QueryTabModel {
+    public enum Scope: String, CaseIterable, Sendable {
+        case current = "Run Current"
+        case all = "Run All"
+
+        public var keys: String { self == .current ? "⌘↩" : "⇧⌘↩" }
+    }
+
+    /// What one statement did.
+    @MainActor
+    public struct Entry: Identifiable {
+        public enum Outcome {
+            case rows(TableGridModel)
+            case done(String)
+            case failed(String)
+        }
+
+        public let id = UUID()
+        /// Counted from 1 over the statements of this run.
+        public let number: Int
+        public let sql: String
+        public let outcome: Outcome
+        public let elapsedMs: Double
+
+        public var grid: TableGridModel? {
+            if case .rows(let grid) = outcome { return grid }
+            return nil
+        }
+
+        public var isFailure: Bool {
+            if case .failed = outcome { return true }
+            return false
+        }
+
+        /// One line for the message list.
+        public var summary: String {
+            switch outcome {
+            case .rows(let grid):
+                let count = grid.resultRowCount
+                return "\(count.formatted()) \(count == 1 ? "row" : "rows")\(grid.resultWasCut ? " (the limit; more were left out)" : "")"
+            case .done(let text): return text
+            case .failed(let text): return text
+            }
+        }
+    }
+
+    public static let rowLimits: [Int?] = [nil, 100, 500, 1000, 5000, 10000, 50000, 100_000, 500_000]
+
+    public var text = ""
+    /// The selection of the editor, in UTF-16 units; set by the text view.
+    public var selection = NSRange(location: 0, length: 0)
+    /// Keep at most this many rows of a statement; `nil` keeps all.
+    public var rowLimit: Int? = 1000
+    public var defaultScope = Scope.current
+    /// Stop at the first statement that fails; off: go on with the next ones.
+    public var returnOnError = true
+
+    public private(set) var isRunning = false
+    public private(set) var entries: [Entry] = []
+    /// The result set shown; `nil` shows the messages.
+    public var shownEntry: UUID?
+    /// One line under the editor about the last run.
+    public private(set) var status = ""
+    public private(set) var statusIsError = false
+
+    @ObservationIgnored public var runner: QueryRunning?
+    /// Told every statement that runs, for the console log and the history.
+    @ObservationIgnored public var onStatement: ((String, String) -> Void)?
+    @ObservationIgnored private var cancelRequested = false
+
+    public init(runner: QueryRunning?) {
+        self.runner = runner
+    }
+
+    public static func label(for limit: Int?) -> String {
+        limit.map { "Limit \($0.formatted()) rows" } ?? "No limit"
+    }
+
+    public var resultEntries: [Entry] { entries.filter { $0.grid != nil } }
+
+    /// The statements a run would take: the selected text if any, else the statement at the caret or all of them.
+    public func statements(for scope: Scope) -> [String] {
+        let whole = text as NSString
+        let escapes = runner?.usesBackslashEscapes ?? false
+        if selection.length > 0, selection.location + selection.length <= whole.length {
+            let part = whole.substring(with: selection)
+            return SQLScanner.statements(in: part, backslashEscapes: escapes).map { (part as NSString).substring(with: $0) }
+        }
+        switch scope {
+        case .all:
+            return SQLScanner.statements(in: text, backslashEscapes: escapes).map { whole.substring(with: $0) }
+        case .current:
+            return SQLScanner.statement(at: min(selection.location, whole.length), in: text, backslashEscapes: escapes).map { [whole.substring(with: $0)] } ?? []
+        }
+    }
+
+    public func run(_ scope: Scope) async {
+        guard !isRunning else { return }
+        guard let runner else {
+            fail("Not connected. Press ⇧⌘R to connect again.")
+            return
+        }
+        let statements = statements(for: scope)
+        guard !statements.isEmpty else {
+            fail(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Type a query first." : "There is no statement to run here.")
+            return
+        }
+        isRunning = true
+        cancelRequested = false
+        entries = []
+        shownEntry = nil
+        status = statements.count == 1 ? "Running..." : "Running \(statements.count) statements..."
+        statusIsError = false
+        let began = Date()
+        var failures = 0
+        var stopped = false
+        for (position, sql) in statements.enumerated() {
+            if cancelRequested { stopped = true; break }
+            let outcome = await runner.run(sql: sql, maxRows: rowLimit)
+            for result in outcome.results {
+                entries.append(entry(position + 1, sql, result))
+            }
+            if let failure = outcome.failure {
+                failures += 1
+                let text = outcome.cancelled ? "Cancelled." : failure
+                entries.append(Entry(number: position + 1, sql: sql, outcome: .failed(text), elapsedMs: 0))
+                onStatement?(sql, text)
+                if outcome.cancelled || returnOnError { stopped = position < statements.count - 1 || outcome.cancelled; break }
+            } else {
+                onStatement?(sql, outcome.results.last.map { summary(of: $0) } ?? "Done")
+            }
+        }
+        isRunning = false
+        let elapsed = Date().timeIntervalSince(began) * 1000
+        let sets = resultEntries
+        shownEntry = failures > 0 ? nil : sets.last?.id
+        if let failed = entries.last(where: \.isFailure) {
+            statusIsError = true
+            status = failed.summary + (stopped && statements.count > 1 ? " · Stopped at statement \(failed.number) of \(statements.count)." : "")
+        } else if statements.count == 1, let only = entries.last {
+            status = "\(only.summary) · \(Self.time(elapsed))"
+        } else {
+            status = "\(statements.count) statements · \(Self.time(elapsed))"
+        }
+    }
+
+    /// Stops the running statement; the statements after it are not run.
+    public func cancel() async {
+        guard isRunning else { return }
+        cancelRequested = true
+        await runner?.cancelQuery()
+    }
+
+    private func fail(_ message: String) {
+        status = message
+        statusIsError = true
+    }
+
+    private func summary(of result: QueryResult) -> String {
+        if !result.columns.isEmpty {
+            return "\(result.rows.count.formatted()) \(result.rows.count == 1 ? "row" : "rows")"
+        }
+        if let changed = result.rowsAffected {
+            return "\(changed.formatted()) \(changed == 1 ? "row" : "rows") affected"
+        }
+        return "Done"
+    }
+
+    private func entry(_ number: Int, _ sql: String, _ result: QueryResult) -> Entry {
+        guard !result.columns.isEmpty else {
+            return Entry(number: number, sql: sql, outcome: .done(summary(of: result)), elapsedMs: result.elapsedMs)
+        }
+        let grid = TableGridModel(
+            table: "Result \(number)", schema: nil, browser: ResultRows(columns: result.columns, rows: result.rows),
+            readOnlyReason: ResultRows.readOnlyReason, isQueryResult: true, limit: max(result.rows.count, 1)
+        )
+        grid.resultRowCount = result.rows.count
+        grid.resultWasCut = result.truncated
+        return Entry(number: number, sql: sql, outcome: .rows(grid), elapsedMs: result.elapsedMs)
+    }
+
+    static func time(_ ms: Double) -> String {
+        ms < 1000 ? "\(Int(ms.rounded())) ms" : String(format: "%.2f s", ms / 1000)
+    }
+}

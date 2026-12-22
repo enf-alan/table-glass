@@ -89,11 +89,19 @@ public final class TableGridModel {
     /// Why the rows cannot be changed (a view), or `nil` when they can.
     public let readOnlyReason: String?
 
-    public init(table: String, schema: String?, browser: TableBrowsing, readOnlyReason: String? = nil) {
+    /// The rows of a query result, not of a table: no filter bar, no new rows, no table tools.
+    public let isQueryResult: Bool
+    /// For a query result: how many rows came, and whether the row limit cut it.
+    public var resultRowCount = 0
+    public var resultWasCut = false
+
+    public init(table: String, schema: String?, browser: TableBrowsing, readOnlyReason: String? = nil, isQueryResult: Bool = false, limit: Int? = nil) {
+        if let limit { self.limit = limit }
         self.table = table
         self.schema = schema
         self.browser = browser
         self.readOnlyReason = readOnlyReason
+        self.isQueryResult = isQueryResult
     }
 
     public var isEditable: Bool { readOnlyReason == nil && !columns.isEmpty }

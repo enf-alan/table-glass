@@ -226,6 +226,16 @@ final class DebugDriver: NSObject {
                 in: table, at: NSPoint(x: rect.midX, y: rect.midY), right: !path.isEmpty,
                 modifiers: try flags(command["modifiers"] as? [String] ?? []), count: command["count"] as? Int ?? 1
             )
+        case "caret":
+            // Puts the caret (or a selection) in the text view that has the keyboard.
+            guard let view = (Self.keyWindow ?? NSApp.keyWindow)?.firstResponder as? NSTextView else {
+                throw Failure(description: "no text view has the keyboard")
+            }
+            let length = (view.string as NSString).length
+            let location = min(command["index"] as? Int ?? 0, length)
+            let range = NSRange(location: location, length: min(command["count"] as? Int ?? 0, length - location))
+            view.setSelectedRange(range)
+            return "caret at \(range.location), \(range.length) selected of \(length)"
         case "header":
             let path = command["path"] as? [String] ?? []
             let table = try gridTable()
@@ -329,7 +339,8 @@ final class DebugDriver: NSObject {
             result.append(Element(
                 object: object, window: window, role: role, identifier: identifier, label: label,
                 value: String(value.prefix(120)), frame: object.accessibilityFrame(),
-                enabled: object.isAccessibilityEnabled(), depth: depth
+                // A text view is not a control and reports itself as not enabled; it is usable when it can be edited.
+                enabled: (object as? NSTextView).map { $0.isEditable || $0.isSelectable } ?? object.isAccessibilityEnabled(), depth: depth
             ))
             nextDepth += 1
         }

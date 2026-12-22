@@ -87,10 +87,10 @@ struct WorkspaceView: View {
                     text: "Choose an item in the list on the left, or press ⌘E for a SQL editor.", style: style
                 )
             case .query:
-                Placeholder(
-                    symbol: "text.cursor", title: "SQL editor",
-                    text: "The SQL editor is not built yet. It comes with the next parts of TableGlass.", style: style
-                )
+                if let query = model.queries[tab.id] {
+                    QueryTabView(model: query, style: style, canRun: model.runsSQL || model.link != .connected)
+                        .id(ObjectIdentifier(query))
+                }
             case .item(let name):
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)

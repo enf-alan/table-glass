@@ -196,10 +196,32 @@ private func translating<T>(_ work: () async throws -> T) async throws -> T {
     }
 }
 
-struct SQLBackend: WorkspaceBackend, TableBrowsing {
+struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
     let link: SqlConnection
 
     var browser: TableBrowsing? { self }
+    var runner: QueryRunning? { self }
+
+    var usesBackslashEscapes: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+
+    func run(sql: String, maxRows: Int?) async -> QueryOutcome {
+        let run = await link.runQuery(sql: sql, maxRows: maxRows.map { UInt64(clamping: $0) })
+        return QueryOutcome(
+            results: run.results.map { result in
+                QueryResult(
+                    columns: result.columns.map { GridColumn(name: $0.name, typeName: $0.typeName) },
+                    rows: result.rows.map { $0.map(GridValue.init) },
+                    rowsAffected: result.rowsAffected.map { Int(clamping: $0) },
+                    truncated: result.truncated, elapsedMs: result.elapsedMs
+                )
+            },
+            failure: run.failure?.message, cancelled: run.failure?.cancelled ?? false
+        )
+    }
+
+    func cancelQuery() async {
+        try? await link.cancel()
+    }
 
     func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
         let request = PageRequest(

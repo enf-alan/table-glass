@@ -44,7 +44,7 @@ struct TableContentView: View {
                     }
                 )
                 if model.displayRowCount == 0, model.error == nil, !model.isLoading {
-                    Text(model.offset > 0 ? "No rows on this page" : model.appliedFilters.isEmpty ? "This table has no rows" : "No rows match the filter")
+                    Text(model.isQueryResult ? "The query returned no rows" : model.offset > 0 ? "No rows on this page" : model.appliedFilters.isEmpty ? "This table has no rows" : "No rows match the filter")
                         .font(.callout)
                         .foregroundStyle(style.secondary)
                         .padding(.top, 70)
@@ -100,19 +100,22 @@ struct TableContentView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 10) {
+            if !model.isQueryResult {
             Picker("View", selection: .constant(0)) {
-                Text("Data").tag(0)
-                Text("Structure").tag(1)
+                    Text("Data").tag(0)
+                    Text("Structure").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(true)
+                .help("The structure view is not built yet")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .disabled(true)
-            .help("The structure view is not built yet")
 
             if model.isLoading, !model.isFirstLoad {
                 ProgressView().controlSize(.small)
             }
+            if !model.isQueryResult {
             Button { model.toggleFilterBar() } label: {
                 Label(
                     model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))",
@@ -128,6 +131,7 @@ struct TableContentView: View {
             .disabled(!model.isEditable)
             .help(model.readOnlyReason ?? "Add a row (⌘I)")
             .uiID("grid.addRow")
+            }
             if model.hasChanges {
                 Text(model.changeCount == 1 ? "1 row changed · ⌘S commits" : "\(model.changeCount) rows changed · ⌘S commits")
                     .font(.callout)
@@ -161,11 +165,14 @@ struct TableContentView: View {
                     .help("Show all columns")
                     .uiID("grid.showAll")
             }
-            Text(model.countText)
+            let count = model.isQueryResult ? "\(model.resultRowCount.formatted()) \(model.resultRowCount == 1 ? "row" : "rows")\(model.resultWasCut ? " · cut at the row limit" : "")" : model.countText
+            Text(count)
                 .font(.callout)
                 .foregroundStyle(style.secondary)
                 .monospacedDigit()
-                .uiID("grid.count", text: model.countText)
+                .uiID("grid.count", text: count)
+            // A query result is one page: all its rows are here.
+            if !model.isQueryResult {
             Button { Task { await model.previousPage() } } label: {
                 Image(systemName: "chevron.left")
             }
@@ -189,6 +196,7 @@ struct TableContentView: View {
             .help("Next page")
             .accessibilityLabel("Next page")
             .uiID("grid.next")
+            }
         }
         .controlSize(.small)
         .padding(.horizontal, 10)

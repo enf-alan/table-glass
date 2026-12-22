@@ -132,6 +132,11 @@ case "$OP" in
             send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
         fi
         ;;
+    caret)
+        # caret <offset> [length]   put the caret (or a selection) in the text view that has the keyboard
+        [ $# -ge 1 ] || usage
+        send "$(json op=caret index="$1" count="${2:-0}")"
+        ;;
     edit)
         # edit <row> <column> <text> [escape]  double-click a cell, type, then press Return (or Esc)
         [ $# -ge 3 ] || usage
