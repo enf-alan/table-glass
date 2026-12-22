@@ -25,6 +25,7 @@ struct WelcomeView: View {
                 content
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding([.vertical, .trailing], 14)
         }
@@ -85,7 +86,7 @@ struct WelcomeView: View {
             VStack(spacing: 2) {
                 Text("Version \(TableGlassApp.version) · core \(info.coreVersion)")
                 Text("SQLite \(info.sqliteVersion.text)")
-                    .accessibilityIdentifier("welcome.sqliteVersion")
+                    .uiID("welcome.sqliteVersion")
             }
             .font(.callout)
             .foregroundStyle(style.secondary)
@@ -99,7 +100,7 @@ struct WelcomeView: View {
             }
             .buttonStyle(.glass)
             .controlSize(.large)
-            .accessibilityIdentifier("welcome.create")
+            .uiID("welcome.create")
             .padding(.horizontal, 28)
             .padding(.bottom, 26)
         }
@@ -114,7 +115,9 @@ struct WelcomeView: View {
                     .foregroundStyle(style.secondary)
                 TextField("", text: $model.search, prompt: Text("Search for connection...").foregroundStyle(style.secondary))
                     .textFieldStyle(.plain)
-                    .accessibilityIdentifier("welcome.search")
+                    // Escape empties the search and shows every connection again.
+                    .onExitCommand { model.search = "" }
+                    .uiID("welcome.search")
                 if !model.search.isEmpty {
                     Button {
                         model.search = ""
@@ -141,7 +144,7 @@ struct WelcomeView: View {
             .buttonStyle(.glass)
             .help("New connection")
             .accessibilityLabel("New connection")
-            .accessibilityIdentifier("welcome.add")
+            .uiID("welcome.add")
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
@@ -171,6 +174,7 @@ struct WelcomeView: View {
     }
 
     private var list: some View {
+        ScrollViewReader { proxy in
         List(selection: $model.selection) {
             ForEach(model.rows) { row in
                 ConnectionRowView(
@@ -179,6 +183,7 @@ struct WelcomeView: View {
                     isSearching: model.isSearching,
                     toggle: { model.open(row.id) }
                 )
+                .uiID("row.\(row.item.name)")
                 .tag(row.id)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -190,6 +195,8 @@ struct WelcomeView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        // Rows never show through the search field above while the list is scrolled.
+        .clipped()
         .contextMenu(forSelectionType: UUID.self) { ids in
             if let id = ids.first {
                 rowMenu(id)
@@ -213,7 +220,14 @@ struct WelcomeView: View {
             return true
         }
         .padding(.bottom, 6)
-        .accessibilityIdentifier("welcome.list")
+        .uiID("welcome.list")
+        // A connection that was just saved, duplicated or selected is brought into view.
+        .onChange(of: model.selection) { _, selected in
+            if let selected {
+                withAnimation { proxy.scrollTo(selected) }
+            }
+        }
+        }
     }
 
     private func tagColor(_ row: ConnectionStore.Row) -> HexColor? {

@@ -20,7 +20,6 @@ final class ConnectionFormWindowController: NSWindowController, NSWindowDelegate
             defer: false
         )
         window.title = form.draft.driver.formTitle
-        window.titleVisibility = .hidden
         window.prepareForGlass()
         window.isReleasedWhenClosed = false
         #if DEBUG
@@ -143,6 +142,5 @@ private struct FormRoot: View {
             style: appearance.style(for: form.draft.look, dark: colorScheme == .dark),
             onSave: onSave, onConnect: onConnect, onCancel: onCancel
         )
-        .ignoresSafeArea()
     }
 }

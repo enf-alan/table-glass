@@ -4,6 +4,9 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let appearanceStore = AppearanceStore()
     private var welcomeWindow: WelcomeWindowController?
+    #if DEBUG
+    private var debugDriver: DebugDriver?
+    #endif
     private lazy var welcomeModel = makeWelcomeModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: break
         }
         openDebugSheet()
+        if let folder = UserDefaults.standard.string(forKey: "debug.driver") {
+            let driver = DebugDriver(folder: URL(fileURLWithPath: folder))
+            driver.start()
+            debugDriver = driver
+        }
         #endif
     }
 

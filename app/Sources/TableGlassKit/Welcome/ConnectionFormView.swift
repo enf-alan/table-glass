@@ -27,41 +27,22 @@ struct ConnectionFormView: View {
         }
         let sshRows: CGFloat = !driver.supportsSSH ? 0 : (form.draft.ssh.isEnabled ? (form.draft.ssh.usesKey ? 6 : 5) : 1)
         let lookRows: CGFloat = form.draft.look.opacity == nil ? 3 : 5
-        // Never taller than the screen can show; then the fields scroll.
-        let room = (NSScreen.main?.visibleFrame.height ?? 800) - 200
-        return min(room, (3 + rows + sshRows + lookRows) * 34 + 70)
+        return (3 + rows + sshRows + lookRows) * 34 + 70
+    }
+
+    /// The most height the fields may take on this screen; above it they scroll.
+    private var room: CGFloat {
+        (NSScreen.main?.visibleFrame.height ?? 800) - 160
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                // Room for the window's close button.
-                Spacer().frame(width: 58)
-                DriverBadge(driver: driver, statusColor: form.draft.statusColor, size: 28)
-                Text(driver.formTitle)
-                    .font(.title3.weight(.semibold))
-                Spacer()
+            if formHeight > room {
+                ScrollView { fields }
+                    .frame(height: room)
+            } else {
+                fields
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 12)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    common
-                    Divider().padding(.vertical, 2)
-                    driverFields
-                    if driver.supportsSSH {
-                        Divider().padding(.vertical, 2)
-                        ssh
-                    }
-                    Divider().padding(.vertical, 2)
-                    look
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 14)
-            }
-            .frame(height: formHeight)
 
             Divider()
             footer
@@ -72,6 +53,23 @@ struct ConnectionFormView: View {
         .tint(style.accent.color)
     }
 
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            common
+            Divider().padding(.vertical, 2)
+            driverFields
+            if driver.supportsSSH {
+                Divider().padding(.vertical, 2)
+                ssh
+            }
+            Divider().padding(.vertical, 2)
+            look
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+    }
+
     // MARK: Common part
 
     private var common: some View {
@@ -79,7 +77,7 @@ struct ConnectionFormView: View {
             row("Name") {
                 TextField("", text: $form.draft.name, prompt: Text("Connection name"))
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("form.name")
+                    .uiID("form.name")
             }
             row("Status color") {
                 HStack(spacing: 8) {
@@ -95,6 +93,7 @@ struct ConnectionFormView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Status color \(hex)")
+                        .uiID("form.color.\(hex)")
                         .accessibilityAddTraits(isChosen ? .isSelected : [])
                     }
                     ColorPicker(
@@ -118,7 +117,7 @@ struct ConnectionFormView: View {
                     }
                     .labelsHidden()
                     .frame(width: 150)
-                    .accessibilityIdentifier("form.tag")
+                    .uiID("form.tag")
                 }
             }
             row("Safe Mode") {
@@ -129,6 +128,7 @@ struct ConnectionFormView: View {
                 }
                 .labelsHidden()
                 .frame(width: 180)
+                .uiID("form.safeMode")
                 Spacer()
             }
         }
@@ -143,7 +143,7 @@ struct ConnectionFormView: View {
             row("File path") {
                 TextField("", text: $form.draft.filePath, prompt: Text("/path/to/database.sqlite"))
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("form.filePath")
+                    .uiID("form.filePath")
                 Button("Select file...") {
                     if let path = Self.chooseFile(title: "Select the database file") {
                         form.draft.filePath = path
@@ -159,7 +159,7 @@ struct ConnectionFormView: View {
             row("URL") {
                 TextField("", text: $form.draft.url, prompt: Text("mongodb://localhost:27017/admin"))
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("form.url")
+                    .uiID("form.url")
             }
             sslRow(keyLabel: "Certificate Key", certLabel: nil, caLabel: "Certificate Authority")
             row("Dialect") { dialectPicker }
@@ -181,25 +181,25 @@ struct ConnectionFormView: View {
             }
             TextField("", text: $form.draft.host, prompt: Text(form.draft.usesSocket ? "/path/to/server.sock" : "127.0.0.1"))
                 .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("form.host")
+                .uiID("form.host")
             if !form.draft.usesSocket {
                 Text("Port")
                 TextField("", text: $form.draft.port, prompt: Text(driver.defaultPort.map { String($0) } ?? ""))
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 70)
-                    .accessibilityIdentifier("form.port")
+                    .uiID("form.port")
             }
         }
         row("User") {
             TextField("", text: $form.draft.user, prompt: Text(driver == .redis || driver == .valkey ? "default" : "user name"))
                 .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("form.user")
+                .uiID("form.user")
         }
         row("Password") {
             SecureField("", text: $form.password, prompt: Text(passwordPrompt))
                 .textFieldStyle(.roundedBorder)
                 .disabled(form.draft.passwordMode != .keychain)
-                .accessibilityIdentifier("form.password")
+                .uiID("form.password")
             Picker("Password storage", selection: $form.draft.passwordMode) {
                 ForEach(driver.passwordModes, id: \.self) { mode in
                     Text(mode.label).tag(mode)
@@ -207,6 +207,7 @@ struct ConnectionFormView: View {
             }
             .labelsHidden()
             .frame(width: 160)
+            .uiID("form.passwordMode")
             if form.draft.passwordMode == .commandLine {
                 Button("Command...") { form.showsPasswordCommand = true }
                     .popover(isPresented: $form.showsPasswordCommand) {
@@ -228,7 +229,7 @@ struct ConnectionFormView: View {
             row("Database") {
                 TextField("", text: $form.draft.database, prompt: Text("database name"))
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("form.database")
+                    .uiID("form.database")
             }
         }
         if driver == .mysql {
@@ -306,7 +307,7 @@ struct ConnectionFormView: View {
             }
             .labelsHidden()
             .frame(width: 180)
-            .accessibilityIdentifier("form.sslMode")
+            .uiID("form.sslMode")
             fileButton(keyLabel, path: $form.draft.sslKeyPath)
             if let certLabel {
                 fileButton(certLabel, path: $form.draft.sslCertPath)
@@ -413,20 +414,22 @@ struct ConnectionFormView: View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle("Over SSH", isOn: $form.draft.ssh.isEnabled)
                 .toggleStyle(.switch)
-                .accessibilityIdentifier("form.ssh")
+                .uiID("form.ssh")
             if form.draft.ssh.isEnabled {
                 row("Server") {
                     TextField("", text: $form.draft.ssh.host, prompt: Text("ssh.example.com"))
                         .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("form.sshHost")
+                        .uiID("form.sshHost")
                     Text("Port")
                     TextField("", text: $form.draft.ssh.port, prompt: Text("22"))
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 70)
+                        .uiID("form.sshPort")
                 }
                 row("User") {
                     TextField("", text: $form.draft.ssh.user, prompt: Text("user name"))
                         .textFieldStyle(.roundedBorder)
+                        .uiID("form.sshUser")
                 }
                 row("Password") {
                     SecureField("", text: $form.sshPassword, prompt: Text(form.draft.ssh.passwordMode == .keychain ? "password" : ""))
@@ -442,6 +445,7 @@ struct ConnectionFormView: View {
                 }
                 row("") {
                     Toggle("Use SSH key", isOn: $form.draft.ssh.usesKey)
+                        .uiID("form.sshUseKey")
                     if form.draft.ssh.usesKey {
                         Button(form.draft.ssh.keyPath.isEmpty ? "Import a private key..." : (form.draft.ssh.keyPath as NSString).lastPathComponent) {
                             if let path = Self.chooseFile(title: "Import a private key", startIn: "~/.ssh") {
@@ -484,8 +488,10 @@ struct ConnectionFormView: View {
                 .font(.callout.weight(.medium))
             row("Light style") {
                 stylePicker($form.draft.look.lightStyle, styles: AppStyle.light)
+                    .uiID("form.lightStyle")
                 Text("Dark style")
                 stylePicker($form.draft.look.darkStyle, styles: AppStyle.dark)
+                    .uiID("form.darkStyle")
                 Spacer(minLength: 0)
             }
             row("Transparency") {
@@ -496,6 +502,7 @@ struct ConnectionFormView: View {
                         form.draft.look.blur = on ? WindowAppearance.standard.blur : nil
                     }
                 ))
+                .uiID("form.ownLook")
                 Spacer()
             }
             if form.draft.look.opacity != nil {
@@ -553,15 +560,16 @@ struct ConnectionFormView: View {
                     Task { await form.test() }
                 }
                 .disabled(form.message == .testing)
-                .accessibilityIdentifier("form.test")
+                .uiID("form.test")
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
+                    .uiID("form.cancel")
                 Button("Save", action: onSave)
-                    .accessibilityIdentifier("form.save")
+                    .uiID("form.save")
                 Button("Connect", action: onConnect)
                     .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("form.connect")
+                    .uiID("form.connect")
             }
         }
         .padding(.horizontal, 20)
@@ -581,14 +589,14 @@ struct ConnectionFormView: View {
             Label(text, systemImage: "checkmark.circle.fill")
                 .font(.callout)
                 .foregroundStyle(.green)
-                .accessibilityIdentifier("form.message")
+                .uiID("form.message")
         case .failure(let text):
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .accessibilityIdentifier("form.message")
+                .uiID("form.message")
         }
     }
 

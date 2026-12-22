@@ -16,7 +16,7 @@ struct DriverChooserView: View {
                 TextField("Search for database type...", text: $model.search)
                     .textFieldStyle(.plain)
                     .onSubmit { model.create() }
-                    .accessibilityIdentifier("chooser.search")
+                    .uiID("chooser.search")
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -47,13 +47,15 @@ struct DriverChooserView: View {
                 }
                 .fixedSize()
                 Button("New Group") { model.onNewGroup() }
+                    .uiID("chooser.newGroup")
                 Spacer()
                 Button("Cancel", role: .cancel, action: close)
                     .keyboardShortcut(.cancelAction)
+                    .uiID("chooser.cancel")
                 Button("Create") { model.create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.chosen == nil)
-                    .accessibilityIdentifier("chooser.create")
+                    .uiID("chooser.create")
             }
             .padding(16)
         }
@@ -62,29 +64,34 @@ struct DriverChooserView: View {
 
     private func tile(_ driver: Driver) -> some View {
         let isChosen = model.chosen == driver
-        return VStack(spacing: 8) {
-            DriverBadge(driver: driver, size: 44)
-            Text(driver.displayName)
-                .font(.callout)
+        // A button, so that one click selects at once, also in a window that is not in front.
+        return Button {
+            model.selection = driver
+        } label: {
+            VStack(spacing: 8) {
+                DriverBadge(driver: driver, size: 44)
+                Text(driver.displayName)
+                    .font(.callout)
+            }
+            .frame(width: 104, height: 92)
+            .background(
+                isChosen ? AnyShapeStyle(Color.accentColor.opacity(0.22)) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isChosen ? Color.accentColor : .clear, lineWidth: 1.5)
+            )
+            .contentShape(Rectangle())
         }
-        .frame(width: 104, height: 92)
-        .background(
-            isChosen ? AnyShapeStyle(Color.accentColor.opacity(0.22)) : AnyShapeStyle(.quaternary.opacity(0.5)),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isChosen ? Color.accentColor : .clear, lineWidth: 1.5)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
             model.selection = driver
             model.create()
-        }
-        .onTapGesture { model.selection = driver }
+        })
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("chooser.driver.\(driver.rawValue)")
+        .uiID("chooser.driver.\(driver.rawValue)")
     }
 }
 
@@ -102,7 +109,7 @@ struct GroupEditorView: View {
             TextField("Group name", text: $model.name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
-                .accessibilityIdentifier("group.name")
+                .uiID("group.name")
             VStack(alignment: .leading, spacing: 6) {
                 Text("Choose icon")
                     .font(.callout)
@@ -122,6 +129,7 @@ struct GroupEditorView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(icon.isEmpty ? "folder" : icon)
+                        .uiID("group.icon.\(icon.isEmpty ? "folder" : icon)")
                         .accessibilityAddTraits(isChosen ? .isSelected : [])
                     }
                 }
@@ -130,9 +138,11 @@ struct GroupEditorView: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: close)
                     .keyboardShortcut(.cancelAction)
+                    .uiID("group.cancel")
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canSave)
+                    .uiID("group.save")
             }
         }
         .padding(20)
@@ -158,20 +168,22 @@ struct ImportURLView: View {
             TextField("Connection URL", text: $model.text, prompt: Text("postgresql://user:password@host:5432/database"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(importURL)
-                .accessibilityIdentifier("import.url")
+                .uiID("import.url")
             if let error = model.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("import.error")
+                    .uiID("import.error")
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: close)
                     .keyboardShortcut(.cancelAction)
+                    .uiID("import.cancel")
                 Button("Import", action: importURL)
                     .keyboardShortcut(.defaultAction)
+                    .uiID("import.import")
             }
         }
         .padding(20)
