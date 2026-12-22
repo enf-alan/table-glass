@@ -59,7 +59,46 @@ struct WorkspaceView: View {
                 }
             }
         } message: {
-            Text("The changes in this tab are not committed yet. Commit them with ⌘S first to keep them.")
+            Text(model.closeToConfirm.flatMap { model.queries[$0] } != nil
+                ? "The changes in this file are not saved yet. Save them with ⌘S first to keep them."
+                : "The changes in this tab are not committed yet. Commit them with ⌘S first to keep them.")
+        }
+        .alert(model.namePrompt?.title ?? "Name", isPresented: Binding(
+            get: { model.namePrompt != nil },
+            set: { if !$0 { model.namePrompt = nil } }
+        )) {
+            TextField("Name", text: $model.namePromptText)
+            .uiID("query.name")
+            Button("Cancel", role: .cancel) { model.namePrompt = nil }
+            Button("Save") { model.finishNamePrompt() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Saved queries are .sql files in the queries folder and are listed under Queries for every connection.")
+        }
+        .alert("The query or file could not be used", isPresented: Binding(
+            get: { model.libraryProblem != nil },
+            set: { if !$0 { model.libraryProblem = nil } }
+        )) {
+            Button("OK", role: .cancel) { model.libraryProblem = nil }
+        } message: {
+            Text(model.libraryProblem ?? "")
+        }
+        .alert("Delete \"\(model.deleteToConfirm?.name ?? "")\"?", isPresented: Binding(
+            get: { model.deleteToConfirm != nil },
+            set: { if !$0 { model.deleteToConfirm = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { model.deleteToConfirm = nil }
+            Button("Delete", role: .destructive) {
+                if let query = model.deleteToConfirm { model.delete(query) }
+            }
+        } message: {
+            Text("The file of this saved query is moved to the Trash.")
+        }
+        .alert("Clear all history of this connection?", isPresented: $model.clearHistoryToConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear History", role: .destructive) { model.library?.clearHistory() }
+        } message: {
+            Text("This cannot be undone. Saved queries are kept.")
         }
         .alert("Rename Tab", isPresented: Binding(
             get: { model.renaming != nil },
@@ -88,7 +127,11 @@ struct WorkspaceView: View {
                 )
             case .query:
                 if let query = model.queries[tab.id] {
-                    QueryTabView(model: query, style: style, canRun: model.runsSQL || model.link != .connected)
+                    QueryTabView(
+                        model: query, style: style, canRun: model.runsSQL || model.link != .connected,
+                        addToQueries: { model.askName(.addCurrent) },
+                        saveAs: { NSApp.sendAction(#selector(AppCommands.saveAs(_:)), to: nil, from: nil) }
+                    )
                         .id(ObjectIdentifier(query))
                 }
             case .item(let name):
@@ -179,6 +222,10 @@ struct WorkspaceSidebar: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.sidebarMode == .history, let library = model.library {
+                HistoryList(model: model, library: library, style: style)
+            } else if model.sidebarMode == .queries, let library = model.library {
+                SavedQueryList(model: model, library: library, style: style)
             } else {
                 Placeholder(symbol: emptySymbol, title: emptyTitle, text: emptyText, style: style)
             }
@@ -310,13 +357,22 @@ struct WorkspaceTabBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(model.tabs) { tab in
-                        TabButton(model: model, tab: tab, style: style)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(model.tabs) { tab in
+                            TabButton(model: model, tab: tab, style: style)
+                                .id(tab.id)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+                // With many tabs, the one that is shown is always in view.
+                .onChange(of: model.selectedTabID) { _, selected in
+                    if let selected {
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(selected) }
                     }
                 }
-                .padding(.horizontal, 6)
             }
             Button {
                 model.newTab()

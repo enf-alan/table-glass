@@ -52,7 +52,18 @@ public final class QueryTabModel {
 
     public static let rowLimits: [Int?] = [nil, 100, 500, 1000, 5000, 10000, 50000, 100_000, 500_000]
 
-    public var text = ""
+    public var text = "" {
+        didSet { if text != oldValue { noteFileState() } }
+    }
+    /// The file the text was opened from or saved to.
+    public private(set) var fileURL: URL?
+    /// The text as it is in the file.
+    @ObservationIgnored private var savedText = ""
+    @ObservationIgnored private var toldUnsaved = false
+    /// Told when the file, or whether it has unsaved changes, changes.
+    @ObservationIgnored public var onFileStateChanged: (() -> Void)?
+    /// Counts up when the text was set from outside the editor, so the editor takes over the selection too.
+    public private(set) var textRevision = 0
     /// The selection of the editor, in UTF-16 units; set by the text view.
     public var selection = NSRange(location: 0, length: 0)
     /// Keep at most this many rows of a statement; `nil` keeps all.
@@ -76,6 +87,59 @@ public final class QueryTabModel {
 
     public init(runner: QueryRunning?) {
         self.runner = runner
+    }
+
+    // MARK: Text from outside, and files
+
+    public var hasUnsavedChanges: Bool { fileURL != nil && text != savedText }
+
+    private func noteFileState() {
+        if hasUnsavedChanges != toldUnsaved {
+            toldUnsaved = hasUnsavedChanges
+            onFileStateChanged?()
+        }
+    }
+
+    /// Puts text at the caret, in place of the selection.
+    public func insert(_ addition: String) {
+        let whole = text as NSString
+        let location = min(selection.location, whole.length)
+        let range = NSRange(location: location, length: min(selection.length, whole.length - location))
+        selection = NSRange(location: location + (addition as NSString).length, length: 0)
+        text = whole.replacingCharacters(in: range, with: addition)
+        textRevision += 1
+    }
+
+    /// Shows the text of a file; saving writes back to it.
+    public func attach(_ url: URL, text contents: String) {
+        fileURL = url
+        savedText = contents
+        if text != contents {
+            text = contents
+            selection = NSRange(location: 0, length: 0)
+            textRevision += 1
+        }
+        toldUnsaved = false
+        onFileStateChanged?()
+    }
+
+    /// The file was renamed; the text stays as it is.
+    public func fileMoved(to url: URL) {
+        fileURL = url
+        onFileStateChanged?()
+    }
+
+    public func save(to url: URL? = nil) throws {
+        guard let target = url ?? fileURL else { return }
+        do {
+            try Data(text.utf8).write(to: target, options: .atomic)
+        } catch {
+            throw ConnectionFailure("\(target.lastPathComponent) could not be saved: \(error.localizedDescription)")
+        }
+        fileURL = target
+        savedText = text
+        toldUnsaved = false
+        onFileStateChanged?()
     }
 
     public static func label(for limit: Int?) -> String {

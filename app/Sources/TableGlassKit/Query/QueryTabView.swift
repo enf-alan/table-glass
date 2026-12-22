@@ -7,10 +7,13 @@ struct QueryTabView: View {
     let style: AppStyle
     /// False for a database that takes no SQL (Redis, MongoDB).
     let canRun: Bool
+    /// Saves the text as a saved query, or to a file of the user's choice.
+    var addToQueries: () -> Void = {}
+    var saveAs: () -> Void = {}
 
     var body: some View {
         VSplitView {
-            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false)
+            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, revision: model.textRevision)
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
                     if model.text.isEmpty {
@@ -61,6 +64,9 @@ struct QueryTabView: View {
                     Picker("Default", selection: $model.defaultScope) {
                         ForEach(QueryTabModel.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    Divider()
+                    Button("Add to Queries") { addToQueries() }
+                    Button("Save SQL as...") { saveAs() }
                 } label: {
                     Label("Run options", systemImage: "chevron.down").labelStyle(.iconOnly)
                 }

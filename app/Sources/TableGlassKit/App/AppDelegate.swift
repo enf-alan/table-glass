@@ -108,6 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let store = welcomeModel.store
         let model = WorkspaceModel(connection: connection, connector: connector)
+        // With `-connections.file <path>` the history and saved queries live next to that file, away from the real ones.
+        let libraryFolder = UserDefaults.standard.string(forKey: "connections.file")
+            .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }
+            ?? QueryLibrary.standardFolder()
+        model.library = QueryLibrary(folder: libraryFolder, connectionID: connection.id)
         await model.connect()
         if case .failed(let reason) = model.link {
             return reason

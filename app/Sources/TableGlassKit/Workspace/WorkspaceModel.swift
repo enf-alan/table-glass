@@ -18,6 +18,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
     public var customName: String?
     /// True while the tab holds changes that are not committed yet.
     public var hasPendingChanges = false
+    /// For a SQL editor that shows a file: the file's name.
+    public var fileName: String?
 
     public init(id: UUID = UUID(), kind: Kind, customName: String? = nil) {
         self.id = id
@@ -29,7 +31,7 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         if let customName, !customName.isEmpty { return customName }
         switch kind {
         case .empty: return "New Tab"
-        case .query: return "SQL Query"
+        case .query: return fileName ?? "SQL Query"
         case .item(let name): return name
         }
     }
@@ -219,6 +221,12 @@ public final class WorkspaceModel {
             let made = QueryTabModel(runner: backend?.runner)
             made.onStatement = { [weak self] sql, outcome in
                 self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
+                self?.library?.record(sql)
+            }
+            made.onFileStateChanged = { [weak self, weak made] in
+                guard let self, let made, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+                self.tabs[index].fileName = made.fileURL?.lastPathComponent
+                self.tabs[index].hasPendingChanges = made.hasUnsavedChanges
             }
             queries[tab] = made
         }
@@ -226,6 +234,164 @@ public final class WorkspaceModel {
 
     public var currentQuery: QueryTabModel? {
         selectedTabID.flatMap { queries[$0] }
+    }
+
+    // MARK: History, saved queries and files
+
+    /// The history of this connection and the saved queries; `nil` keeps nothing.
+    public var library: QueryLibrary?
+    /// Something about a file or a saved query that went wrong; shown as an alert.
+    public var libraryProblem: String?
+    /// The row picked in the Queries or History list.
+    public var selectedLibraryRow: String?
+
+    /// A question for a name, for a new or renamed saved query.
+    public struct NamePrompt: Equatable {
+        public enum Purpose: Equatable {
+            case newQuery
+            case addCurrent
+            case addText(String)
+            case rename(SavedQuery)
+        }
+
+        public var purpose: Purpose
+
+        public var title: String {
+            switch purpose {
+            case .newQuery: "New Query"
+            case .addCurrent, .addText: "Add to Queries"
+            case .rename: "Rename Query"
+            }
+        }
+    }
+
+    public var namePrompt: NamePrompt?
+    /// The name typed into the question. Kept apart from `namePrompt`: the dialog's field shows a stored text
+    /// from the start, but not one read through an optional.
+    public var namePromptText = ""
+    /// The saved query whose delete waits for the user's word.
+    public var deleteToConfirm: SavedQuery?
+    public var clearHistoryToConfirm = false
+
+    /// A new editor tab with this text.
+    @discardableResult
+    public func openQuery(text: String) -> QueryTabModel? {
+        let tab = newTab(.query)
+        guard let query = queries[tab] else { return nil }
+        query.text = text
+        query.selection = NSRange(location: (text as NSString).length, length: 0)
+        return query
+    }
+
+    /// Shows a `.sql` file in an editor tab; the tab that already shows it when there is one.
+    public func openFile(_ url: URL) {
+        if let open = queries.first(where: { $0.value.fileURL?.standardizedFileURL == url.standardizedFileURL }) {
+            select(open.key)
+            return
+        }
+        do {
+            let text = try QueryLibrary.text(of: url)
+            // An untouched empty editor is reused, as a new document replaces an empty one.
+            let query: QueryTabModel?
+            if let current = currentQuery, current.text.isEmpty, current.fileURL == nil {
+                query = current
+            } else {
+                query = queries[newTab(.query)]
+            }
+            query?.attach(url, text: text)
+        } catch {
+            libraryProblem = error.localizedDescription
+        }
+    }
+
+    /// Puts text into the editor that is shown, at the caret; a new editor when none is shown.
+    public func insertIntoEditor(_ text: String) {
+        if let current = currentQuery {
+            // On a line of its own, so it does not run into the statement before it.
+            let before = (current.text as NSString).substring(to: min(current.selection.location, (current.text as NSString).length))
+            current.insert(before.isEmpty || before.hasSuffix("\n") ? text : "\n" + text)
+        } else {
+            openQuery(text: text)
+        }
+    }
+
+    /// Runs text in a new editor tab.
+    public func runInNewTab(_ text: String) {
+        guard let query = openQuery(text: text) else { return }
+        Task { await query.run(.all) }
+    }
+
+    public func open(_ query: SavedQuery) { openFile(query.url) }
+
+    public func text(of query: SavedQuery) -> String? {
+        do {
+            return try QueryLibrary.text(of: query.url)
+        } catch {
+            libraryProblem = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Saves the editor's text: to its file, or `false` when it has none yet (the caller then asks where).
+    public func saveCurrentQuery() -> Bool {
+        guard let query = currentQuery, query.fileURL != nil else { return false }
+        save(query, to: nil)
+        return true
+    }
+
+    public func save(_ query: QueryTabModel, to url: URL?) {
+        do {
+            try query.save(to: url)
+            library?.reloadSaved()
+        } catch {
+            libraryProblem = error.localizedDescription
+        }
+    }
+
+    public func askName(_ purpose: NamePrompt.Purpose) {
+        if case .rename(let query) = purpose { namePromptText = query.name } else { namePromptText = "" }
+        namePrompt = NamePrompt(purpose: purpose)
+    }
+
+    /// Does what the name was asked for. A name that cannot be used keeps the question open.
+    public func finishNamePrompt() {
+        guard let prompt = namePrompt, let library else { return }
+        do {
+            switch prompt.purpose {
+            case .newQuery:
+                let made = try library.save(name: namePromptText, text: "")
+                namePrompt = nil
+                open(made)
+            case .addCurrent:
+                guard let query = currentQuery else { break }
+                let made = try library.save(name: namePromptText, text: query.text)
+                namePrompt = nil
+                // The editor now shows the saved query: ⌘S writes to it.
+                if query.fileURL == nil { query.attach(made.url, text: query.text) }
+            case .addText(let text):
+                try library.save(name: namePromptText, text: text)
+                namePrompt = nil
+            case .rename(let old):
+                let made = try library.rename(old, to: namePromptText)
+                namePrompt = nil
+                if let open = queries.values.first(where: { $0.fileURL?.standardizedFileURL == old.url.standardizedFileURL }) {
+                    open.fileMoved(to: made.url)
+                }
+            }
+            sidebarMode = .queries
+        } catch {
+            namePrompt = nil
+            libraryProblem = error.localizedDescription
+        }
+    }
+
+    public func delete(_ query: SavedQuery) {
+        deleteToConfirm = nil
+        do {
+            try library?.delete(query)
+        } catch {
+            libraryProblem = error.localizedDescription
+        }
     }
 
     /// Why a foreign key could not be followed; shown as an alert.
