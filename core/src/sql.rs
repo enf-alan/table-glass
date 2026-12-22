@@ -258,6 +258,100 @@ impl SqlConnection {
         Ok(structure::definition_text(dialect, &object, kind, &answers))
     }
 
+    /// The statements that would save this definition. Nothing is run.
+    pub fn preview_definition(
+        &self,
+        object: TableRef,
+        kind: ObjectKind,
+        text: String,
+        is_new: bool,
+    ) -> Result<Vec<String>> {
+        let save = structure::definition_save(
+            self.driver.dialect(),
+            &object,
+            kind,
+            &text,
+            is_new,
+            self.engine == Engine::Mariadb,
+        )?;
+        Ok(save
+            .drop
+            .into_iter()
+            .chain(std::iter::once(save.create))
+            .map(|s| s + ";")
+            .collect())
+    }
+
+    /// Saves a definition: makes the item when `is_new`, else replaces it.
+    /// Where the old item has to be dropped first and the new definition then
+    /// fails, the old one is put back.
+    pub async fn save_definition(
+        &self,
+        object: TableRef,
+        kind: ObjectKind,
+        text: String,
+        is_new: bool,
+    ) -> Result<()> {
+        let save = structure::definition_save(
+            self.driver.dialect(),
+            &object,
+            kind,
+            &text,
+            is_new,
+            self.engine == Engine::Mariadb,
+        )?;
+        let Some(drop) = save.drop else {
+            let Err(first) = self.run_one(&save.create).await else {
+                return Ok(());
+            };
+            // PostgreSQL replaces a view in place only while its columns stay as they
+            // are. Then the view is dropped and made again, in one transaction, so a
+            // definition that still fails leaves the old view.
+            if self.engine == Engine::Postgres && kind == ObjectKind::View && !is_new {
+                let drop = format!(
+                    "DROP VIEW {}",
+                    sqlgen::quote_table(self.driver.dialect(), &object)
+                );
+                if self.run_all(&[drop, save.create]).await.is_ok() {
+                    return Ok(());
+                }
+            }
+            return Err(first);
+        };
+        if self.driver.dialect() != Dialect::Mysql {
+            // One transaction: a definition that fails leaves the old item as it was.
+            return self.run_all(&[drop, save.create]).await;
+        }
+        // MySQL cannot take a DROP back, so the old definition is kept to put it back by hand.
+        let old = self
+            .object_definition(object.clone(), kind)
+            .await
+            .map_err(|error| {
+                CoreError::database(format!(
+                    "\"{}\" was not changed: its present definition could not be read, so it could not be put back if the new one failed. {}",
+                    object.name,
+                    error.message()
+                ))
+            })?;
+        self.run_one(&drop).await?;
+        let Err(error) = self.run_one(&save.create).await else {
+            return Ok(());
+        };
+        let old = old.trim().trim_end_matches(';').trim_end();
+        Err(match self.run_one(old).await {
+            Ok(()) => CoreError::database(format!(
+                "{} The old definition was put back.",
+                error.message()
+            )),
+            Err(restore) => CoreError::database(format!(
+                "{} The old definition could NOT be put back ({}). \"{}\" is gone; its old definition was:\n{old}",
+                error.message(),
+                restore.message(),
+                object.name
+            )),
+        })
+    }
+
     /// The statements that drop, empty or copy the items. Nothing is run.
     pub fn preview_item_operations(&self, operations: Vec<ItemOperation>) -> Result<Vec<String>> {
         Ok(

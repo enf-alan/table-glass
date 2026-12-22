@@ -268,6 +268,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Whether what is in front (the rows or the structure of the table) has changes that wait for Commit.
     private var pendingInFront: Bool {
+        if let definition = model.currentDefinition { return definition.hasChanges }
         if let structure = model.currentStructure { return structure.hasChanges }
         return model.currentGrid?.hasChanges == true
     }
@@ -284,7 +285,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return true
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
-            return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations
+            return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations || model.currentDefinition?.canSave == true
         case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
             return pendingInFront || model.hasPendingItemOperations
         case #selector(AppCommands.showTableData(_:)), #selector(AppCommands.showTableStructure(_:)):
@@ -477,6 +478,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return
         }
         // A cell still being edited is finished first, so its text is part of the commit.
+        if let definition = model.currentDefinition {
+            Task { await definition.save() }
+            return
+        }
         window?.makeFirstResponder(nil)
         if let structure = model.currentStructure {
             Task { await structure.commit() }
@@ -488,7 +493,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func discardChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
         model.discardItemOperations()
-        if let structure = model.currentStructure {
+        if let definition = model.currentDefinition {
+            definition.discard()
+        } else if let structure = model.currentStructure {
             structure.discard()
         } else {
             model.currentGrid?.discardChanges()

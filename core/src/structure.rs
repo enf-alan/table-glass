@@ -807,9 +807,220 @@ pub fn definition_text(
     format!("{text};")
 }
 
+/// How a changed definition takes the place of the old one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinitionSave {
+    /// The statement that removes the old item first, where the engine cannot replace it in one step.
+    pub drop: Option<String>,
+    /// The definition itself.
+    pub create: String,
+}
+
+/// Works out the statements that save a definition. `is_new` makes the item;
+/// otherwise it replaces `object`. `mariadb` is true on MariaDB, which can
+/// replace a routine in one statement where MySQL cannot.
+pub fn definition_save(
+    dialect: Dialect,
+    object: &TableRef,
+    kind: ObjectKind,
+    text: &str,
+    is_new: bool,
+    mariadb: bool,
+) -> Result<DefinitionSave> {
+    let text = text.trim().trim_end_matches(';').trim_end();
+    if text.is_empty() {
+        return Err(CoreError::invalid("Write the definition first."));
+    }
+    let upper = text.to_uppercase();
+    if !upper.starts_with("CREATE") || !upper[6..].starts_with(char::is_whitespace) {
+        return Err(CoreError::invalid(
+            "A definition starts with CREATE. To run other statements, use a SQL query tab.",
+        ));
+    }
+    if is_new {
+        return Ok(DefinitionSave {
+            drop: None,
+            create: text.to_string(),
+        });
+    }
+    let replaces = upper[6..].trim_start().starts_with("OR REPLACE");
+    let replacing = || {
+        if replaces {
+            text.to_string()
+        } else {
+            format!("CREATE OR REPLACE{}", &text[6..])
+        }
+    };
+    let t = quote_table(dialect, object);
+    let dropping = |what: &str| DefinitionSave {
+        drop: Some(format!("DROP {what} {t}")),
+        create: text.to_string(),
+    };
+    let in_place = || DefinitionSave {
+        drop: None,
+        create: replacing(),
+    };
+    Ok(match (dialect, kind) {
+        (_, ObjectKind::Table) => {
+            return Err(CoreError::invalid(
+                "A table is changed in its structure view.",
+            ));
+        }
+        (Dialect::Postgres, ObjectKind::MaterializedView) => dropping("MATERIALIZED VIEW"),
+        (Dialect::Postgres, _) => in_place(),
+        (Dialect::Mysql, ObjectKind::View | ObjectKind::MaterializedView) => in_place(),
+        (Dialect::Mysql, _) if mariadb => in_place(),
+        (Dialect::Mysql, ObjectKind::Procedure) => dropping("PROCEDURE"),
+        (Dialect::Mysql, _) => dropping("FUNCTION"),
+        (Dialect::Sqlite, ObjectKind::View | ObjectKind::MaterializedView) => dropping("VIEW"),
+        (Dialect::Sqlite, _) => {
+            return Err(CoreError::invalid("SQLite keeps no functions."));
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_definition() {
+        let view = TableRef::in_schema("public", "v");
+        let save = |dialect, kind, text: &str, is_new, mariadb| {
+            definition_save(dialect, &view, kind, text, is_new, mariadb)
+        };
+        // A new item is run as written, without the last semicolon.
+        let made = save(
+            Dialect::Mysql,
+            ObjectKind::View,
+            " CREATE VIEW v AS select 1 ; ",
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            made,
+            DefinitionSave {
+                drop: None,
+                create: "CREATE VIEW v AS select 1".into()
+            }
+        );
+        // PostgreSQL replaces views and functions in place.
+        let pg = save(
+            Dialect::Postgres,
+            ObjectKind::View,
+            "create view v as select 1",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(pg.drop, None);
+        assert_eq!(pg.create, "CREATE OR REPLACE view v as select 1");
+        let kept = save(
+            Dialect::Postgres,
+            ObjectKind::Function,
+            "CREATE  OR REPLACE FUNCTION f() ...",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(kept.create, "CREATE  OR REPLACE FUNCTION f() ...");
+        // A materialized view is dropped and made again.
+        let mat = save(
+            Dialect::Postgres,
+            ObjectKind::MaterializedView,
+            "CREATE MATERIALIZED VIEW v AS select 1",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            mat.drop.as_deref(),
+            Some("DROP MATERIALIZED VIEW \"public\".\"v\"")
+        );
+        // MySQL: a view in place, a routine dropped first; MariaDB replaces a routine in place.
+        let my = save(
+            Dialect::Mysql,
+            ObjectKind::View,
+            "CREATE ALGORITHM=UNDEFINED VIEW `v` AS select 1",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            my.create,
+            "CREATE OR REPLACE ALGORITHM=UNDEFINED VIEW `v` AS select 1"
+        );
+        let routine = save(
+            Dialect::Mysql,
+            ObjectKind::Procedure,
+            "CREATE PROCEDURE v() BEGIN END",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(routine.drop.as_deref(), Some("DROP PROCEDURE `public`.`v`"));
+        assert_eq!(routine.create, "CREATE PROCEDURE v() BEGIN END");
+        let function = save(
+            Dialect::Mysql,
+            ObjectKind::Function,
+            "CREATE FUNCTION v() RETURNS int RETURN 1",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(function.drop.as_deref(), Some("DROP FUNCTION `public`.`v`"));
+        let maria = save(
+            Dialect::Mysql,
+            ObjectKind::Function,
+            "CREATE FUNCTION v() RETURNS int RETURN 1",
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(maria.drop, None);
+        assert!(maria.create.starts_with("CREATE OR REPLACE FUNCTION"));
+        // SQLite drops the view first (inside one transaction).
+        let lite = save(
+            Dialect::Sqlite,
+            ObjectKind::View,
+            "CREATE VIEW v AS select 1",
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(lite.drop.as_deref(), Some("DROP VIEW \"public\".\"v\""));
+        // What is refused.
+        let refused = |dialect, kind, text: &str| {
+            save(dialect, kind, text, false, false)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            refused(Dialect::Postgres, ObjectKind::View, " ; ")
+                .contains("Write the definition first")
+        );
+        assert!(
+            refused(Dialect::Postgres, ObjectKind::View, "DROP TABLE t")
+                .contains("starts with CREATE")
+        );
+        assert!(
+            refused(Dialect::Postgres, ObjectKind::View, "CREATEVIEW v")
+                .contains("starts with CREATE")
+        );
+        assert!(
+            refused(
+                Dialect::Postgres,
+                ObjectKind::Table,
+                "CREATE TABLE t (a int)"
+            )
+            .contains("structure view")
+        );
+        assert!(
+            refused(Dialect::Sqlite, ObjectKind::Function, "CREATE FUNCTION f()")
+                .contains("no functions")
+        );
+    }
 
     fn col(name: &str, ty: &str) -> ColumnSpec {
         ColumnSpec {

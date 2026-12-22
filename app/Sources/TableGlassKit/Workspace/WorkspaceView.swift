@@ -177,6 +177,11 @@ struct WorkspaceView: View {
                     StructureView(model: structure, grid: nil, style: style)
                         .id(ObjectIdentifier(structure))
                 }
+            case .definition:
+                if let definition = model.definitions[tab.id] {
+                    DefinitionView(model: definition, workspace: model, style: style)
+                        .id(ObjectIdentifier(definition))
+                }
             case .item(let name):
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
@@ -541,6 +546,7 @@ private struct TabButton: View {
         case .query: "text.cursor"
         case .item: "tablecells"
         case .newTable: "tablecells.badge.ellipsis"
+        case .definition: "curlybraces"
         }
     }
 }
@@ -711,10 +717,16 @@ struct ItemMenu: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.name, forType: .string)
         }
+        if item.kind == .view, model.hasDefinition(item) {
+            Button("Edit Definition") { model.openDefinition(of: item) }
+        }
         if model.canCreateTable {
             Divider()
             Menu("New") {
                 Button("Table") { model.newTable() }
+                ForEach(model.newItemGroups, id: \.self) { group in
+                    Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
+                }
             }
         }
         if !item.hasRows, model.hasDefinition(item) {

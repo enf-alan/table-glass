@@ -17,6 +17,8 @@ struct SQLTextView: NSViewRepresentable {
     var catalog: () -> CompletionCatalog = { CompletionCatalog() }
     var completion = CompletionOptions()
     var spaceAfterSuggestion = false
+    /// The name the click driver finds the text view by.
+    var identifier = "query.editor"
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -52,7 +54,7 @@ struct SQLTextView: NSViewRepresentable {
         view.isAutomaticLinkDetectionEnabled = false
         view.isAutomaticDataDetectionEnabled = false
         view.smartInsertDeleteEnabled = false
-        view.setAccessibilityIdentifier("query.editor")
+        view.setAccessibilityIdentifier(identifier)
         view.string = text
         context.coordinator.view = view
         context.coordinator.editRevision = editRevision
