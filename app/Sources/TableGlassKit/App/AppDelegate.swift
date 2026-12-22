@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let appearanceStore = AppearanceStore()
     private var welcomeWindow: WelcomeWindowController?
     private var settingsWindow: SettingsWindowController?
+    private var connector: CoreConnector?
     /// The open workspace windows, in the order they were opened.
     private var workspaces: [WorkspaceWindowController] = []
     #if DEBUG
@@ -74,50 +75,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let file = defaults.string(forKey: "connections.file").map { URL(fileURLWithPath: $0) }
             ?? ConnectionStore.standardFileURL()
         let secrets: SecretStore = defaults.bool(forKey: "secrets.memory") ? MemorySecretStore() : KeychainSecretStore()
-        let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets)
+        let connector = CoreConnector(secrets: secrets)
+        self.connector = connector
+        let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
         model.copy = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
         model.connect = { [weak self] connection in
-            self?.openWorkspace(connection)
+            await self?.openWorkspace(connection)
         }
         return model
     }
 
     // MARK: Workspace windows
 
-    /// Shows the workspace window of a connection: the open one, or a new one.
-    /// The welcome window goes away, as it does in the reference app.
-    private func openWorkspace(_ connection: SavedConnection) {
+    /// Shows the workspace window of a connection: the open one, or a new one once
+    /// the connection is made. Returns the reason when it could not connect; the
+    /// welcome window then stays, as in the reference app.
+    private func openWorkspace(_ connection: SavedConnection) async -> String? {
         if let open = workspaces.first(where: { $0.model.connection.id == connection.id }) {
             show(open.window)
-        } else {
-            let store = welcomeModel.store
-            let model = WorkspaceModel(connection: connection)
-            model.persist = { changed in
-                try? store.save(changed)
-            }
-            model.newTab(.empty)
-            model.log("-- \(connection.title): this build cannot open connections yet.")
-            let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
-            controller.tagColor = { store.tagColor($0).map(HexColor.init) }
-            controller.onClose = { [weak self] closed in
-                self?.workspaces.removeAll { $0 === closed }
-                if self?.workspaces.isEmpty == true {
-                    self?.showWelcomeWindow()
-                }
-            }
-            controller.onEditConnection = { [weak self] id in
-                // The form is a window of its own; the connection list stays closed.
-                self?.makeWelcomeWindow()
-                self?.welcomeModel.edit(id)
-            }
-            workspaces.append(controller)
-            show(controller.window)
-            followConnections()
+            welcomeWindow?.close()
+            return nil
         }
+        let store = welcomeModel.store
+        let model = WorkspaceModel(connection: connection, connector: connector)
+        await model.connect()
+        if case .failed(let reason) = model.link {
+            return reason
+        }
+        model.persist = { changed in
+            try? store.save(changed)
+        }
+        model.newTab(.empty)
+        let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
+        controller.tagColor = { store.tagColor($0).map(HexColor.init) }
+        controller.onClose = { [weak self] closed in
+            self?.workspaces.removeAll { $0 === closed }
+            if self?.workspaces.isEmpty == true {
+                self?.showWelcomeWindow()
+            }
+        }
+        controller.onEditConnection = { [weak self] id in
+            // The form is a window of its own; the connection list stays closed.
+            self?.makeWelcomeWindow()
+            self?.welcomeModel.edit(id)
+        }
+        workspaces.append(controller)
+        show(controller.window)
+        followConnections()
         welcomeWindow?.close()
+        return nil
     }
 
     /// Brings a window forward; to the very front only when the app is in front.

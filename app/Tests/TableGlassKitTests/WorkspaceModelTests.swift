@@ -160,3 +160,91 @@ struct WorkspaceModelTests {
         #expect(model.sidebarSearchFocus == 1)
     }
 }
+
+private struct FakeBackend: WorkspaceBackend {
+    var sections: [SidebarSection]
+    func serverVersion() async throws -> String { "Fake 1.0" }
+    func loadItems() async throws -> [SidebarSection] { sections }
+    func disconnect() async {}
+}
+
+private struct FakeConnector: WorkspaceConnector {
+    var failure: String?
+    var sections: [SidebarSection] = []
+    func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
+        if let failure { throw ConnectionFailure(failure) }
+        return FakeBackend(sections: sections)
+    }
+}
+
+@MainActor
+@Suite("Workspace connection and item list")
+struct WorkspaceLinkTests {
+    private let sections = [
+        SidebarSection(title: "Tables", items: ["orders", "order_items", "customers"].map { SidebarItem(name: $0, kind: .table, group: "Tables") }),
+        SidebarSection(title: "Views", items: [SidebarItem(name: "active_customers", kind: .view, group: "Views")]),
+    ]
+
+    private func model(_ connector: FakeConnector?) -> WorkspaceModel {
+        WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: connector)
+    }
+
+    @Test("Connecting reads the server version and the item list; disconnecting clears them")
+    func connectAndDisconnect() async {
+        let model = model(FakeConnector(sections: sections))
+        await model.connect()
+        #expect(model.link == .connected)
+        #expect(model.serverVersion == "Fake 1.0")
+        #expect(model.sections == sections)
+        await model.disconnect()
+        #expect(model.link == .notConnected)
+        #expect(model.sections.isEmpty)
+        #expect(model.serverVersion.isEmpty)
+    }
+
+    @Test("A failed connection keeps the reason")
+    func failed() async {
+        let model = model(FakeConnector(failure: "Nothing answered at 127.0.0.1:1."))
+        await model.connect()
+        #expect(model.link == .failed("Nothing answered at 127.0.0.1:1."))
+        #expect(model.sections.isEmpty)
+        let none = self.model(nil)
+        await none.connect()
+        #expect(none.link == .failed("This build cannot open connections."))
+    }
+
+    @Test("Search keeps the items whose name has the text, and drops empty sections")
+    func search() async {
+        let model = model(FakeConnector(sections: sections))
+        await model.connect()
+        model.sidebarSearch = "ORDER"
+        #expect(model.visibleSections.map(\.title) == ["Tables"])
+        #expect(model.visibleSections[0].items.map(\.name) == ["orders", "order_items"])
+        model.sidebarSearch = "zzz"
+        #expect(model.visibleSections.isEmpty)
+        model.sidebarSearch = "  "
+        #expect(model.visibleSections == sections)
+    }
+
+    @Test("Opening an item reuses an empty or item tab, leaves a SQL tab alone, and can force a new tab")
+    func openItem() async {
+        let model = model(FakeConnector(sections: sections))
+        let orders = sections[0].items[0], customers = sections[0].items[2], view = sections[1].items[0]
+        model.newTab(.empty)
+        model.openItem(orders)
+        #expect(model.tabs.map(\.title) == ["orders"])
+        model.openItem(customers)
+        #expect(model.tabs.map(\.title) == ["customers"])
+        model.openItem(orders, inNewTab: true)
+        #expect(model.tabs.map(\.title) == ["customers", "orders"])
+        // Already open: its tab is shown, no second one.
+        model.openItem(customers)
+        #expect(model.tabs.count == 2)
+        #expect(model.selectedTab?.title == "customers")
+        // From a SQL editor tab: the editor stays, the item gets its own tab.
+        model.newTab(.query)
+        model.openItem(view)
+        #expect(model.tabs.map(\.title) == ["customers", "SQL Query", "active_customers", "orders"])
+        #expect(model.selectedTab?.title == "active_customers")
+    }
+}

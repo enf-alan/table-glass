@@ -14,6 +14,7 @@ public protocol ConnectionTester: Sendable {
 public final class ConnectionFormModel: Identifiable {
     public enum Message: Equatable {
         case testing
+        case connecting
         case success(String)
         case failure(String)
     }
@@ -24,7 +25,7 @@ public final class ConnectionFormModel: Identifiable {
     public var sshPassword = ""
     public var sshKeyPassphrase = ""
     public var sqlitePassphrase = ""
-    public private(set) var message: Message?
+    public var message: Message?
 
     /// Whether the bootstrap commands popover is open.
     public var showsBootstrap = false

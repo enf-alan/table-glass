@@ -213,10 +213,10 @@ struct WelcomeModelTests {
     }
 
     @Test("Connect from the form saves and opens; double-click opens; a group opens and closes")
-    func connect() throws {
+    func connect() async throws {
         let f = fixture()
         var opened: [String] = []
-        f.model.connect = { opened.append($0.title) }
+        f.model.connect = { opened.append($0.title); return nil }
 
         f.model.newConnection()
         if case .driverChooser(let chooser) = f.model.sheet {
@@ -224,22 +224,33 @@ struct WelcomeModelTests {
             chooser.create()
         }
         let form = try form(f.model)
-        f.model.connectForm(form)
+        await f.model.connectFormNow(form)
         #expect(opened.isEmpty)
         #expect(f.model.sheet != nil)
 
         form.draft.filePath = "/tmp/shop.sqlite"
-        f.model.connectForm(form)
+        await f.model.connectFormNow(form)
         #expect(opened == ["/tmp/shop.sqlite"])
         #expect(f.model.sheet == nil)
 
-        f.model.open(form.draft.id)
+        await f.model.openConnectionNow(form.draft.id)
         #expect(opened.count == 2)
 
         let group = try f.store.addGroup(name: "G")
         f.model.open(group.id)
         #expect(f.store.group(group.id)?.isExpanded == false)
         #expect(opened.count == 2)
+
+        // A connection that fails: the list shows why, the form stays open with the reason.
+        f.model.connect = { _ in "The server refused the password." }
+        await f.model.openConnectionNow(form.draft.id)
+        #expect(f.model.alert?.message == "The server refused the password.")
+        f.model.alert = nil
+        f.model.edit(form.draft.id)
+        let again = try self.form(f.model)
+        await f.model.connectFormNow(again)
+        #expect(again.message == .failure("The server refused the password."))
+        #expect(f.model.sheet != nil)
     }
 
     @Test("Edit opens the form for a connection and the group editor for a group")

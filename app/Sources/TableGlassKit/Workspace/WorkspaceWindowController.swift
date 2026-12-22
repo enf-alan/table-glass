@@ -74,6 +74,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
+        let model = model
+        Task { await model.disconnect() }
         onClose(self)
     }
 
@@ -262,6 +264,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
+        case #selector(AppCommands.reloadWorkspace(_:)):
+            return model.link == .connected
+        case #selector(AppCommands.reconnect(_:)):
+            return model.canConnect
+        case #selector(AppCommands.disconnect(_:)):
+            return model.link != .notConnected
         default:
             return true
         }
@@ -306,6 +314,21 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         }
     }
 
+    @objc func reloadWorkspace(_ sender: Any?) {
+        let model = model
+        Task { await model.reloadItems() }
+    }
+
+    @objc func reconnect(_ sender: Any?) {
+        let model = model
+        Task { await model.connect() }
+    }
+
+    @objc func disconnect(_ sender: Any?) {
+        let model = model
+        Task { await model.disconnect() }
+    }
+
     @objc func editConnection(_ sender: Any?) {
         infoPopover?.close()
         onEditConnection(model.connection.id)
@@ -321,7 +344,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: ConnectionInfoView(
             model: model, appearance: appearanceStore,
-            edit: { [weak self] in self?.editConnection(nil) }
+            edit: { [weak self] in self?.editConnection(nil) },
+            reconnect: { [weak self] in self?.reconnect(nil) },
+            disconnect: { [weak self] in self?.disconnect(nil) }
         ))
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         infoPopover = popover

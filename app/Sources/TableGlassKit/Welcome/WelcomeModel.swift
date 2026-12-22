@@ -45,7 +45,10 @@ public final class WelcomeModel {
     /// Puts text on the clipboard.
     @ObservationIgnored public var copy: @MainActor (String) -> Void = { _ in }
     /// Opens a workspace for a connection.
-    @ObservationIgnored public var connect: @MainActor (SavedConnection) -> Void = { _ in }
+    /// It returns `nil` once the workspace is open, or the reason it could not connect.
+    @ObservationIgnored public var connect: @MainActor (SavedConnection) async -> String? = { _ in nil }
+    /// The connection being opened from the list; its row shows that.
+    public private(set) var connectingID: UUID?
 
     public init(store: ConnectionStore, secrets: SecretStore, tester: ConnectionTester? = nil) {
         self.store = store
@@ -112,16 +115,42 @@ public final class WelcomeModel {
 
     /// The form's "Connect": saves, closes and opens the connection.
     public func connectForm(_ form: ConnectionFormModel) {
-        guard form.save() else { return }
+        Task { await connectFormNow(form) }
+    }
+
+    /// Saves the form and connects. The form stays open with the reason when the
+    /// connection fails, and closes when the workspace is open.
+    public func connectFormNow(_ form: ConnectionFormModel) async {
+        guard form.message != .connecting, form.save() else { return }
         selection = form.draft.id
-        sheet = nil
-        connect(form.draft)
+        form.message = .connecting
+        if let reason = await connect(form.draft) {
+            form.message = .failure(reason)
+        } else {
+            form.message = nil
+            if case .form(let open) = sheet, open === form {
+                sheet = nil
+            }
+        }
     }
 
     /// Double-click, Return or "Connect" on a row. On a group it opens or closes the group.
+    /// Connects to a connection of the list; a failure is shown as a message.
+    public func openConnectionNow(_ id: UUID) async {
+        guard connectingID == nil, let connection = store.connection(id) else { return }
+        connectingID = id
+        defer { connectingID = nil }
+        if let reason = await connect(connection) {
+            alert = Alert(
+                title: "Could not connect to \(connection.title)", message: reason,
+                confirmLabel: nil, isDestructive: false
+            ) {}
+        }
+    }
+
     public func open(_ id: UUID) {
-        if let connection = store.connection(id) {
-            connect(connection)
+        if store.connection(id) != nil {
+            Task { await openConnectionNow(id) }
         } else if let group = store.group(id) {
             attempt { try store.setExpanded(id, !group.isExpanded) }
         }

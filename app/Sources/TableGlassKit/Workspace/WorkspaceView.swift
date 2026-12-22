@@ -73,7 +73,7 @@ struct WorkspaceView: View {
             case .item(let name):
                 Placeholder(
                     symbol: "tablecells", title: name,
-                    text: "The data grid is not built yet. It comes with the next parts of TableGlass.", style: style
+                    text: "The data grid is not built yet. It comes with the next part of TableGlass.", style: style
                 )
             }
         } else {
@@ -142,12 +142,73 @@ struct WorkspaceSidebar: View {
             .padding(.vertical, 5)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            Placeholder(symbol: emptySymbol, title: emptyTitle, text: emptyText, style: style)
+            if model.sidebarMode == .items, !model.sections.isEmpty {
+                itemList
+            } else if model.sidebarMode == .items, model.link == .connecting || model.isLoadingItems {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Placeholder(symbol: emptySymbol, title: emptyTitle, text: emptyText, style: style)
+            }
         }
         .padding(.horizontal, 10)
         // Below the toolbar, which the content runs under.
         .padding(.top, 8)
         .onChange(of: model.sidebarSearchFocus) { searchFocused = true }
+    }
+
+    @ViewBuilder private var itemList: some View {
+        let sections = model.visibleSections
+        if sections.isEmpty {
+            Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
+        } else {
+            List(selection: $model.selectedItemID) {
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.items) { item in
+                            Label(item.name, systemImage: symbol(item.kind))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .uiID("item.\(item.name)")
+                                .tag(item.id)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .contextMenu {
+                                    Button("Open in new tab") { model.openItem(item, inNewTab: true) }
+                                    Button("Copy name") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(item.name, forType: .string)
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text(section.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(style.secondary)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, -10)
+            .onChange(of: model.selectedItemID) { _, selected in
+                if let item = sections.flatMap(\.items).first(where: { $0.id == selected }) {
+                    model.openItem(item)
+                }
+            }
+            .uiID("sidebar.items")
+        }
+    }
+
+    private func symbol(_ kind: SidebarItem.Kind) -> String {
+        switch kind {
+        case .table: "tablecells"
+        case .view: "eye"
+        case .function: "function"
+        case .key: "key"
+        case .database: "cylinder"
+        }
     }
 
     private var searchPrompt: String {
@@ -168,7 +229,13 @@ struct WorkspaceSidebar: View {
 
     private var emptyTitle: String {
         switch model.sidebarMode {
-        case .items: model.link == .connected ? "No items" : "Not connected"
+        case .items:
+            switch model.link {
+            case .connected: "No items"
+            case .failed: "Could not connect"
+            case .connecting: "Connecting"
+            case .notConnected: "Not connected"
+            }
         case .queries: "No saved queries"
         case .history: "No history yet"
         }
@@ -177,9 +244,12 @@ struct WorkspaceSidebar: View {
     private var emptyText: String {
         switch model.sidebarMode {
         case .items:
-            model.link == .connected
-                ? "Press ⌘K to choose a database."
-                : "This build cannot open connections yet. Tables, views and functions will be listed here."
+            switch model.link {
+            case .connected: "This database has no tables, views or functions yet."
+            case .failed(let message): message + "\n\nPress ⇧⌘R to try again."
+            case .connecting: ""
+            case .notConnected: "Press ⇧⌘R to connect."
+            }
         case .queries: "Queries you save as favorites are listed here."
         case .history: "Every query you run is listed here."
         }

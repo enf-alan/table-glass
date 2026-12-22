@@ -1,0 +1,272 @@
+import Foundation
+import TableGlassCore
+
+/// Turns a saved connection into what the database core needs, and opens it.
+public struct CoreConnector: ConnectionTester, WorkspaceConnector {
+    private let secrets: SecretStore
+
+    public init(secrets: SecretStore) {
+        self.secrets = secrets
+    }
+
+    // MARK: Test (the connection form, with the passwords typed in the form)
+
+    public func test(_ connection: SavedConnection, password: String, sshPassword: String) async throws -> String {
+        do {
+            let passphrase = (try? secrets.secret(.sshKeyPassphrase, for: connection.id)) ?? nil
+            let config = try await Self.config(
+                for: connection, password: password, sshPassword: sshPassword, sshKeyPassphrase: passphrase
+            )
+            return try await testConnection(config: config)
+        } catch let error as CoreError {
+            throw ConnectionFailure(error.text)
+        }
+    }
+
+    // MARK: Open (a workspace window, with the saved passwords)
+
+    public func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
+        do {
+            let password = (try? secrets.secret(.password, for: connection.id)) ?? nil
+            let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+            let passphrase = (try? secrets.secret(.sshKeyPassphrase, for: connection.id)) ?? nil
+            let config = try await Self.config(
+                for: connection, password: password ?? "", sshPassword: sshPassword ?? "", sshKeyPassphrase: passphrase
+            )
+            switch connection.driver {
+            case .postgres, .mysql, .mariadb, .sqlite:
+                return SQLBackend(link: try await connectSql(config: config))
+            case .redis, .valkey:
+                return KeyValueBackend(link: try await connectKeyValue(config: config))
+            case .mongodb:
+                return DocumentBackend(link: try await connectDocument(config: config), database: config.database)
+            }
+        } catch let error as CoreError {
+            throw ConnectionFailure(error.text)
+        }
+    }
+
+    // MARK: Saved connection to core settings
+
+    /// The core's settings for a saved connection. Pure apart from the password
+    /// command, which is run when the connection asks for it.
+    static func config(
+        for connection: SavedConnection, password: String, sshPassword: String, sshKeyPassphrase: String?
+    ) async throws -> ConnectionConfig {
+        var password = password
+        switch connection.passwordMode {
+        case .noPassword:
+            password = ""
+        case .commandLine:
+            password = try await runPasswordCommand(connection.passwordCommand)
+        case .keychain, .askEveryTime:
+            break
+        }
+
+        var config: ConnectionConfig
+        if connection.driver == .mongodb, !connection.url.trimmingCharacters(in: .whitespaces).isEmpty {
+            // MongoDB connections are kept as a URL, with the password stored apart.
+            config = try parseConnectionUrl(url: ConnectionURL.insertPassword(password, into: connection.url))
+        } else {
+            config = defaultConnectionConfig(engine: engine(connection.driver))
+            config.user = connection.user
+            config.password = password.isEmpty ? nil : password
+            config.database = connection.database
+            if connection.driver == .sqlite {
+                config.filePath = expand(connection.filePath)
+                // Like the reference app: a path with no file yet makes a new database.
+                config.createFile = true
+            } else if connection.usesSocket {
+                config.socketPath = expand(connection.host)
+            } else {
+                config.host = connection.host.trimmingCharacters(in: .whitespaces)
+                guard let port = connection.effectivePort.flatMap(UInt16.init(exactly:)) else {
+                    throw ConnectionFailure("Port must be a number from 1 to 65535.")
+                }
+                config.port = port
+            }
+            config.tls = tls(connection.effectiveSSLMode)
+            let ca = connection.sslCAPath.trimmingCharacters(in: .whitespaces)
+            config.tlsCaPath = ca.isEmpty ? nil : expand(ca)
+        }
+
+        if connection.driver.supportsSSH, connection.ssh.isEnabled {
+            guard let port = UInt16(exactly: connection.ssh.effectivePort) else {
+                throw ConnectionFailure("SSH port must be a number from 1 to 65535.")
+            }
+            let auth: SshAuth = connection.ssh.usesKey
+                ? .privateKey(path: expand(connection.ssh.keyPath), passphrase: sshKeyPassphrase.flatMap { $0.isEmpty ? nil : $0 })
+                : .password(password: sshPassword)
+            config.ssh = SshTunnel(
+                host: connection.ssh.host.trimmingCharacters(in: .whitespaces), port: port,
+                user: connection.ssh.user, auth: auth, hostKeyFingerprint: nil
+            )
+        }
+        return config
+    }
+
+    static func engine(_ driver: Driver) -> Engine {
+        switch driver {
+        case .postgres: .postgres
+        case .mysql: .mysql
+        case .mariadb: .mariadb
+        case .sqlite: .sqlite
+        case .redis: .redis
+        case .valkey: .valkey
+        case .mongodb: .mongodb
+        }
+    }
+
+    /// The form's "SSL mode" names, of every driver, as the core's five levels.
+    static func tls(_ mode: String) -> TlsMode {
+        switch mode {
+        case "DISABLED", "SSL_OFF", "NO SSL": .disabled
+        case "PREFERRED", "ALLOW", "": .preferred
+        case "REQUIRED", "ENFORCE", "SSL_VERIFY_NONE", "USE SSL (Allow Invalid Certificates)": .required
+        case "VERIFY-CA": .verifyCa
+        case "VERIFY-FULL", "VERIFY-IDENTITY", "VERIFY-SERVER-CERT", "SSL_VERIFY_PEER", "USE SSL": .verifyFull
+        default: .preferred
+        }
+    }
+
+    private static func expand(_ path: String) -> String {
+        NSString(string: path.trimmingCharacters(in: .whitespaces)).expandingTildeInPath
+    }
+
+    /// Runs the connection's own "password from a command" and returns what it prints.
+    private static func runPasswordCommand(_ command: String) async throws -> String {
+        let command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.isEmpty else { throw ConnectionFailure("The password command is empty.") }
+        return try await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = Pipe()
+            do {
+                try process.run()
+            } catch {
+                throw ConnectionFailure("The password command could not be started: \(error.localizedDescription)")
+            }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                throw ConnectionFailure("The password command ended with status \(process.terminationStatus).")
+            }
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        }.value
+    }
+}
+
+/// A failure to connect, with a message ready to show.
+public struct ConnectionFailure: LocalizedError, Equatable {
+    public let message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+
+    public var errorDescription: String? { message }
+}
+
+extension CoreError {
+    /// The message of the error, without the name of its kind.
+    var text: String {
+        switch self {
+        case .AuthFailed(let message), .Unreachable(let message), .UnknownDatabase(let message),
+             .Tls(let message), .Ssh(let message), .InvalidInput(let message), .NotSupported(let message),
+             .Cancelled(let message), .Database(let message), .Internal(let message):
+            message
+        }
+    }
+}
+
+// MARK: The three kinds of open connection, as the workspace sees them
+
+private func failure(_ error: Error) -> Error {
+    (error as? CoreError).map { ConnectionFailure($0.text) } ?? error
+}
+
+private func translating<T>(_ work: () async throws -> T) async throws -> T {
+    do {
+        return try await work()
+    } catch {
+        throw failure(error)
+    }
+}
+
+struct SQLBackend: WorkspaceBackend {
+    let link: SqlConnection
+
+    func serverVersion() async throws -> String {
+        try await translating { try await link.serverVersion() }
+    }
+
+    func loadItems() async throws -> [SidebarSection] {
+        let objects = try await translating { try await link.listObjects(schema: nil) }
+        let order: [(ObjectKind, String, SidebarItem.Kind)] = [
+            (.function, "Functions", .function), (.procedure, "Procedures", .function),
+            (.table, "Tables", .table), (.view, "Views", .view), (.materializedView, "Materialized Views", .view),
+        ]
+        return order.compactMap { kind, title, itemKind in
+            let items = objects.filter { $0.kind == kind }.map { object in
+                SidebarItem(name: object.name, kind: itemKind, group: title)
+            }
+            return items.isEmpty ? nil : SidebarSection(title: title, items: items)
+        }
+    }
+
+    func disconnect() async {
+        await link.disconnect()
+    }
+}
+
+struct KeyValueBackend: WorkspaceBackend {
+    let link: KeyValueConnection
+
+    func serverVersion() async throws -> String {
+        try await translating { try await link.serverVersion() }
+    }
+
+    func loadItems() async throws -> [SidebarSection] {
+        // The first keys only; the key browser pages through the rest.
+        let page = try await translating { try await link.scanKeys(cursor: 0, pattern: nil, count: 500, keyType: nil) }
+        let items = page.keys.map { SidebarItem(name: $0.name, kind: .key, group: "Keys") }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return items.isEmpty ? [] : [SidebarSection(title: "Keys", items: items)]
+    }
+
+    func disconnect() async {
+        await link.disconnect()
+    }
+}
+
+struct DocumentBackend: WorkspaceBackend {
+    let link: DocumentConnection
+    let database: String
+
+    func serverVersion() async throws -> String {
+        try await translating { try await link.serverVersion() }
+    }
+
+    func loadItems() async throws -> [SidebarSection] {
+        guard !database.isEmpty else {
+            let databases = try await translating { try await link.listDatabases() }
+            let items = databases.map { SidebarItem(name: $0.name, kind: .database, group: "Databases") }
+            return items.isEmpty ? [] : [SidebarSection(title: "Databases", items: items)]
+        }
+        let collections = try await translating { try await link.listCollections(database: database) }
+        let views = collections.filter { $0.kind == .view }
+        let others = collections.filter { $0.kind != .view }
+        return [
+            ("Collections", others, SidebarItem.Kind.table), ("Views", views, SidebarItem.Kind.view),
+        ].compactMap { title, list, kind in
+            list.isEmpty ? nil : SidebarSection(title: title, items: list.map { SidebarItem(name: $0.name, kind: kind, group: title) })
+        }
+    }
+
+    func disconnect() async {
+        await link.disconnect()
+    }
+}

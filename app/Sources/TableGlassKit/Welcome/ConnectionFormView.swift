@@ -579,10 +579,10 @@ struct ConnectionFormView: View {
     @ViewBuilder
     private func messageView(_ message: ConnectionFormModel.Message) -> some View {
         switch message {
-        case .testing:
+        case .testing, .connecting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Testing the connection…")
+                Text(message == .testing ? "Testing the connection…" : "Connecting…")
             }
             .font(.callout)
         case .success(let text):

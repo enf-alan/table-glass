@@ -83,6 +83,8 @@ struct ConnectionInfoView: View {
     @Bindable var model: WorkspaceModel
     let appearance: AppearanceStore
     let edit: () -> Void
+    let reconnect: () -> Void
+    let disconnect: () -> Void
 
     private static let presets = ["FF3B30", "FF9500", "FFCC00", "34C759", "007AFF"]
 
@@ -91,7 +93,7 @@ struct ConnectionInfoView: View {
         VStack(alignment: .leading, spacing: 12) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 row("Host", connection.driver == .sqlite ? connection.filePath : connection.host)
-                row("Server", "not connected")
+                row("Server", model.serverVersion.isEmpty ? "not connected" : model.serverVersion)
                 row("DB", connection.database)
                 row("User", connection.user)
                 row("Driver", connection.driver.displayName)
@@ -131,10 +133,12 @@ struct ConnectionInfoView: View {
                 Button("Edit", action: edit)
                     .uiID("info.edit")
                 Spacer()
-                Button("Reconnect") {}
-                    .disabled(true)
-                Button("Disconnect") {}
-                    .disabled(true)
+                Button("Reconnect", action: reconnect)
+                    .disabled(!model.canConnect)
+                    .uiID("info.reconnect")
+                Button("Disconnect", action: disconnect)
+                    .disabled(model.link == .notConnected)
+                    .uiID("info.disconnect")
             }
         }
         .padding(16)

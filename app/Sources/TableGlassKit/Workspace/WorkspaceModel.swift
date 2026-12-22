@@ -71,6 +71,52 @@ public enum WorkspaceLink: Equatable, Sendable {
     case failed(String)
 }
 
+/// One entry of the item list: a table, view, function, key or database.
+public struct SidebarItem: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case table, view, function, key, database
+    }
+
+    public let name: String
+    public let kind: Kind
+    /// The title of the section the item is listed under.
+    public let group: String
+
+    public var id: String { group + "/" + name }
+
+    public init(name: String, kind: Kind, group: String) {
+        self.name = name
+        self.kind = kind
+        self.group = group
+    }
+}
+
+public struct SidebarSection: Identifiable, Equatable, Sendable {
+    public let title: String
+    public var items: [SidebarItem]
+
+    public var id: String { title }
+
+    public init(title: String, items: [SidebarItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
+/// An open connection, whatever its engine.
+public protocol WorkspaceBackend: Sendable {
+    /// A line such as "PostgreSQL 18.1".
+    func serverVersion() async throws -> String
+    /// The item list, in sections ("Tables", "Views", ...).
+    func loadItems() async throws -> [SidebarSection]
+    func disconnect() async
+}
+
+/// Opens connections for workspace windows.
+public protocol WorkspaceConnector: Sendable {
+    func open(_ connection: SavedConnection) async throws -> WorkspaceBackend
+}
+
 /// The state of one workspace window: its connection, tabs and panels.
 @MainActor
 @Observable
@@ -97,11 +143,136 @@ public final class WorkspaceModel {
     /// The tab being renamed and the text typed so far; `nil` when no rename is open.
     public var renaming: (id: UUID, text: String)?
 
+    /// The item list of the open connection.
+    public private(set) var sections: [SidebarSection] = []
+    /// What the server said it is, such as "PostgreSQL 18.1"; empty while not connected.
+    public private(set) var serverVersion = ""
+    /// The item selected in the item list.
+    public var selectedItemID: String?
+    /// True while the item list is being read.
+    public private(set) var isLoadingItems = false
+
+    @ObservationIgnored private let connector: WorkspaceConnector?
+    @ObservationIgnored private var backend: WorkspaceBackend?
+    /// Counts connection attempts, so that a slow old one cannot overwrite a newer one.
+    @ObservationIgnored private var attempt = 0
+
     /// Saves a changed connection (its safe mode, its look) to the connection list.
     @ObservationIgnored public var persist: @MainActor (SavedConnection) -> Void = { _ in }
 
-    public init(connection: SavedConnection) {
+    public init(connection: SavedConnection, connector: WorkspaceConnector? = nil) {
         self.connection = connection
+        self.connector = connector
+    }
+
+    // MARK: The link to the server
+
+    public var canConnect: Bool { connector != nil }
+
+    /// Opens the connection and reads the item list.
+    public func connect() async {
+        guard let connector else {
+            link = .failed("This build cannot open connections.")
+            return
+        }
+        attempt += 1
+        let mine = attempt
+        await backend?.disconnect()
+        backend = nil
+        link = .connecting
+        do {
+            let opened = try await connector.open(connection)
+            guard mine == attempt else {
+                await opened.disconnect()
+                return
+            }
+            backend = opened
+            serverVersion = (try? await opened.serverVersion()) ?? ""
+            link = .connected
+            log("-- Connected to \(connection.title)\(serverVersion.isEmpty ? "" : " (\(serverVersion))")")
+            await reloadItems()
+        } catch {
+            guard mine == attempt else { return }
+            sections = []
+            serverVersion = ""
+            link = .failed(error.localizedDescription)
+            log("-- Could not connect to \(connection.title): \(error.localizedDescription)")
+        }
+    }
+
+    /// Reads the item list again.
+    public func reloadItems() async {
+        guard let backend, link == .connected else { return }
+        let mine = attempt
+        isLoadingItems = true
+        defer { isLoadingItems = false }
+        do {
+            let loaded = try await backend.loadItems()
+            guard mine == attempt else { return }
+            sections = loaded
+            if let selected = selectedItemID, !loaded.contains(where: { $0.items.contains { $0.id == selected } }) {
+                selectedItemID = nil
+            }
+        } catch {
+            guard mine == attempt else { return }
+            log("-- Could not read the item list: \(error.localizedDescription)")
+            lastProblem = "Could not read the item list: \(error.localizedDescription)"
+        }
+    }
+
+    public func disconnect() async {
+        attempt += 1
+        let old = backend
+        backend = nil
+        sections = []
+        serverVersion = ""
+        selectedItemID = nil
+        if link != .notConnected {
+            link = .notConnected
+            log("-- Disconnected from \(connection.title)")
+        }
+        await old?.disconnect()
+    }
+
+    /// A problem to show the user; `nil` once it has been shown and closed.
+    public var lastProblem: String?
+
+    /// The sections with only the items whose name contains the search text.
+    public var visibleSections: [SidebarSection] {
+        let query = sidebarSearch.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return sections }
+        return sections.compactMap { section in
+            let items = section.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+            return items.isEmpty ? nil : SidebarSection(title: section.title, items: items)
+        }
+    }
+
+    /// Shows an item. A plain click reuses the current tab when that is an empty
+    /// tab or an item tab without pending changes; `inNewTab` always opens one.
+    public func openItem(_ item: SidebarItem, inNewTab: Bool = false) {
+        selectedItemID = item.id
+        if let existing = tabs.first(where: { $0.kind == .item(name: item.name) }), !inNewTab {
+            selectedTabID = existing.id
+            return
+        }
+        if !inNewTab, let index = selectedIndex, !tabs[index].hasPendingChanges {
+            switch tabs[index].kind {
+            case .empty, .item:
+                tabs[index].kind = .item(name: item.name)
+                tabs[index].customName = nil
+                return
+            case .query:
+                break
+            }
+        }
+        if !inNewTab, let reusable = tabs.first(where: { $0.kind == .empty }) {
+            if let index = tabs.firstIndex(where: { $0.id == reusable.id }) {
+                tabs[index].kind = .item(name: item.name)
+                selectedTabID = reusable.id
+                return
+            }
+        }
+        newTab(.item(name: item.name))
     }
 
     public var selectedTab: WorkspaceTab? {
