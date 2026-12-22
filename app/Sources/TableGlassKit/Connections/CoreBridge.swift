@@ -225,6 +225,51 @@ extension StructureChange {
     }
 }
 
+extension ItemOperation {
+    init(_ request: ItemOperationRequest) {
+        let change: ItemChange
+        switch request.action {
+        case .delete(let cascade, let ignoreForeignKeys):
+            let type: ItemType = request.item.kind == .table ? .table : request.item.group == "Materialized Views" ? .materializedView : .view
+            change = .drop(itemType: type, cascade: cascade, ignoreForeignKeys: ignoreForeignKeys)
+        case .truncate(let cascade, let restartIdentity):
+            change = .truncate(cascade: cascade, restartIdentity: restartIdentity)
+        case .clone(let name, let withRows):
+            change = .clone(name: name, withRows: withRows)
+        }
+        self.init(item: TableRef(schema: request.item.schema, name: request.item.name), change: change)
+    }
+}
+
+extension SQLBackend: ItemManaging {
+    func previewItemOperations(_ operations: [ItemOperationRequest]) throws -> [String] {
+        do {
+            return try link.previewItemOperations(operations: operations.map(ItemOperation.init))
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func applyItemOperations(_ operations: [ItemOperationRequest]) async throws {
+        let mapped = operations.map(ItemOperation.init)
+        try await translating { try await link.applyItemOperations(operations: mapped) }
+    }
+
+    var itemOptions: ItemOptions {
+        switch link.engine() {
+        case .postgres: ItemOptions(cascade: true, restartIdentity: true)
+        case .mysql, .mariadb: ItemOptions(ignoreForeignKeys: true)
+        default: ItemOptions()
+        }
+    }
+
+    func quotedName(of item: SidebarItem) -> String {
+        let mysql = link.engine() == .mysql || link.engine() == .mariadb
+        let quote: (String) -> String = { mysql ? "`" + $0.replacingOccurrences(of: "`", with: "``") + "`" : "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        return [item.schema, item.name].compactMap { $0 }.filter { !$0.isEmpty }.map(quote).joined(separator: ".")
+    }
+}
+
 extension SQLBackend: StructureEditing {
     func definition(table: String, schema: String?) async throws -> TableDefinition {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }

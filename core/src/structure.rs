@@ -391,6 +391,132 @@ pub fn structure_statements(
     Ok(out)
 }
 
+/// What an item of the list is, as far as dropping it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ItemType {
+    Table,
+    View,
+    MaterializedView,
+}
+
+/// Something done to a whole table or view.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ItemChange {
+    /// `cascade` also drops what depends on the item (PostgreSQL).
+    /// `ignore_foreign_keys` switches the foreign key checks off for the statement (MySQL).
+    Drop {
+        item_type: ItemType,
+        cascade: bool,
+        ignore_foreign_keys: bool,
+    },
+    /// Removes all rows. `cascade` and `restart_identity` are PostgreSQL's.
+    Truncate {
+        cascade: bool,
+        restart_identity: bool,
+    },
+    /// A new table with the same columns, and the same rows when `with_rows` is set.
+    Clone { name: String, with_rows: bool },
+}
+
+/// One item and what is done to it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ItemOperation {
+    pub item: TableRef,
+    pub change: ItemChange,
+}
+
+/// The statements for the operations, in their order, without the closing semicolons.
+pub fn item_statements(dialect: Dialect, operations: &[ItemOperation]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for operation in operations {
+        let t = quote_table(dialect, &operation.item);
+        match &operation.change {
+            ItemChange::Drop {
+                item_type,
+                cascade,
+                ignore_foreign_keys,
+            } => {
+                let what = match item_type {
+                    ItemType::Table => "TABLE",
+                    ItemType::View => "VIEW",
+                    ItemType::MaterializedView if dialect == Dialect::Postgres => {
+                        "MATERIALIZED VIEW"
+                    }
+                    ItemType::MaterializedView => "VIEW",
+                };
+                let cascade = if *cascade && dialect == Dialect::Postgres {
+                    " CASCADE"
+                } else {
+                    ""
+                };
+                let unchecked = *ignore_foreign_keys && dialect == Dialect::Mysql;
+                if unchecked {
+                    out.push("SET FOREIGN_KEY_CHECKS = 0".to_string());
+                }
+                out.push(format!("DROP {what} {t}{cascade}"));
+                if unchecked {
+                    out.push("SET FOREIGN_KEY_CHECKS = 1".to_string());
+                }
+            }
+            ItemChange::Truncate {
+                cascade,
+                restart_identity,
+            } => out.push(match dialect {
+                Dialect::Postgres => format!(
+                    "TRUNCATE TABLE {t}{}{}",
+                    if *restart_identity {
+                        " RESTART IDENTITY"
+                    } else {
+                        ""
+                    },
+                    if *cascade { " CASCADE" } else { "" }
+                ),
+                Dialect::Mysql => format!("TRUNCATE TABLE {t}"),
+                // SQLite has no TRUNCATE.
+                Dialect::Sqlite => format!("DELETE FROM {t}"),
+            }),
+            ItemChange::Clone { name, with_rows } => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err(CoreError::invalid("The copy needs a name."));
+                }
+                if name == operation.item.name {
+                    return Err(CoreError::invalid(
+                        "The copy needs a name of its own, different from the table's.",
+                    ));
+                }
+                let new = quote_table(
+                    dialect,
+                    &TableRef {
+                        schema: operation.item.schema.clone(),
+                        name: name.to_string(),
+                    },
+                );
+                match dialect {
+                    Dialect::Postgres => {
+                        out.push(format!("CREATE TABLE {new} (LIKE {t} INCLUDING ALL)"));
+                        if *with_rows {
+                            out.push(format!("INSERT INTO {new} SELECT * FROM {t}"));
+                        }
+                    }
+                    Dialect::Mysql => {
+                        out.push(format!("CREATE TABLE {new} LIKE {t}"));
+                        if *with_rows {
+                            out.push(format!("INSERT INTO {new} SELECT * FROM {t}"));
+                        }
+                    }
+                    // Columns and rows only: SQLite cannot copy keys and indexes in one statement.
+                    Dialect::Sqlite => out.push(format!(
+                        "CREATE TABLE {new} AS SELECT * FROM {t}{}",
+                        if *with_rows { "" } else { " WHERE 0" }
+                    )),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +740,102 @@ mod tests {
                 "DROP INDEX \"main\".\"t_a\""
             ]
         );
+    }
+
+    #[test]
+    fn item_operations() {
+        let op = |change| ItemOperation {
+            item: TableRef::new("t"),
+            change,
+        };
+        let drop = |item_type| ItemChange::Drop {
+            item_type,
+            cascade: true,
+            ignore_foreign_keys: true,
+        };
+        assert_eq!(
+            item_statements(
+                Dialect::Postgres,
+                &[
+                    op(drop(ItemType::Table)),
+                    op(drop(ItemType::MaterializedView)),
+                    op(ItemChange::Truncate {
+                        cascade: true,
+                        restart_identity: true
+                    }),
+                    op(ItemChange::Clone {
+                        name: "t2".into(),
+                        with_rows: true
+                    }),
+                ]
+            )
+            .unwrap(),
+            vec![
+                "DROP TABLE \"t\" CASCADE",
+                "DROP MATERIALIZED VIEW \"t\" CASCADE",
+                "TRUNCATE TABLE \"t\" RESTART IDENTITY CASCADE",
+                "CREATE TABLE \"t2\" (LIKE \"t\" INCLUDING ALL)",
+                "INSERT INTO \"t2\" SELECT * FROM \"t\"",
+            ]
+        );
+        assert_eq!(
+            item_statements(
+                Dialect::Mysql,
+                &[
+                    op(drop(ItemType::View)),
+                    op(ItemChange::Truncate {
+                        cascade: true,
+                        restart_identity: true
+                    }),
+                    op(ItemChange::Clone {
+                        name: "t2".into(),
+                        with_rows: false
+                    }),
+                ]
+            )
+            .unwrap(),
+            vec![
+                "SET FOREIGN_KEY_CHECKS = 0",
+                "DROP VIEW `t`",
+                "SET FOREIGN_KEY_CHECKS = 1",
+                "TRUNCATE TABLE `t`",
+                "CREATE TABLE `t2` LIKE `t`",
+            ]
+        );
+        assert_eq!(
+            item_statements(
+                Dialect::Sqlite,
+                &[
+                    op(drop(ItemType::Table)),
+                    op(ItemChange::Truncate {
+                        cascade: false,
+                        restart_identity: false
+                    }),
+                    op(ItemChange::Clone {
+                        name: "t2".into(),
+                        with_rows: false
+                    }),
+                ]
+            )
+            .unwrap(),
+            vec![
+                "DROP TABLE \"t\"",
+                "DELETE FROM \"t\"",
+                "CREATE TABLE \"t2\" AS SELECT * FROM \"t\" WHERE 0"
+            ]
+        );
+        for name in ["", " t "] {
+            assert!(
+                item_statements(
+                    Dialect::Postgres,
+                    &[op(ItemChange::Clone {
+                        name: name.into(),
+                        with_rows: true
+                    })]
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]

@@ -217,6 +217,29 @@ public final class WorkspaceModel {
         }
     }
 
+    // MARK: Deleting, emptying and copying tables (see ItemOperations.swift)
+
+    var itemManager: ItemManaging? { backend as? ItemManaging }
+
+    /// Deletions and truncations that wait for Commit.
+    public var pendingItemOperations: [ItemOperationRequest] = []
+    /// The Delete, Truncate or Clone window, while it is open.
+    public var itemDialog: ItemDialog?
+    public var dialogCascade = false
+    public var dialogRestartIdentity = false
+    public var dialogIgnoreForeignKeys = false
+    public var cloneName = ""
+    public var cloneWithRows = true
+    /// Why the copy could not be made, shown in the Clone window.
+    public var itemDialogProblem: String?
+    /// The statements Commit would run for the items, while their preview is shown.
+    public var itemPreview: [String]?
+    /// Why the items could not be deleted or emptied.
+    public var itemProblem: String?
+    public var isCommittingItems = false
+    /// The script last put on the clipboard with "Copy Script As".
+    public var copiedScript = ""
+
     /// Whether this kind of database has table structures to show.
     public var backendEditsStructure: Bool { backend is StructureEditing }
 
@@ -587,6 +610,7 @@ public final class WorkspaceModel {
         attempt += 1
         let old = backend
         backend = nil
+        pendingItemOperations = []
         grids = [:]
         sections = []
         serverVersion = ""

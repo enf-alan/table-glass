@@ -1329,6 +1329,61 @@ pub async fn check_structure(f: &Flavor) {
     );
     assert!(conn.table_structure(table.clone()).await.is_err());
 
-    run_ok(&conn, &format!("DROP TABLE {renamed}")).await;
+    // 6. Copy the table with its rows, empty the copy, drop both.
+    let source = TableRef {
+        schema: table.schema.clone(),
+        name: renamed.clone(),
+    };
+    run_ok(&conn, &format!("INSERT INTO {renamed} (b) VALUES (1), (2)")).await;
+    let copy_name = format!("{name}_c");
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {copy_name}"), None)
+        .await;
+    let copy = TableRef {
+        schema: table.schema.clone(),
+        name: copy_name.clone(),
+    };
+    conn.apply_item_operations(vec![ItemOperation {
+        item: source.clone(),
+        change: ItemChange::Clone {
+            name: copy_name.clone(),
+            with_rows: true,
+        },
+    }])
+    .await
+    .unwrap();
+    assert_eq!(conn.count_rows(copy.clone(), vec![]).await.unwrap(), 2);
+    let truncate = ItemOperation {
+        item: copy.clone(),
+        change: ItemChange::Truncate {
+            cascade: false,
+            restart_identity: true,
+        },
+    };
+    assert_eq!(
+        conn.preview_item_operations(vec![truncate.clone()])
+            .unwrap()
+            .len(),
+        1
+    );
+    conn.apply_item_operations(vec![truncate]).await.unwrap();
+    assert_eq!(conn.count_rows(copy.clone(), vec![]).await.unwrap(), 0);
+    assert_eq!(conn.count_rows(source.clone(), vec![]).await.unwrap(), 2);
+    let drop = |item: &TableRef| ItemOperation {
+        item: item.clone(),
+        change: ItemChange::Drop {
+            item_type: ItemType::Table,
+            cascade: false,
+            ignore_foreign_keys: true,
+        },
+    };
+    conn.apply_item_operations(vec![drop(&copy), drop(&source)])
+        .await
+        .unwrap();
+    assert!(conn.table_structure(source).await.is_err());
+    assert!(conn.table_structure(copy.clone()).await.is_err());
+    // Dropping what is not there is an error, and the connection still works.
+    assert!(conn.apply_item_operations(vec![drop(&copy)]).await.is_err());
+    assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
     conn.disconnect().await;
 }
