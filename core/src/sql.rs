@@ -1,0 +1,280 @@
+//! The SQL engines behind one interface, and the object the app holds.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_trait::async_trait;
+
+use crate::config::ConnectionConfig;
+use crate::engine::Engine;
+use crate::error::{CoreError, Result};
+use crate::sqlgen::{self, Dialect, Statement};
+use crate::tunnel::Tunnel;
+use crate::types::{
+    ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
+    Page, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo,
+};
+
+/// What every SQL engine can do. One value is one open connection.
+#[async_trait]
+pub(crate) trait SqlDriver: Send + Sync {
+    fn dialect(&self) -> Dialect;
+
+    /// A short line such as "PostgreSQL 18.1".
+    async fn server_version(&self) -> Result<String>;
+
+    async fn list_databases(&self) -> Result<Vec<DatabaseInfo>>;
+    async fn list_schemas(&self) -> Result<Vec<SchemaInfo>>;
+    /// Tables, views, materialized views, functions and procedures.
+    async fn list_objects(&self, schema: Option<String>) -> Result<Vec<DbObject>>;
+    async fn table_structure(&self, table: &TableRef) -> Result<TableStructure>;
+
+    /// Runs SQL as typed by the user: any number of statements. It stops at
+    /// the first statement that fails and reports it in the result.
+    async fn run(&self, sql: &str, max_rows: Option<u64>) -> QueryRun;
+
+    /// One page of a table.
+    async fn page(&self, request: &PageRequest) -> Result<ResultSet>;
+    async fn count(&self, table: &TableRef, filters: &[Filter]) -> Result<u64>;
+
+    /// Runs the statements in one transaction. Every statement must change
+    /// exactly one row, or everything is rolled back. With `commit` false the
+    /// transaction is rolled back at the end in any case.
+    async fn apply(&self, statements: &[Statement], commit: bool) -> Result<Vec<u64>>;
+
+    /// Stops the statement that is running now, if there is one.
+    async fn cancel(&self) -> Result<()>;
+    async fn close(&self);
+}
+
+/// An open connection to PostgreSQL, MySQL, MariaDB or SQLite.
+#[derive(uniffi::Object)]
+pub struct SqlConnection {
+    engine: Engine,
+    driver: Box<dyn SqlDriver>,
+    /// Kept so the tunnel lives as long as the connection.
+    _tunnel: Option<Tunnel>,
+}
+
+pub(crate) async fn open_driver(
+    config: &ConnectionConfig,
+) -> Result<(Box<dyn SqlDriver>, Option<Tunnel>)> {
+    config.validate()?;
+    let (config, tunnel) = crate::tunnel::through_tunnel(config).await?;
+    let driver: Box<dyn SqlDriver> = match config.engine {
+        Engine::Postgres => Box::new(crate::postgres::PostgresDriver::connect(&config).await?),
+        Engine::Mysql | Engine::Mariadb => {
+            Box::new(crate::mysql::MysqlDriver::connect(&config).await?)
+        }
+        Engine::Sqlite => Box::new(crate::sqlite::SqliteDriver::connect(&config).await?),
+        other => {
+            return Err(CoreError::invalid(format!(
+                "{} is not a SQL database.",
+                other.info().name
+            )));
+        }
+    };
+    Ok((driver, tunnel))
+}
+
+/// Opens a connection to a SQL database.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn connect_sql(config: ConnectionConfig) -> Result<Arc<SqlConnection>> {
+    let (driver, tunnel) = open_driver(&config).await?;
+    Ok(Arc::new(SqlConnection {
+        engine: config.engine,
+        driver,
+        _tunnel: tunnel,
+    }))
+}
+
+fn millis(started: Instant) -> f64 {
+    started.elapsed().as_secs_f64() * 1000.0
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl SqlConnection {
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    /// A short line such as "PostgreSQL 18.1".
+    pub async fn server_version(&self) -> Result<String> {
+        self.driver.server_version().await
+    }
+
+    pub async fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
+        self.driver.list_databases().await
+    }
+
+    /// The schemas of the current database. Empty for MySQL, MariaDB and
+    /// SQLite, which have none.
+    pub async fn list_schemas(&self) -> Result<Vec<SchemaInfo>> {
+        self.driver.list_schemas().await
+    }
+
+    /// Tables, views, materialized views, functions and procedures of a
+    /// schema (`None`: the current one).
+    pub async fn list_objects(&self, schema: Option<String>) -> Result<Vec<DbObject>> {
+        self.driver.list_objects(schema).await
+    }
+
+    /// Columns, indexes, foreign keys and triggers of a table or view.
+    pub async fn table_structure(&self, table: TableRef) -> Result<TableStructure> {
+        self.driver.table_structure(&table).await
+    }
+
+    pub async fn list_columns(&self, table: TableRef) -> Result<Vec<ColumnInfo>> {
+        Ok(self.driver.table_structure(&table).await?.columns)
+    }
+
+    pub async fn list_indexes(&self, table: TableRef) -> Result<Vec<IndexInfo>> {
+        Ok(self.driver.table_structure(&table).await?.indexes)
+    }
+
+    pub async fn list_foreign_keys(&self, table: TableRef) -> Result<Vec<ForeignKeyInfo>> {
+        Ok(self.driver.table_structure(&table).await?.foreign_keys)
+    }
+
+    pub async fn list_triggers(&self, table: TableRef) -> Result<Vec<TriggerInfo>> {
+        Ok(self.driver.table_structure(&table).await?.triggers)
+    }
+
+    /// Runs SQL as the user typed it. Each statement gets its own result.
+    /// When a statement fails (or the query is cancelled) the results so far
+    /// come back together with the failure. `max_rows` caps the rows kept per
+    /// statement.
+    pub async fn run_query(&self, sql: String, max_rows: Option<u64>) -> QueryRun {
+        self.driver.run(&sql, max_rows).await
+    }
+
+    /// Stops the query that is running on this connection. Safe to call when
+    /// nothing is running.
+    pub async fn cancel(&self) -> Result<()> {
+        self.driver.cancel().await
+    }
+
+    /// One page of a table, filtered and sorted.
+    pub async fn fetch_page(&self, request: PageRequest) -> Result<Page> {
+        let started = Instant::now();
+        let result = self.driver.page(&request).await?;
+        Ok(Page {
+            columns: result.columns,
+            rows: result.rows,
+            elapsed_ms: millis(started),
+        })
+    }
+
+    /// How many rows of a table pass the filters.
+    pub async fn count_rows(&self, table: TableRef, filters: Vec<Filter>) -> Result<u64> {
+        self.driver.count(&table, &filters).await
+    }
+
+    /// The SQL the edits turn into, one statement per edit, with the values
+    /// written in. For showing to the user; nothing is run.
+    pub fn preview_edits(&self, edits: EditSet) -> Result<Vec<String>> {
+        Ok(sqlgen::edit_statements(self.driver.dialect(), &edits)?
+            .into_iter()
+            .map(|s| s.preview + ";")
+            .collect())
+    }
+
+    /// Saves the edits in one transaction. If any edit fails, or does not
+    /// change exactly one row, nothing is saved.
+    pub async fn apply_edits(&self, edits: EditSet) -> Result<ApplyResult> {
+        self.apply(edits, true).await
+    }
+
+    /// Runs the edits in a transaction and rolls it back: tells whether they
+    /// would succeed without saving anything.
+    pub async fn check_edits(&self, edits: EditSet) -> Result<ApplyResult> {
+        self.apply(edits, false).await
+    }
+
+    /// Closes the connection. The object cannot be used afterwards.
+    pub async fn disconnect(&self) {
+        self.driver.close().await;
+    }
+}
+
+impl SqlConnection {
+    async fn apply(&self, edits: EditSet, commit: bool) -> Result<ApplyResult> {
+        let started = Instant::now();
+        let statements = sqlgen::edit_statements(self.driver.dialect(), &edits)?;
+        let rows_affected = self.driver.apply(&statements, commit).await?;
+        Ok(ApplyResult {
+            rows_affected,
+            elapsed_ms: millis(started),
+        })
+    }
+}
+
+/// Helpers shared by the engines while they build a `QueryRun`.
+pub(crate) mod run {
+    use super::*;
+    use crate::types::{QueryFailure, StatementResult};
+
+    pub struct Collector {
+        started: Instant,
+        statement_started: Instant,
+        pub results: Vec<StatementResult>,
+    }
+
+    impl Collector {
+        pub fn new() -> Self {
+            let now = Instant::now();
+            Collector {
+                started: now,
+                statement_started: now,
+                results: Vec::new(),
+            }
+        }
+
+        /// Marks the start of the next statement, for its elapsed time.
+        pub fn start_statement(&mut self) {
+            self.statement_started = Instant::now();
+        }
+
+        pub fn push(&mut self, mut result: StatementResult) {
+            result.elapsed_ms = millis(self.statement_started);
+            self.results.push(result);
+            self.statement_started = Instant::now();
+        }
+
+        pub fn finish(self, error: Option<(usize, CoreError)>) -> QueryRun {
+            QueryRun {
+                elapsed_ms: millis(self.started),
+                failure: error.map(|(index, e)| QueryFailure {
+                    message: e.message().to_string(),
+                    statement_index: index as u32,
+                    cancelled: e.is_cancelled(),
+                }),
+                results: self.results,
+            }
+        }
+    }
+
+    pub fn rows_result(
+        columns: Vec<crate::types::ColumnMeta>,
+        rows: Vec<Vec<crate::types::Value>>,
+        truncated: bool,
+    ) -> StatementResult {
+        StatementResult {
+            columns,
+            rows,
+            rows_affected: None,
+            truncated,
+            elapsed_ms: 0.0,
+        }
+    }
+
+    pub fn affected_result(affected: u64) -> StatementResult {
+        StatementResult {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            rows_affected: Some(affected),
+            truncated: false,
+            elapsed_ms: 0.0,
+        }
+    }
+}
