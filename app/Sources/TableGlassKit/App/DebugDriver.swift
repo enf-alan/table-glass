@@ -154,6 +154,8 @@ final class DebugDriver: NSObject {
             return try click(try find(target, index: index), count: 1, right: true)
         case "menuresult":
             return lastMenuResult
+        case "slide":
+            return try slide(try find(target, index: index), to: Double(command["value"] as? String ?? "") ?? 0)
         case "toolbar":
             return try toolbar(target)
         case "scroll":
@@ -171,7 +173,7 @@ final class DebugDriver: NSObject {
         case "alert":
             return try answerAlert(target)
         default:
-            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, scroll, value, menu, close or alert")
+            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, menu, close or alert")
         }
     }
 
@@ -417,6 +419,24 @@ final class DebugDriver: NSObject {
             }
         }
         return "pressed \(modifiers.joined(separator: "+"))\(modifiers.isEmpty ? "" : "+")\(name)"
+    }
+
+    /// Clicks a slider's track at a part of its length (0 is the left end, 1 the
+    /// right end); the knob jumps there, as it does for a person's click.
+    private func slide(_ element: Element, to part: Double) throws -> String {
+        guard (0...1).contains(part) else { throw Failure(description: "give a part of the length from 0 to 1") }
+        // The knob's centre cannot reach the very ends of the track.
+        let inset = min(10, element.frame.width / 4)
+        var spot = element
+        let x = element.frame.minX + inset + (element.frame.width - 2 * inset) * part
+        spot = Element(
+            object: element.object, window: element.window, role: element.role, identifier: element.identifier,
+            label: element.label, value: element.value,
+            frame: NSRect(x: x - 1, y: element.frame.minY, width: 2, height: element.frame.height),
+            enabled: element.enabled, depth: element.depth
+        )
+        _ = try click(spot, count: 1, right: false)
+        return "clicked the track at \(Int((part * 100).rounded()))% of its length"
     }
 
     // MARK: Toolbar

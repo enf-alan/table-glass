@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let appearanceStore = AppearanceStore()
     private var welcomeWindow: WelcomeWindowController?
+    private var settingsWindow: SettingsWindowController?
     /// The open workspace windows, in the order they were opened.
     private var workspaces: [WorkspaceWindowController] = []
     #if DEBUG
@@ -196,6 +197,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard workspaces.count > 1 else { return }
         let front = workspaces.firstIndex { $0.window?.isKeyWindow == true } ?? 0
         show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
+    }
+
+    @objc func showPreferences(_ sender: Any?) {
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(appearanceStore: appearanceStore)
+        }
+        show(settingsWindow?.window)
+    }
+
+    /// "Theme > Theme Settings" opens the same pane.
+    @objc func showThemeSettings(_ sender: Any?) {
+        showPreferences(sender)
     }
 
     @objc func openChangelogs(_ sender: Any?) {

@@ -11,6 +11,7 @@
 #   scripts/dev/drive.sh choose <popup> <value> [index]   pick an item of a popup button
 #   scripts/dev/drive.sh context <target> <item> [<subitem>...]   right-click, then pick from the menu
 #   scripts/dev/drive.sh toolbar [label]             press a toolbar button; with no label, list them
+#   scripts/dev/drive.sh slide <target> <0..1>       click a slider's track at that part of its length
 #   scripts/dev/drive.sh scroll <target> [lines]     turn the scroll wheel over it; negative scrolls up
 #   scripts/dev/drive.sh value <target>             print a field's value
 #   scripts/dev/drive.sh menu <title> <title>...    run a menu bar item
@@ -32,7 +33,7 @@ DIR="$ROOT/build/dev/driver"
 BIN="$ROOT/build/dev"
 SRC="$ROOT/scripts/dev/src"
 
-usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -ge 1 ] || usage
 OP="$1"; shift
 
@@ -106,6 +107,7 @@ case "$OP" in
     choose) [ $# -ge 2 ] || usage; send "$(json op=choose target="$1" value="$2" index="${3:-0}")" > /dev/null; sleep 0.4; send "$(json op=menuresult)" ;;
     context) [ $# -ge 2 ] || usage; T="$1"; shift; send "$(json op=context target="$T" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)" ;;
     toolbar) send "$(json op=toolbar target="${1:-}")" ;;
+    slide) [ $# -ge 2 ] || usage; send "$(json op=slide target="$1" value="$2")" ;;
     scroll) [ $# -ge 1 ] || usage; send "$(json op=scroll target="$1" count="${2:-5}")" ;;
     value) [ $# -ge 1 ] || usage; send "$(json op=value target="$1")" ;;
     menu) [ $# -ge 1 ] || usage; send "$(json op=menu path="$(list "$@")")" ;;
