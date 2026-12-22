@@ -220,6 +220,32 @@ public final class WorkspaceModel {
         }
     }
 
+    // MARK: The database switcher (see DatabaseSwitcher.swift)
+
+    /// The database this workspace moved to with the switcher; `nil` is the connection's own.
+    /// It is not saved: the connection in the list keeps its database.
+    public var openedDatabase: String?
+    public var showsDatabases = false
+    public var databases: [DatabaseEntry] = []
+    public var databaseSearch = ""
+    public var selectedDatabase: String?
+    public var databaseProblem: String?
+    public var isLoadingDatabases = false
+    /// True while a database is being made or dropped.
+    public var isChangingDatabases = false
+    /// The name typed in "New Database", while that form is shown.
+    public var newDatabaseName: String?
+    /// The database "Drop..." asks about, while that form is shown.
+    public var dropTarget: String?
+    public var dropConfirmText = ""
+
+    /// The connection as this workspace uses it now.
+    public var activeConnection: SavedConnection {
+        var active = connection
+        if let openedDatabase { active.database = openedDatabase }
+        return active
+    }
+
     // MARK: Deleting, emptying and copying tables (see ItemOperations.swift)
 
     var itemManager: ItemManaging? { backend as? ItemManaging }
@@ -576,7 +602,7 @@ public final class WorkspaceModel {
     }
 
     @ObservationIgnored private let connector: WorkspaceConnector?
-    @ObservationIgnored private var backend: WorkspaceBackend? {
+    @ObservationIgnored var backend: WorkspaceBackend? {
         // The editors run on the connection of the moment.
         didSet {
             for query in queries.values { query.runner = backend?.runner }
@@ -613,7 +639,7 @@ public final class WorkspaceModel {
         backend = nil
         link = .connecting
         do {
-            let opened = try await connector.open(connection)
+            let opened = try await connector.open(activeConnection)
             guard mine == attempt else {
                 await opened.disconnect()
                 return

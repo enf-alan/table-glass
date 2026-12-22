@@ -100,6 +100,9 @@ struct WorkspaceView: View {
         } message: {
             Text("This cannot be undone. Saved queries are kept.")
         }
+        .sheet(isPresented: $model.showsDatabases) {
+            DatabaseSwitcherView(model: model)
+        }
         .sheet(isPresented: Binding(get: { model.itemDialog != nil }, set: { if !$0 { model.itemDialog = nil } })) {
             if let dialog = model.itemDialog {
                 ItemDialogView(model: model, dialog: dialog)

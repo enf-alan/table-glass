@@ -50,7 +50,7 @@ struct StatusAreaView: View {
     /// "Name : host : database", without the parts the connection does not have.
     /// The state of the link is the dot in front, and the tooltip.
     private var text: String {
-        let connection = model.connection
+        let connection = model.activeConnection
         var parts = [connection.title]
         if connection.subtitle != connection.title, !connection.subtitle.isEmpty {
             parts.append(connection.subtitle)

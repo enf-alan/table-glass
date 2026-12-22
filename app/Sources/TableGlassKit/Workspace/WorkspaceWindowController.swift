@@ -276,6 +276,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
+        case #selector(AppCommands.openDatabase(_:)):
+            return model.switchesDatabases
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
             return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations
@@ -323,6 +325,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func newTab(_ sender: Any?) { model.newTab() }
     @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
+    @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func selectNextTab(_ sender: Any?) { model.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { model.selectPreviousTab() }
 
