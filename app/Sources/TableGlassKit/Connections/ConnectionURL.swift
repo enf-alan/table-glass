@@ -219,7 +219,30 @@ public enum ConnectionURL {
         return String(url[..<colon]) + String(url[at...])
     }
 
-    // MARK: Safe mode numbers
+/// Takes the password out of a URL: returns the URL without it, and the
+    /// password (percent-decoded), or `nil` when the URL has none.
+    public static func splitPassword(_ url: String) -> (url: String, password: String?) {
+        let stripped = withoutPassword(url)
+        guard stripped != url,
+              let schemeEnd = url.range(of: "://"),
+              let colon = url[schemeEnd.upperBound...].firstIndex(of: ":") else { return (url, nil) }
+        let removed = url.count - stripped.count
+        let start = url.index(after: colon)
+        let end = url.index(colon, offsetBy: removed)
+        return (stripped, decode(String(url[start..<end])))
+    }
+
+    /// Puts a password back into a URL that has a user but no password.
+    public static func insertPassword(_ password: String, into url: String) -> String {
+        guard !password.isEmpty, let schemeEnd = url.range(of: "://") else { return url }
+        let afterScheme = url[schemeEnd.upperBound...]
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" }) ?? afterScheme.endIndex
+        guard let at = afterScheme[..<authorityEnd].lastIndex(of: "@"),
+              !afterScheme[..<at].contains(":") else { return url }
+        return String(url[..<at]) + ":" + encode(password, allowed: .userInfo) + String(url[at...])
+    }
+
+        // MARK: Safe mode numbers
 
     static func safeModeLevels(_ mode: SafeMode) -> (level: Int, advanced: Int) {
         switch mode {

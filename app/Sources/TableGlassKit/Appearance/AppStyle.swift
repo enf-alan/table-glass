@@ -74,6 +74,11 @@ public struct AppStyle: Equatable, Sendable, Identifiable {
     public let function: HexColor
     public let error: HexColor
 
+    /// Second-line text on see-through surfaces. The `muted` colour is made for the
+    /// style's solid background and gets lost over glass, so this one is the main
+    /// text colour at lower strength, which keeps its contrast whatever is behind.
+    public var secondary: Color { foreground.color.opacity(0.68) }
+
     public static let light: [AppStyle] = [solarizedLight, githubLight, atomOneLight, latte, roseDawn]
     public static let dark: [AppStyle] = [dracula, atomOneDark, nord, tokyoNight, nightOwl]
     public static let all: [AppStyle] = light + dark
