@@ -246,6 +246,33 @@ extension ItemOperation {
     }
 }
 
+extension SQLBackend: DefinitionReading {
+    private func objectKind(_ item: SidebarItem) -> ObjectKind {
+        switch item.group {
+        case "Functions": .function
+        case "Procedures": .procedure
+        case "Views": .view
+        case "Materialized Views": .materializedView
+        default: .table
+        }
+    }
+
+    func hasDefinition(_ item: SidebarItem) -> Bool {
+        switch item.kind {
+        case .function: link.engine() != .sqlite
+        case .view: true
+        // PostgreSQL does not write out a table's CREATE statement.
+        case .table: link.engine() != .postgres
+        case .key, .database: false
+        }
+    }
+
+    func definition(of item: SidebarItem) async throws -> String {
+        let kind = objectKind(item)
+        return try await translating { try await link.objectDefinition(object: TableRef(schema: item.schema, name: item.name), kind: kind) }
+    }
+}
+
 extension SQLBackend: DatabaseSwitching {
     private var usesBackticks: Bool { link.engine() == .mysql || link.engine() == .mariadb }
 

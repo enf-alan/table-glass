@@ -122,7 +122,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: Binding(get: { model.itemPreview != nil }, set: { if !$0 { model.itemPreview = nil } })) {
             itemPreviewSheet
         }
-        .alert("The change could not be made", isPresented: Binding(
+        .alert("This could not be done", isPresented: Binding(
             get: { model.itemProblem != nil }, set: { if !$0 { model.itemProblem = nil } }
         )) {
             Button("OK") { model.itemProblem = nil }
@@ -172,6 +172,9 @@ struct WorkspaceView: View {
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
                         .id(ObjectIdentifier(grid))
+                } else if let definition = model.definitions[tab.id] {
+                    DefinitionView(model: definition, workspace: model, style: style)
+                        .id(ObjectIdentifier(definition))
                 } else if model.link != .connected {
                     Placeholder(
                         symbol: "bolt.slash", title: name,
@@ -705,9 +708,18 @@ struct ItemMenu: View {
                 Button("Table") { model.newTable() }
             }
         }
+        if !item.hasRows, model.hasDefinition(item) {
+            Divider()
+            Menu("Copy Script As") {
+                Button("Creation") { Task { await model.copyCreation(of: item) } }
+            }
+        }
         if model.managesItems, item.hasRows {
             Divider()
             Menu("Copy Script As") {
+                if model.hasDefinition(item) {
+                    Button("Creation") { Task { await model.copyCreation(of: item) } }
+                }
                 Button("Drop") { model.copyScript(.drop, for: item) }
                 if item.kind == .table {
                     Button("Truncate") { model.copyScript(.truncate, for: item) }

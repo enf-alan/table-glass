@@ -2,7 +2,7 @@
 
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{Dialect, quote_ident, quote_table};
-use crate::types::{ColumnInfo, TableRef};
+use crate::types::{ColumnInfo, ObjectKind, TableRef};
 
 /// A column as the structure view edits it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -574,6 +574,95 @@ pub fn item_statements(dialect: Dialect, operations: &[ItemOperation]) -> Result
     Ok(out)
 }
 
+/// The query that reads how an item is defined, and the column of its answer
+/// that holds the text. PostgreSQL gives a view's SELECT only; `definition_text`
+/// puts the CREATE line in front.
+pub fn definition_query(
+    dialect: Dialect,
+    object: &TableRef,
+    kind: ObjectKind,
+) -> Result<(String, usize)> {
+    let name = quote_text(dialect, &object.name);
+    let t = quote_table(dialect, object);
+    Ok(match dialect {
+        Dialect::Postgres => {
+            let schema = match &object.schema {
+                Some(schema) => format!("n.nspname = {}", quote_text(dialect, schema)),
+                None => "n.nspname = current_schema()".to_string(),
+            };
+            match kind {
+                ObjectKind::Function | ObjectKind::Procedure => (
+                    format!(
+                        "SELECT pg_get_functiondef(p.oid) FROM pg_proc p \
+                         JOIN pg_namespace n ON n.oid = p.pronamespace \
+                         WHERE p.proname = {name} AND {schema} AND p.prokind IN ('f', 'p') \
+                         ORDER BY p.oid"
+                    ),
+                    0,
+                ),
+                ObjectKind::View | ObjectKind::MaterializedView => (
+                    format!(
+                        "SELECT pg_get_viewdef(c.oid, true) FROM pg_class c \
+                         JOIN pg_namespace n ON n.oid = c.relnamespace \
+                         WHERE c.relname = {name} AND {schema} AND c.relkind IN ('v', 'm')"
+                    ),
+                    0,
+                ),
+                ObjectKind::Table => {
+                    return Err(CoreError::invalid(
+                        "PostgreSQL does not write out the definition of a table. Its columns and indexes are in the structure view.",
+                    ));
+                }
+            }
+        }
+        Dialect::Mysql => match kind {
+            ObjectKind::Function => (format!("SHOW CREATE FUNCTION {t}"), 2),
+            ObjectKind::Procedure => (format!("SHOW CREATE PROCEDURE {t}"), 2),
+            ObjectKind::View | ObjectKind::MaterializedView => (format!("SHOW CREATE VIEW {t}"), 1),
+            ObjectKind::Table => (format!("SHOW CREATE TABLE {t}"), 1),
+        },
+        Dialect::Sqlite => {
+            let master = match &object.schema {
+                Some(schema) => format!("{}.sqlite_master", quote_ident(dialect, schema)),
+                None => "sqlite_master".to_string(),
+            };
+            (
+                format!(
+                    "SELECT sql FROM {master} WHERE name = {name} AND type IN ('table', 'view')"
+                ),
+                0,
+            )
+        }
+    })
+}
+
+/// The definition as it is shown: what the database answered, made into a
+/// statement that could be run again.
+pub fn definition_text(
+    dialect: Dialect,
+    object: &TableRef,
+    kind: ObjectKind,
+    answers: &[String],
+) -> String {
+    let body = answers
+        .iter()
+        .map(|text| text.trim().trim_end_matches(';').trim_end())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>();
+    let t = quote_table(dialect, object);
+    let text = match (dialect, kind) {
+        (Dialect::Postgres, ObjectKind::View) => {
+            format!("CREATE OR REPLACE VIEW {t} AS\n{}", body.join("\n"))
+        }
+        (Dialect::Postgres, ObjectKind::MaterializedView) => {
+            format!("CREATE MATERIALIZED VIEW {t} AS\n{}", body.join("\n"))
+        }
+        // One function name can have several bodies (overloads).
+        _ => body.join(";\n\n"),
+    };
+    format!("{text};")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,6 +981,66 @@ mod tests {
                 )
             ),
             "Two columns are named \"Title\"."
+        );
+    }
+
+    #[test]
+    fn definitions() {
+        let t = TableRef {
+            schema: Some("s".into()),
+            name: "it's".into(),
+        };
+        let (sql, column) = definition_query(Dialect::Postgres, &t, ObjectKind::Function).unwrap();
+        assert!(sql.contains("p.proname = 'it''s' AND n.nspname = 's'"));
+        assert_eq!(column, 0);
+        assert!(
+            definition_query(Dialect::Postgres, &TableRef::new("v"), ObjectKind::View)
+                .unwrap()
+                .0
+                .contains("n.nspname = current_schema()")
+        );
+        assert!(definition_query(Dialect::Postgres, &t, ObjectKind::Table).is_err());
+        assert_eq!(
+            definition_query(Dialect::Mysql, &TableRef::new("f"), ObjectKind::Procedure).unwrap(),
+            ("SHOW CREATE PROCEDURE `f`".to_string(), 2)
+        );
+        assert_eq!(
+            definition_query(Dialect::Mysql, &TableRef::new("v"), ObjectKind::View).unwrap(),
+            ("SHOW CREATE VIEW `v`".to_string(), 1)
+        );
+        assert_eq!(
+            definition_query(Dialect::Sqlite, &t, ObjectKind::View)
+                .unwrap()
+                .0,
+            "SELECT sql FROM \"s\".sqlite_master WHERE name = 'it''s' AND type IN ('table', 'view')"
+        );
+        let v = TableRef::new("v");
+        assert_eq!(
+            definition_text(
+                Dialect::Postgres,
+                &v,
+                ObjectKind::View,
+                &[" SELECT 1;\n".into()]
+            ),
+            "CREATE OR REPLACE VIEW \"v\" AS\nSELECT 1;"
+        );
+        assert_eq!(
+            definition_text(
+                Dialect::Postgres,
+                &v,
+                ObjectKind::MaterializedView,
+                &["SELECT 1".into()]
+            ),
+            "CREATE MATERIALIZED VIEW \"v\" AS\nSELECT 1;"
+        );
+        assert_eq!(
+            definition_text(
+                Dialect::Postgres,
+                &v,
+                ObjectKind::Function,
+                &["CREATE A".into(), "CREATE B\n".into()]
+            ),
+            "CREATE A;\n\nCREATE B;"
         );
     }
 

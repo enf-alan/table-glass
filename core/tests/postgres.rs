@@ -745,3 +745,21 @@ async fn structure_changes() {
     let Some(f) = ready().await else { return };
     check_structure(&f).await;
 }
+
+#[tokio::test]
+async fn definitions() {
+    let Some(f) = ready().await else { return };
+    check_definitions(
+        &f,
+        &[
+            ("active_customers", ObjectKind::View, "from customers"),
+            (
+                "order_totals",
+                ObjectKind::MaterializedView,
+                "create materialized view",
+            ),
+            ("customer_order_count", ObjectKind::Function, "returns"),
+        ],
+    )
+    .await;
+}

@@ -15,6 +15,7 @@ use crate::types::{
     ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
     Page, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo,
 };
+use crate::types::{ObjectKind, Value};
 
 /// What every SQL engine can do. One value is one open connection.
 #[async_trait]
@@ -219,6 +220,42 @@ impl SqlConnection {
     ) -> Result<()> {
         let statements = structure::structure_statements(self.driver.dialect(), &table, &changes)?;
         self.run_all(&statements).await
+    }
+
+    /// How a view, function or procedure is defined, as a statement that could
+    /// be run again. Tables too on MySQL and SQLite, which keep their CREATE.
+    pub async fn object_definition(&self, object: TableRef, kind: ObjectKind) -> Result<String> {
+        let dialect = self.driver.dialect();
+        let (sql, column) = structure::definition_query(dialect, &object, kind)?;
+        let run = self.driver.run(&sql, None).await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        let answers: Vec<String> = run
+            .results
+            .iter()
+            .flat_map(|result| result.rows.iter())
+            .filter_map(|row| match row.get(column) {
+                Some(Value::Text { value }) => Some(value.clone()),
+                Some(Value::Bytes { value }) => Some(String::from_utf8_lossy(value).into_owned()),
+                _ => None,
+            })
+            .collect();
+        let has_rows = run.results.iter().any(|result| !result.rows.is_empty());
+        if answers.is_empty() && has_rows && dialect == Dialect::Mysql {
+            // MySQL answers with an empty text when the user may not read the body.
+            return Err(CoreError::database(format!(
+                "The server does not show the definition of \"{}\" to this user. It shows it to the user who made it and to users with the SHOW_ROUTINE privilege.",
+                object.name
+            )));
+        }
+        if answers.is_empty() {
+            return Err(CoreError::database(format!(
+                "The database has no definition for \"{}\".",
+                object.name
+            )));
+        }
+        Ok(structure::definition_text(dialect, &object, kind, &answers))
     }
 
     /// The statements that drop, empty or copy the items. Nothing is run.

@@ -306,7 +306,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.toggleFilterBar(_:)):
             return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
-            return model.currentGrid != nil
+            return model.currentGrid != nil || model.currentDefinition != nil
         case #selector(AppCommands.reloadWorkspace(_:)):
             return model.link == .connected
         case #selector(AppCommands.reconnect(_:)):
@@ -532,6 +532,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func reloadCurrentTab(_ sender: Any?) {
+        if let definition = model.currentDefinition {
+            Task { await definition.load() }
+            return
+        }
         guard let grid = model.currentGrid else { return }
         if let structure = model.currentStructure {
             Task { await structure.reload() }

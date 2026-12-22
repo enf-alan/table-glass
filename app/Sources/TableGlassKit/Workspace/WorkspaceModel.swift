@@ -215,10 +215,20 @@ public final class WorkspaceModel {
                 self?.openReference(reference, value: value, from: item)
             }
             grids[tab] = grid
+            definitions[tab] = nil
         } else {
             grids[tab] = nil
+            // A function or procedure shows how it is defined.
+            if item.kind == .function, let reader = backend as? DefinitionReading, reader.hasDefinition(item) {
+                definitions[tab] = DefinitionModel(item: item, reader: reader)
+            } else {
+                definitions[tab] = nil
+            }
         }
     }
+
+    /// The definitions shown by the tabs of functions and procedures (see DefinitionView.swift).
+    public internal(set) var definitions: [UUID: DefinitionModel] = [:]
 
     // MARK: Open Anything (see OpenAnything.swift)
 
@@ -607,6 +617,7 @@ public final class WorkspaceModel {
         grids = grids.filter { itemTabs.contains($0.key) }
 
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
+        definitions = definitions.filter { itemTabs.contains($0.key) }
         let making = Set(tabs.filter { $0.kind == .newTable }.map(\.id))
         newTables = newTables.filter { making.contains($0.key) }
     }
@@ -697,6 +708,7 @@ public final class WorkspaceModel {
         backend = nil
         pendingItemOperations = []
         grids = [:]
+        definitions = [:]
         sections = []
         serverVersion = ""
         selectedItemID = nil
