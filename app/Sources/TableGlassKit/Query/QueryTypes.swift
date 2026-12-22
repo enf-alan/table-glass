@@ -39,6 +39,12 @@ public protocol QueryRunning: Sendable {
     func cancelQuery() async
     /// MySQL's way of writing strings and comments.
     var usesBackslashEscapes: Bool { get }
+    /// What to write before a statement to ask for its plan; `nil` when the engine has none.
+    var explainPrefix: String? { get }
+}
+
+extension QueryRunning {
+    public var explainPrefix: String? { nil }
 }
 
 /// The rows of a query result as the grid reads a table: all in memory, ordered here.

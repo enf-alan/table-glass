@@ -203,6 +203,7 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
     var runner: QueryRunning? { self }
 
     var usesBackslashEscapes: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+    var explainPrefix: String? { link.engine() == .sqlite ? "EXPLAIN QUERY PLAN " : "EXPLAIN " }
 
     func run(sql: String, maxRows: Int?) async -> QueryOutcome {
         let run = await link.runQuery(sql: sql, maxRows: maxRows.map { UInt64(clamping: $0) })

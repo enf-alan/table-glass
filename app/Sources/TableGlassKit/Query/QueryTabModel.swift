@@ -164,13 +164,40 @@ public final class QueryTabModel {
         }
     }
 
-    public func run(_ scope: Scope) async {
+    /// A change the editor's text view is asked to make, so that it can be undone there.
+    public private(set) var editRequest: TextEdit?
+    public private(set) var editRevision = 0
+
+    /// Beautify, Uglify and the comment toggles.
+    public func perform(_ action: EditorAction) {
+        do {
+            guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false) else { return }
+            editRequest = edit
+            editRevision += 1
+            if statusIsError { status = "" }
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    public var caretText: String { SQLEditing.position(in: text, selection: selection) }
+
+    public var canExplain: Bool { runner?.explainPrefix != nil }
+
+    public func run(_ scope: Scope, explain: Bool = false) async {
         guard !isRunning else { return }
         guard let runner else {
             fail("Not connected. Press ⇧⌘R to connect again.")
             return
         }
-        let statements = statements(for: scope)
+        var statements = statements(for: scope)
+        if explain {
+            guard let prefix = runner.explainPrefix else {
+                fail("This kind of database has no EXPLAIN.")
+                return
+            }
+            statements = statements.map { $0.lowercased().hasPrefix("explain") ? $0 : prefix + $0 }
+        }
         guard !statements.isEmpty else {
             fail(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Type a query first." : "There is no statement to run here.")
             return

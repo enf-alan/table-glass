@@ -9,6 +9,11 @@ struct SQLTextView: NSViewRepresentable {
     let backslashEscapes: Bool
     /// Counts up when the text was set from outside; the selection is then taken from the binding.
     var revision = 0
+    /// A change to make through the text view (so it can be undone); made once per `editRevision`.
+    var edit: TextEdit?
+    var editRevision = 0
+    var fontSize: Double = 13
+    var wrapLines = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -24,7 +29,7 @@ struct SQLTextView: NSViewRepresentable {
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true
         view.drawsBackground = false
-        view.font = Self.font
+        view.font = font
         view.textContainerInset = NSSize(width: 8, height: 8)
         // SQL is typed as it is: no curly quotes, no long dashes, no corrections.
         view.isAutomaticQuoteSubstitutionEnabled = false
@@ -39,7 +44,9 @@ struct SQLTextView: NSViewRepresentable {
         view.setAccessibilityIdentifier("query.editor")
         view.string = text
         context.coordinator.view = view
+        context.coordinator.editRevision = editRevision
         context.coordinator.colour()
+        applyWrap(scroll, view)
         return scroll
     }
 
@@ -47,12 +54,14 @@ struct SQLTextView: NSViewRepresentable {
         let coordinator = context.coordinator
         let styleChanged = coordinator.parent.style.id != style.id
         let placed = coordinator.parent.revision != revision
+        let fontChanged = coordinator.parent.fontSize != fontSize
+        let wrapChanged = coordinator.parent.wrapLines != wrapLines
         coordinator.parent = self
         guard let view = coordinator.view else { return }
         if view.string != text {
             view.string = text
             coordinator.colour()
-        } else if styleChanged {
+        } else if styleChanged || fontChanged {
             coordinator.colour()
         }
         if placed {
@@ -61,11 +70,35 @@ struct SQLTextView: NSViewRepresentable {
             view.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
             view.scrollRangeToVisible(view.selectedRange())
         }
+        if wrapChanged { applyWrap(scroll, view) }
+        if coordinator.editRevision != editRevision, let edit {
+            coordinator.editRevision = editRevision
+            // After this update: the change sets the text binding.
+            DispatchQueue.main.async { coordinator.apply(edit) }
+        }
         view.insertionPointColor = NSColor(style.foreground.color)
         view.selectedTextAttributes = [.backgroundColor: NSColor(style.accent.color).withAlphaComponent(0.30)]
     }
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    var font: NSFont { NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+
+    private func applyWrap(_ scroll: NSScrollView, _ view: NSTextView) {
+        let endless = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        scroll.hasHorizontalScroller = !wrapLines
+        view.maxSize = endless
+        if wrapLines {
+            view.isHorizontallyResizable = false
+            view.autoresizingMask = [.width]
+            view.textContainer?.widthTracksTextView = true
+            view.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: endless.height)
+            view.setFrameSize(NSSize(width: scroll.contentSize.width, height: view.frame.height))
+        } else {
+            view.isHorizontallyResizable = true
+            view.autoresizingMask = []
+            view.textContainer?.widthTracksTextView = false
+            view.textContainer?.containerSize = endless
+        }
+    }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -74,6 +107,20 @@ struct SQLTextView: NSViewRepresentable {
 
         init(_ parent: SQLTextView) {
             self.parent = parent
+        }
+
+        var editRevision = 0
+
+        /// Makes a change the way typing does, so ⌘Z takes it back.
+        func apply(_ edit: TextEdit) {
+            guard let view, let storage = view.textStorage else { return }
+            let range = NSRange(location: min(edit.range.location, storage.length), length: min(edit.range.length, storage.length - min(edit.range.location, storage.length)))
+            guard view.shouldChangeText(in: range, replacementString: edit.replacement) else { return }
+            storage.replaceCharacters(in: range, with: edit.replacement)
+            view.didChangeText()
+            let location = min(edit.selection.location, storage.length)
+            view.setSelectedRange(NSRange(location: location, length: min(edit.selection.length, storage.length - location)))
+            view.scrollRangeToVisible(view.selectedRange())
         }
 
         func textDidChange(_ notification: Notification) {
@@ -94,7 +141,7 @@ struct SQLTextView: NSViewRepresentable {
             let style = parent.style
             let whole = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
-            storage.setAttributes([.font: SQLTextView.font, .foregroundColor: NSColor(style.foreground.color)], range: whole)
+            storage.setAttributes([.font: parent.font, .foregroundColor: NSColor(style.foreground.color)], range: whole)
             let text = storage.string as NSString
             for token in SQLScanner.tokens(in: storage.string, backslashEscapes: parent.backslashEscapes) {
                 let colour: NSColor?
@@ -112,7 +159,7 @@ struct SQLTextView: NSViewRepresentable {
                 }
             }
             storage.endEditing()
-            view.typingAttributes = [.font: SQLTextView.font, .foregroundColor: NSColor(style.foreground.color)]
+            view.typingAttributes = [.font: parent.font, .foregroundColor: NSColor(style.foreground.color)]
         }
     }
 }
