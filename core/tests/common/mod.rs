@@ -1,0 +1,1103 @@
+//! Shared by the integration tests: where the test databases are, how to
+//! skip when one is not running, and the checks that are the same for every
+//! SQL engine.
+//!
+//! The servers are the ones `scripts/testdb/up.sh` starts; the addresses come
+//! from the same variables as `scripts/testdb/env.sh`, with the same defaults.
+//! The seeded tables are shared with other people's tests, so nothing here
+//! changes them for good: edits to seeded tables are rolled back, and tables
+//! the tests need to change are temporary ones.
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tableglass_core::*;
+
+pub fn env(name: &str, default: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+pub fn user() -> String {
+    env("TG_TEST_USER", "tableglass")
+}
+pub fn password() -> String {
+    env("TG_TEST_PASSWORD", "tableglass-test")
+}
+pub fn database() -> String {
+    env("TG_TEST_DATABASE", "tableglass")
+}
+
+/// The configuration of a test server, from `TG_TEST_<NAME>_HOST` and `_PORT`.
+pub fn server_config(engine: Engine, name: &str, default_port: u16) -> ConnectionConfig {
+    let mut config = default_connection_config(engine);
+    config.host = env(&format!("TG_TEST_{name}_HOST"), "127.0.0.1");
+    config.port = Some(
+        env(&format!("TG_TEST_{name}_PORT"), &default_port.to_string())
+            .parse()
+            .expect("port"),
+    );
+    config.user = user();
+    config.password = Some(password());
+    config.database = database();
+    config.tls = TlsMode::Disabled;
+    config.connect_timeout_secs = 5;
+    config
+}
+
+/// `true` when the server answers. When it does not, says so and returns
+/// `false`, so the test can return early; with `TG_TEST_REQUIRE_SERVERS=1`
+/// (CI) a missing server fails the test instead.
+pub async fn available(what: &str, config: &ConnectionConfig) -> bool {
+    let address = format!("{}:{}", config.host, config.port.unwrap_or(0));
+    let up = matches!(
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::net::TcpStream::connect(&address)
+        )
+        .await,
+        Ok(Ok(_))
+    );
+    if !up {
+        skip(&format!(
+            "{what} test server is not reachable at {address} (start it with scripts/testdb/up.sh)"
+        ));
+    }
+    up
+}
+
+pub fn skip(why: &str) {
+    if std::env::var("TG_TEST_REQUIRE_SERVERS").is_ok_and(|v| v == "1") {
+        panic!("{why}, and TG_TEST_REQUIRE_SERVERS=1");
+    }
+    eprintln!("SKIPPED: {why}");
+}
+
+/// A port on this machine where nothing listens.
+pub async fn closed_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+// ------------------------------------------------------------ small helpers
+
+pub fn text(s: &str) -> Value {
+    Value::Text {
+        value: s.to_string(),
+    }
+}
+pub fn int(i: i64) -> Value {
+    Value::Int { value: i }
+}
+pub fn cell(column: &str, value: Value) -> CellValue {
+    CellValue {
+        column: column.to_string(),
+        value,
+    }
+}
+pub fn filter(column: &str, operator: FilterOperator, values: Vec<Value>) -> Filter {
+    Filter {
+        column: column.to_string(),
+        operator,
+        values,
+        raw_sql: None,
+    }
+}
+pub fn sort(column: &str, descending: bool) -> Sort {
+    Sort {
+        column: column.to_string(),
+        descending,
+    }
+}
+pub fn page_of(
+    table: TableRef,
+    filters: Vec<Filter>,
+    sorts: Vec<Sort>,
+    limit: u32,
+    offset: u64,
+) -> PageRequest {
+    PageRequest {
+        table,
+        filters,
+        sorts,
+        limit,
+        offset,
+    }
+}
+
+/// A cell as a number, whatever numeric case the engine used.
+pub fn number(value: &Value) -> f64 {
+    match value {
+        Value::Int { value } => *value as f64,
+        Value::UInt { value } => *value as f64,
+        Value::Float { value } => *value,
+        Value::Decimal { value } => value.parse().expect("decimal"),
+        Value::Bool { value } => f64::from(u8::from(*value)),
+        other => panic!("not a number: {other:?}"),
+    }
+}
+
+/// A cell as text, whatever text-like case the engine used.
+pub fn string(value: &Value) -> String {
+    value
+        .as_text()
+        .unwrap_or_else(|| panic!("NULL where text was expected"))
+}
+
+pub fn column_index(columns: &[ColumnMeta], name: &str) -> usize {
+    columns
+        .iter()
+        .position(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no column {name} in {columns:?}"))
+}
+
+/// Runs SQL that must succeed and returns its results.
+pub async fn run_ok(conn: &SqlConnection, sql: &str) -> Vec<StatementResult> {
+    let run = conn.run_query(sql.to_string(), None).await;
+    assert!(run.failure.is_none(), "{sql}\nfailed: {:?}", run.failure);
+    run.results
+}
+
+pub async fn scalar(conn: &SqlConnection, sql: &str) -> Value {
+    let results = run_ok(conn, sql).await;
+    results
+        .last()
+        .and_then(|r| r.rows.first())
+        .and_then(|r| r.first())
+        .cloned()
+        .unwrap_or_else(|| panic!("{sql} returned no value"))
+}
+
+// ------------------------------------------------- the same on every engine
+
+/// What differs between the SQL engines, as far as the shared checks care.
+pub struct Flavor {
+    pub name: &'static str,
+    pub config: ConnectionConfig,
+    /// The schema the seeded tables are in, when the engine needs it named.
+    pub schema: Option<&'static str>,
+    /// The fourth column of "Weird Table" (it has the engine's own quote in it).
+    pub weird_column: &'static str,
+    /// `CREATE <this> TABLE` makes a table that lives only in this connection.
+    pub temp_keyword: &'static str,
+    /// The schema temporary tables are in, when they need it named.
+    pub temp_schema: Option<&'static str>,
+    /// A statement that runs for a long time and returns one row.
+    pub slow_sql: &'static str,
+    /// A type for an auto-numbered primary key column.
+    pub serial: &'static str,
+}
+
+impl Flavor {
+    pub fn table(&self, name: &str) -> TableRef {
+        TableRef {
+            schema: self.schema.map(str::to_string),
+            name: name.to_string(),
+        }
+    }
+    pub fn temp_table(&self, name: &str) -> TableRef {
+        TableRef {
+            schema: self.temp_schema.map(str::to_string),
+            name: name.to_string(),
+        }
+    }
+    pub async fn connect(&self) -> Arc<SqlConnection> {
+        connect_sql(self.config.clone())
+            .await
+            .unwrap_or_else(|e| panic!("could not connect to {}: {e:?}", self.name))
+    }
+}
+
+pub async fn check_test_connection(f: &Flavor) {
+    let line = test_connection(f.config.clone()).await.unwrap();
+    let (name, version) = line.split_once(' ').expect("name and version");
+    assert_eq!(name, f.name, "{line}");
+    assert!(
+        version.split('.').count() >= 2 && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
+        "{line}"
+    );
+    let conn = f.connect().await;
+    assert_eq!(conn.server_version().await.unwrap(), line);
+    assert_eq!(conn.engine(), f.config.engine);
+    conn.disconnect().await;
+    // After disconnect the connection says so instead of hanging.
+    let run = conn.run_query("SELECT 1".into(), None).await;
+    assert!(run.failure.is_some());
+}
+
+pub async fn check_wrong_password(f: &Flavor) {
+    let mut config = f.config.clone();
+    config.password = Some("not the password".into());
+    let error = test_connection(config).await.unwrap_err();
+    assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
+    assert!(error.message().contains(f.name), "{error:?}");
+    assert!(error.message().contains("password"), "{error:?}");
+}
+
+pub async fn check_unreachable_host(f: &Flavor) {
+    let mut config = f.config.clone();
+    config.port = Some(closed_port().await);
+    let started = Instant::now();
+    let error = test_connection(config.clone()).await.unwrap_err();
+    assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
+    assert!(
+        error
+            .message()
+            .contains(&format!("{}:{}", config.host, config.port.unwrap())),
+        "the message should name the address: {error:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+pub async fn check_unknown_database(f: &Flavor) {
+    let mut config = f.config.clone();
+    config.database = "no_such_database".into();
+    let error = test_connection(config).await.unwrap_err();
+    assert!(
+        matches!(error, CoreError::UnknownDatabase { .. }),
+        "{error:?}"
+    );
+    assert!(error.message().contains("no_such_database"), "{error:?}");
+}
+
+pub async fn check_empty_table(f: &Flavor) {
+    let conn = f.connect().await;
+    let table = f.table("empty_table");
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            50,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert!(page.rows.is_empty());
+    assert_eq!(
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "name", "note"]
+    );
+    assert_eq!(conn.count_rows(table.clone(), vec![]).await.unwrap(), 0);
+
+    let columns = conn.list_columns(table.clone()).await.unwrap();
+    assert_eq!(columns.len(), 3);
+    assert!(columns[0].is_primary_key && columns[0].is_auto_increment);
+    assert!(!columns[1].nullable && !columns[1].is_primary_key);
+    assert!(columns[2].nullable);
+    assert!(
+        columns[2]
+            .default_value
+            .as_deref()
+            .unwrap_or("")
+            .contains("default note"),
+        "{:?}",
+        columns[2]
+    );
+
+    let results = run_ok(&conn, "SELECT * FROM empty_table").await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].columns.len(), 3);
+    assert!(results[0].rows.is_empty());
+    assert_eq!(results[0].rows_affected, None);
+}
+
+pub async fn check_no_primary_key(f: &Flavor) {
+    let conn = f.connect().await;
+    let table = f.table("no_primary_key");
+    let columns = conn.list_columns(table.clone()).await.unwrap();
+    assert!(columns.iter().all(|c| !c.is_primary_key));
+
+    let page = conn
+        .fetch_page(page_of(table.clone(), vec![], vec![], 50, 0))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 4);
+    let nulls = page
+        .rows
+        .iter()
+        .filter(|r| r[0].is_null() && r[1].is_null())
+        .count();
+    assert_eq!(nulls, 1, "one row is all NULL");
+
+    // Two rows are identical. Changing "one of them" must change exactly one,
+    // and so must deleting the all-NULL row.
+    let edits = EditSet {
+        table: table.clone(),
+        key_is_primary: false,
+        edits: vec![
+            RowEdit::Update {
+                key: vec![cell("label", text("same")), cell("amount", int(1))],
+                changes: vec![cell("amount", int(99))],
+            },
+            RowEdit::Delete {
+                key: vec![cell("label", Value::Null), cell("amount", Value::Null)],
+            },
+        ],
+    };
+    let preview = conn.preview_edits(edits.clone()).unwrap();
+    assert_eq!(preview.len(), 2);
+    assert!(
+        preview[0].starts_with("UPDATE ") && preview[0].contains("'same'"),
+        "{preview:?}"
+    );
+    assert!(preview[1].starts_with("DELETE FROM "), "{preview:?}");
+    let applied = conn.check_edits(edits).await.unwrap();
+    assert_eq!(applied.rows_affected, vec![1, 1]);
+
+    // check_edits rolled back: the table is as it was.
+    assert_eq!(conn.count_rows(table.clone(), vec![]).await.unwrap(), 4);
+    let same = vec![
+        filter("label", FilterOperator::Equal, vec![text("same")]),
+        filter("amount", FilterOperator::Equal, vec![int(1)]),
+    ];
+    assert_eq!(conn.count_rows(table.clone(), same).await.unwrap(), 2);
+
+    // A key that matches no row is an error, not a silent nothing.
+    let missing = EditSet {
+        table,
+        key_is_primary: false,
+        edits: vec![RowEdit::Delete {
+            key: vec![cell("label", text("nobody")), cell("amount", int(1))],
+        }],
+    };
+    let error = conn.check_edits(missing).await.unwrap_err();
+    assert!(error.message().contains("matched no row"), "{error:?}");
+}
+
+pub async fn check_weird_table(f: &Flavor) {
+    let conn = f.connect().await;
+    let table = f.table("Weird Table");
+    let names: Vec<String> = conn
+        .list_columns(table.clone())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, ["Id", "Column With Space", "select", f.weird_column]);
+
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![
+                filter(
+                    "Column With Space",
+                    FilterOperator::Equal,
+                    vec![text("spaces")],
+                ),
+                filter("select", FilterOperator::Like, vec![text("reserved%")]),
+                filter(f.weird_column, FilterOperator::IsNotNull, vec![]),
+            ],
+            vec![sort("select", true), sort("Id", false)],
+            10,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(number(&page.rows[0][0]), 1.0);
+    assert_eq!(page.columns[3].name, f.weird_column);
+
+    let nulls = conn
+        .count_rows(
+            table.clone(),
+            vec![filter(f.weird_column, FilterOperator::IsNull, vec![])],
+        )
+        .await
+        .unwrap();
+    assert_eq!(nulls, 1);
+
+    let edits = EditSet {
+        table: table.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Update {
+                key: vec![cell("Id", int(2))],
+                changes: vec![
+                    cell("Column With Space", text("it's \"quoted\" \\ here")),
+                    cell(f.weird_column, text("x")),
+                ],
+            },
+            RowEdit::Insert {
+                values: vec![cell("Id", int(3)), cell("select", text("new"))],
+            },
+            RowEdit::Delete {
+                key: vec![cell("Id", int(1))],
+            },
+        ],
+    };
+    assert_eq!(
+        conn.check_edits(edits).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
+    assert_eq!(
+        conn.count_rows(table, vec![]).await.unwrap(),
+        2,
+        "rolled back"
+    );
+
+    let structure = conn.table_structure(f.table("Weird Table")).await.unwrap();
+    assert!(structure.columns[0].is_primary_key);
+}
+
+pub async fn check_unicode(f: &Flavor) {
+    let conn = f.connect().await;
+    let customers = f.table("customers");
+
+    // Unicode values in the seeded data, found by a bound parameter.
+    let page = conn
+        .fetch_page(page_of(
+            customers.clone(),
+            vec![filter(
+                "name",
+                FilterOperator::Equal,
+                vec![text("山田太郎")],
+            )],
+            vec![],
+            10,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    let notes = column_index(&page.columns, "notes");
+    assert_eq!(string(&page.rows[0][notes]), "日本語のメモ");
+
+    let page = conn
+        .fetch_page(page_of(
+            customers.clone(),
+            vec![filter("name", FilterOperator::Contains, vec![text("ë M")])],
+            vec![],
+            10,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 1, "Zoë Müller");
+
+    // Quotes, a newline and a tab come back as they went in.
+    let page = conn
+        .fetch_page(page_of(
+            customers.clone(),
+            vec![filter("id", FilterOperator::In, vec![int(4), int(5)])],
+            vec![sort("id", false)],
+            10,
+            0,
+        ))
+        .await
+        .unwrap();
+    let name = column_index(&page.columns, "name");
+    assert_eq!(string(&page.rows[0][name]), "Seán O'Brien");
+    assert_eq!(string(&page.rows[1][name]), "Émile \"Quote\" Dupont");
+    assert_eq!(string(&page.rows[1][notes]), "Line one\nLine two\tTab");
+
+    // Unicode table and column names, in a table of our own.
+    let table = f.temp_table("tg_tëst_表");
+    let quoted = sqlgen_quote(f, &table.name);
+    let col_a = sqlgen_quote(f, "名前");
+    let col_b = sqlgen_quote(f, "größe €");
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE {} TABLE {quoted} (id INTEGER PRIMARY KEY, {col_a} VARCHAR(50), {col_b} INTEGER)",
+            f.temp_keyword
+        ),
+    )
+    .await;
+    let edits = EditSet {
+        table: table.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Insert {
+                values: vec![
+                    cell("id", int(1)),
+                    cell("名前", text("日本 🙂")),
+                    cell("größe €", int(7)),
+                ],
+            },
+            RowEdit::Insert {
+                values: vec![
+                    cell("id", int(2)),
+                    cell("名前", text("")),
+                    cell("größe €", Value::Null),
+                ],
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: vec![cell("größe €", int(8))],
+            },
+        ],
+    };
+    assert_eq!(
+        conn.apply_edits(edits).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![filter(
+                "名前",
+                FilterOperator::NotEqual,
+                vec![text("nobody")],
+            )],
+            vec![sort("größe €", true), sort("id", false)],
+            10,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "名前", "größe €"]
+    );
+    assert_eq!(page.rows.len(), 2);
+    let first = page.rows.iter().find(|r| number(&r[0]) == 1.0).unwrap();
+    assert_eq!(string(&first[1]), "日本 🙂");
+    assert_eq!(number(&first[2]), 8.0);
+    // An empty text is not NULL, and NULL is not an empty text.
+    let second = page.rows.iter().find(|r| number(&r[0]) == 2.0).unwrap();
+    assert_eq!(second[1], text(""));
+    assert_eq!(second[2], Value::Null);
+
+    let results = run_ok(
+        &conn,
+        &format!(
+            "SELECT {col_a} AS {} FROM {quoted} WHERE id = 1",
+            sqlgen_quote(f, "näme ✓")
+        ),
+    )
+    .await;
+    assert_eq!(results[0].columns[0].name, "näme ✓");
+    assert_eq!(string(&results[0].rows[0][0]), "日本 🙂");
+    run_ok(&conn, &format!("DROP TABLE {quoted}")).await;
+}
+
+fn sqlgen_quote(f: &Flavor, name: &str) -> String {
+    if f.weird_column.contains('`') {
+        format!("`{}`", name.replace('`', "``"))
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+pub async fn check_big_table(f: &Flavor) {
+    let conn = f.connect().await;
+    let table = f.table("big_table");
+    assert_eq!(
+        conn.count_rows(table.clone(), vec![]).await.unwrap(),
+        1_000_000
+    );
+
+    // The first page and the last, short one.
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            0,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 100);
+    assert_eq!(number(&page.rows[0][0]), 1.0);
+    assert_eq!(number(&page.rows[99][0]), 100.0);
+    assert_eq!(
+        page.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "group_id", "amount", "label", "created_at"]
+    );
+    assert_eq!(number(&page.rows[1][2]), 3.0);
+    assert_eq!(string(&page.rows[1][3]), "row 2");
+    assert!(string(&page.rows[1][4]).starts_with("2026-01-01 00:00:02"));
+
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            999_950,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 50);
+    assert_eq!(number(&page.rows[49][0]), 1_000_000.0);
+
+    // Past the end: no rows, no error.
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            vec![],
+            vec![sort("id", false)],
+            100,
+            2_000_000,
+        ))
+        .await
+        .unwrap();
+    assert!(page.rows.is_empty());
+    assert_eq!(page.columns.len(), 5);
+
+    // Filters, with every value as a parameter.
+    let group = vec![filter("group_id", FilterOperator::Equal, vec![int(7)])];
+    assert_eq!(
+        conn.count_rows(table.clone(), group.clone()).await.unwrap(),
+        1000
+    );
+    let page = conn
+        .fetch_page(page_of(
+            table.clone(),
+            group.clone(),
+            vec![sort("id", true)],
+            3,
+            1,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.rows.iter().map(|r| number(&r[0])).collect::<Vec<_>>(),
+        [998_007.0, 997_007.0, 996_007.0]
+    );
+
+    let cases: Vec<(Vec<Filter>, u64)> = vec![
+        (
+            vec![filter(
+                "id",
+                FilterOperator::Between,
+                vec![int(10), int(19)],
+            )],
+            10,
+        ),
+        (
+            vec![filter(
+                "id",
+                FilterOperator::In,
+                vec![int(1), int(500_000), int(1_000_000), int(0)],
+            )],
+            3,
+        ),
+        (
+            vec![
+                filter("id", FilterOperator::NotIn, vec![int(1), int(2)]),
+                filter("id", FilterOperator::LessOrEqual, vec![int(10)]),
+            ],
+            8,
+        ),
+        (
+            vec![filter(
+                "label",
+                FilterOperator::Like,
+                vec![text("row 99999%")],
+            )],
+            11,
+        ),
+        (
+            vec![filter(
+                "label",
+                FilterOperator::Contains,
+                vec![text("99999")],
+            )],
+            19,
+        ),
+        (
+            vec![filter("id", FilterOperator::Like, vec![text("99999_")])],
+            10,
+        ),
+        (
+            vec![
+                filter("label", FilterOperator::Equal, vec![text("row 123456")]),
+                filter("group_id", FilterOperator::NotEqual, vec![int(0)]),
+            ],
+            1,
+        ),
+        (
+            vec![
+                filter("id", FilterOperator::Greater, vec![int(999_990)]),
+                filter(
+                    "amount",
+                    FilterOperator::Less,
+                    vec![Value::Decimal {
+                        value: "1499997.00".into(),
+                    }],
+                ),
+            ],
+            7,
+        ),
+        (
+            vec![filter(
+                "id",
+                FilterOperator::GreaterOrEqual,
+                vec![int(999_999)],
+            )],
+            2,
+        ),
+        (vec![filter("label", FilterOperator::IsNull, vec![])], 0),
+        (
+            vec![Filter {
+                column: String::new(),
+                operator: FilterOperator::RawSql,
+                values: vec![],
+                raw_sql: Some("id % 250000 = 0 OR id = 1".into()),
+            }],
+            5,
+        ),
+        (
+            vec![filter(
+                "created_at",
+                FilterOperator::Less,
+                vec![text("2026-01-01 00:01:00")],
+            )],
+            59,
+        ),
+        (vec![filter("label", FilterOperator::In, vec![])], 0),
+    ];
+    for (filters, expected) in cases {
+        let found = conn
+            .count_rows(table.clone(), filters.clone())
+            .await
+            .unwrap();
+        assert_eq!(found, expected, "{filters:?}");
+        let page = conn
+            .fetch_page(page_of(
+                table.clone(),
+                filters.clone(),
+                vec![sort("id", false)],
+                30,
+                0,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len() as u64, expected.min(30), "{filters:?}");
+    }
+
+    // A value that would be dangerous if it were pasted into the SQL.
+    let hostile = vec![filter(
+        "label",
+        FilterOperator::Equal,
+        vec![text("x' OR '1'='1")],
+    )];
+    assert_eq!(conn.count_rows(table.clone(), hostile).await.unwrap(), 0);
+
+    // A filter that makes no sense is refused before anything is sent.
+    let error = conn
+        .count_rows(
+            table.clone(),
+            vec![filter("id", FilterOperator::Between, vec![int(1)])],
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
+
+    // A column that does not exist is the server's error, passed on.
+    let error = conn
+        .fetch_page(page_of(
+            table,
+            vec![filter(
+                "no_such_column",
+                FilterOperator::Equal,
+                vec![int(1)],
+            )],
+            vec![],
+            1,
+            0,
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
+    assert!(error.message().contains("no_such_column"), "{error:?}");
+}
+
+pub async fn check_cancel(f: &Flavor) {
+    let conn = f.connect().await;
+    let runner = Arc::clone(&conn);
+    let sql = f.slow_sql.to_string();
+    let started = Instant::now();
+    let running = tokio::spawn(async move { runner.run_query(sql, None).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!running.is_finished(), "the slow query ended on its own");
+    conn.cancel().await.unwrap();
+    let run = tokio::time::timeout(Duration::from_secs(15), running)
+        .await
+        .expect("the query did not stop after cancel")
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(15));
+    let failure = run.failure.expect("a cancelled query reports a failure");
+    assert!(failure.cancelled, "{failure:?}");
+    assert_eq!(failure.statement_index, 0);
+    assert_eq!(failure.message, "The query was cancelled.");
+
+    // The connection is still good, and cancel with nothing running is harmless.
+    assert_eq!(number(&scalar(&conn, "SELECT 41 + 1").await), 42.0);
+    conn.cancel().await.unwrap();
+    assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
+}
+
+pub async fn check_multiple_statements(f: &Flavor) {
+    let conn = f.connect().await;
+    let table = sqlgen_quote(f, "tg_multi");
+    let sql = format!(
+        "CREATE {} TABLE {table} (id INTEGER PRIMARY KEY, label VARCHAR(20));\n\
+         INSERT INTO {table} VALUES (1, 'one'), (2, 'two; not a split'), (3, NULL);\n\
+         -- a comment; with a semicolon\n\
+         UPDATE {table} SET label = 'x' WHERE id > 1;\n\
+         SELECT id, label FROM {table} ORDER BY id;\n\
+         SELECT '' AS empty_text, NULL AS missing;\n\
+         SELECT * FROM tg_no_such_table;\n\
+         SELECT 'never runs';",
+        f.temp_keyword
+    );
+    let run = conn.run_query(sql, None).await;
+    let failure = run.failure.clone().expect("the sixth statement fails");
+    assert_eq!(failure.statement_index, 5, "{run:?}");
+    assert!(!failure.cancelled);
+    assert!(failure.message.contains("tg_no_such_table"), "{failure:?}");
+    assert_eq!(run.results.len(), 5, "{run:?}");
+    assert!(run.results[0].columns.is_empty());
+    assert_eq!(run.results[1].rows_affected, Some(3));
+    assert_eq!(run.results[2].rows_affected, Some(2));
+    let rows = &run.results[3];
+    assert_eq!(rows.rows_affected, None);
+    assert_eq!(
+        rows.columns
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "label"]
+    );
+    assert_eq!(rows.rows.len(), 3);
+    assert_eq!(string(&rows.rows[0][1]), "one");
+    assert_eq!(string(&rows.rows[2][1]), "x");
+    // NULL and the empty text are told apart.
+    assert_eq!(run.results[4].rows[0][0], text(""));
+    assert_eq!(run.results[4].rows[0][1], Value::Null);
+    assert!(run.elapsed_ms > 0.0);
+    assert!(run.results.iter().all(|r| r.elapsed_ms >= 0.0));
+
+    // The row limit keeps the first rows and says that more came.
+    let run = conn
+        .run_query(
+            format!("SELECT id FROM {table} ORDER BY id; SELECT 1"),
+            Some(2),
+        )
+        .await;
+    assert!(run.failure.is_none());
+    assert_eq!(run.results[0].rows.len(), 2);
+    assert!(run.results[0].truncated);
+    assert!(!run.results[1].truncated);
+
+    // Nothing to run is not an error.
+    let run = conn.run_query("  \n ".into(), None).await;
+    assert!(run.failure.is_none() && run.results.is_empty(), "{run:?}");
+
+    // A syntax error is reported with the server's own words.
+    let run = conn.run_query("SELEC 1".into(), None).await;
+    let failure = run.failure.expect("syntax error");
+    assert_eq!(failure.statement_index, 0);
+    assert!(
+        failure.message.to_lowercase().contains("syntax"),
+        "{failure:?}"
+    );
+    run_ok(&conn, &format!("DROP TABLE {table}")).await;
+}
+
+/// Edits on seeded tables, always rolled back, and on a temporary table, saved.
+pub async fn check_edits(f: &Flavor) {
+    let conn = f.connect().await;
+    let customers = f.table("customers");
+    let before = scalar(&conn, "SELECT name FROM customers WHERE id = 1").await;
+    assert_eq!(string(&before), "Ada Lovelace");
+
+    // 1. A whole edit set that works, tried and rolled back.
+    let good = EditSet {
+        table: customers.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: vec![cell("name", text("Ada King")), cell("notes", Value::Null)],
+            },
+            RowEdit::Insert {
+                values: vec![
+                    cell("name", text("New Customer")),
+                    cell("email", text("new.customer@example.com")),
+                ],
+            },
+            RowEdit::Delete {
+                key: vec![cell("id", int(200))],
+            },
+        ],
+    };
+    let preview = conn.preview_edits(good.clone()).unwrap();
+    assert_eq!(preview.len(), 3);
+    assert!(
+        preview[0].contains("'Ada King'") && preview[0].ends_with(';'),
+        "{preview:?}"
+    );
+    assert!(preview[1].starts_with("INSERT INTO "), "{preview:?}");
+    assert!(preview[2].starts_with("DELETE FROM "), "{preview:?}");
+    let applied = conn.check_edits(good.clone()).await.unwrap();
+    assert_eq!(applied.rows_affected, vec![1, 1, 1]);
+    assert_eq!(
+        scalar(&conn, "SELECT name FROM customers WHERE id = 1").await,
+        before
+    );
+    assert_eq!(
+        conn.count_rows(customers.clone(), vec![]).await.unwrap(),
+        200
+    );
+    assert_eq!(
+        number(&scalar(&conn, "SELECT COUNT(*) FROM orders").await),
+        1000.0
+    );
+
+    // 2. An edit set whose last edit fails: the earlier edits are undone too.
+    let mut bad = good.clone();
+    bad.edits.push(RowEdit::Insert {
+        values: vec![
+            cell("name", text("Duplicate")),
+            cell("email", text("ada@example.com")),
+        ],
+    });
+    let error = conn.apply_edits(bad).await.unwrap_err();
+    assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
+    assert_eq!(
+        scalar(&conn, "SELECT name FROM customers WHERE id = 1").await,
+        before
+    );
+    assert_eq!(
+        conn.count_rows(customers.clone(), vec![]).await.unwrap(),
+        200
+    );
+
+    // 3. A key that matches nothing fails the set, and nothing is saved.
+    let stale = EditSet {
+        table: customers.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Update {
+                key: vec![cell("id", int(2))],
+                changes: vec![cell("country", text("FR"))],
+            },
+            RowEdit::Update {
+                key: vec![cell("id", int(123_456))],
+                changes: vec![cell("country", text("FR"))],
+            },
+        ],
+    };
+    let error = conn.apply_edits(stale).await.unwrap_err();
+    assert!(
+        error.message().contains("Edit 2 matched no row"),
+        "{error:?}"
+    );
+    assert_eq!(
+        string(&scalar(&conn, "SELECT country FROM customers WHERE id = 2").await),
+        "DE"
+    );
+
+    // 4. Saving a cell with the value it already has still counts as one row.
+    let same = EditSet {
+        table: customers.clone(),
+        key_is_primary: true,
+        edits: vec![RowEdit::Update {
+            key: vec![cell("id", int(2))],
+            changes: vec![cell("country", text("DE"))],
+        }],
+    };
+    assert_eq!(conn.check_edits(same).await.unwrap().rows_affected, vec![1]);
+
+    // 5. A two-column primary key.
+    let items = EditSet {
+        table: f.table("order_items"),
+        key_is_primary: true,
+        edits: vec![RowEdit::Update {
+            key: vec![cell("order_id", int(1)), cell("product_id", int(4))],
+            changes: vec![cell("quantity", int(77))],
+        }],
+    };
+    assert_eq!(
+        conn.check_edits(items).await.unwrap().rows_affected,
+        vec![1]
+    );
+    assert_eq!(
+        number(
+            &scalar(
+                &conn,
+                "SELECT quantity FROM order_items WHERE order_id = 1 AND product_id = 4"
+            )
+            .await
+        ),
+        2.0
+    );
+
+    // 6. On a table of our own the edits are saved for real.
+    let temp = f.temp_table("tg_edits");
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE {} TABLE tg_edits (id {}, label VARCHAR(40) NOT NULL DEFAULT 'fresh', amount INTEGER)",
+            f.temp_keyword, f.serial
+        ),
+    )
+    .await;
+    let first = EditSet {
+        table: temp.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Insert {
+                values: vec![cell("label", text("a")), cell("amount", int(1))],
+            },
+            RowEdit::Insert {
+                values: vec![cell("label", text("b"))],
+            },
+            RowEdit::Insert { values: vec![] },
+        ],
+    };
+    assert_eq!(
+        conn.apply_edits(first).await.unwrap().rows_affected,
+        vec![1, 1, 1]
+    );
+    let second = EditSet {
+        table: temp.clone(),
+        key_is_primary: true,
+        edits: vec![
+            RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: vec![cell("amount", Value::Null), cell("label", text("a2"))],
+            },
+            RowEdit::Delete {
+                key: vec![cell("id", int(2))],
+            },
+        ],
+    };
+    assert_eq!(
+        conn.apply_edits(second).await.unwrap().rows_affected,
+        vec![1, 1]
+    );
+    let page = conn
+        .fetch_page(page_of(temp, vec![], vec![sort("id", false)], 10, 0))
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(number(&page.rows[0][0]), 1.0);
+    assert_eq!(string(&page.rows[0][1]), "a2");
+    assert_eq!(page.rows[0][2], Value::Null);
+    assert_eq!(number(&page.rows[1][0]), 3.0);
+    assert_eq!(
+        string(&page.rows[1][1]),
+        "fresh",
+        "the default filled the empty insert"
+    );
+    run_ok(&conn, "DROP TABLE tg_edits").await;
+}
