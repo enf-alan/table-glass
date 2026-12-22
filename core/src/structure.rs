@@ -2,7 +2,7 @@
 
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{Dialect, quote_ident, quote_table};
-use crate::types::{ColumnInfo, ObjectKind, TableRef};
+use crate::types::{ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef};
 
 /// A column as the structure view edits it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -68,14 +68,126 @@ pub enum StructureChange {
     RenameTable {
         name: String,
     },
+    /// A key with no name is named by the database.
+    AddForeignKey {
+        key: ForeignKeyInfo,
+    },
+    DropForeignKey {
+        name: String,
+    },
     /// Makes the table itself; the table of the call is the new one.
     /// `primary_key` names the columns of the key, in order.
     CreateTable {
         columns: Vec<ColumnSpec>,
         primary_key: Vec<String>,
         indexes: Vec<IndexSpec>,
+        foreign_keys: Vec<ForeignKeyInfo>,
     },
 }
+
+/// What a foreign key can do when the row it points at changes or goes.
+pub const FOREIGN_KEY_ACTIONS: [&str; 5] = [
+    "NO ACTION",
+    "RESTRICT",
+    "CASCADE",
+    "SET NULL",
+    "SET DEFAULT",
+];
+
+/// `[CONSTRAINT name] FOREIGN KEY (a) REFERENCES t (b) [ON UPDATE x] [ON DELETE y]`.
+/// A key that names no schema points into the schema of its own table.
+fn foreign_key_clause(dialect: Dialect, table: &TableRef, key: &ForeignKeyInfo) -> Result<String> {
+    let clean = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    let columns = clean(&key.columns);
+    let referenced = clean(&key.referenced_columns);
+    if columns.is_empty() {
+        return Err(CoreError::invalid(
+            "A foreign key needs at least one column.",
+        ));
+    }
+    if key.referenced_table.trim().is_empty() {
+        return Err(CoreError::invalid(
+            "Choose the table the foreign key points at.",
+        ));
+    }
+    if referenced.is_empty() {
+        return Err(CoreError::invalid(
+            "Name the columns the foreign key points at.",
+        ));
+    }
+    if referenced.len() != columns.len() {
+        return Err(CoreError::invalid(format!(
+            "The foreign key has {} of this table's columns but points at {}. The two counts must be the same.",
+            columns.len(),
+            referenced.len()
+        )));
+    }
+    let action = |text: &str, what: &str| -> Result<Option<String>> {
+        let wanted = text.trim().to_uppercase();
+        if wanted.is_empty() || wanted == "NO ACTION" {
+            return Ok(None);
+        }
+        if !FOREIGN_KEY_ACTIONS.contains(&wanted.as_str()) {
+            return Err(CoreError::invalid(format!(
+                "\"{}\" is not something a foreign key can do {what}.",
+                text.trim()
+            )));
+        }
+        if wanted == "SET DEFAULT" && dialect == Dialect::Mysql {
+            return Err(CoreError::invalid(
+                "MySQL has no SET DEFAULT for a foreign key.",
+            ));
+        }
+        Ok(Some(wanted))
+    };
+    let list = |names: &[String]| -> String {
+        names
+            .iter()
+            .map(|n| quote_ident(dialect, n))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let target = TableRef {
+        // SQLite takes no schema here: a key always points into its own database file.
+        schema: if dialect == Dialect::Sqlite {
+            None
+        } else {
+            key.referenced_schema
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| table.schema.clone())
+        },
+        name: key.referenced_table.trim().to_string(),
+    };
+    let mut out = String::new();
+    if !key.name.trim().is_empty() {
+        out.push_str(&format!(
+            "CONSTRAINT {} ",
+            quote_ident(dialect, key.name.trim())
+        ));
+    }
+    out.push_str(&format!(
+        "FOREIGN KEY ({}) REFERENCES {} ({})",
+        list(&columns),
+        quote_table(dialect, &target),
+        list(&referenced)
+    ));
+    if let Some(a) = action(&key.on_update, "on update")? {
+        out.push_str(&format!(" ON UPDATE {a}"));
+    }
+    if let Some(a) = action(&key.on_delete, "on delete")? {
+        out.push_str(&format!(" ON DELETE {a}"));
+    }
+    Ok(out)
+}
+
+const SQLITE_NO_KEY_CHANGE: &str = "SQLite cannot add or remove a foreign key on a table that exists. Make a new table with the key and copy the rows.";
 
 fn quote_text(dialect: Dialect, text: &str) -> String {
     let mut out = String::from("'");
@@ -260,6 +372,7 @@ pub fn structure_statements(
                 columns,
                 primary_key,
                 indexes,
+                foreign_keys,
             } => {
                 if table.name.trim().is_empty() {
                     return Err(CoreError::invalid("The table needs a name."));
@@ -288,6 +401,9 @@ pub fn structure_statements(
                         .collect();
                     lines.push(format!("  PRIMARY KEY ({})", key.join(", ")));
                 }
+                for key in foreign_keys {
+                    lines.push(format!("  {}", foreign_key_clause(dialect, table, key)?));
+                }
                 out.push(format!("CREATE TABLE {t} (\n{}\n)", lines.join(",\n")));
                 if dialect == Dialect::Postgres {
                     for column in columns {
@@ -305,6 +421,34 @@ pub fn structure_statements(
                     check_index(index)?;
                     out.push(create_index(dialect, table, index));
                 }
+            }
+            StructureChange::AddForeignKey { key } => {
+                if dialect == Dialect::Sqlite {
+                    return Err(CoreError::invalid(SQLITE_NO_KEY_CHANGE));
+                }
+                out.push(format!(
+                    "ALTER TABLE {t} ADD {}",
+                    foreign_key_clause(dialect, table, key)?
+                ));
+            }
+            StructureChange::DropForeignKey { name } => {
+                if dialect == Dialect::Sqlite {
+                    return Err(CoreError::invalid(SQLITE_NO_KEY_CHANGE));
+                }
+                if name.trim().is_empty() {
+                    return Err(CoreError::invalid(
+                        "This foreign key has no name, so it cannot be removed here.",
+                    ));
+                }
+                out.push(format!(
+                    "ALTER TABLE {t} DROP {} {}",
+                    if dialect == Dialect::Mysql {
+                        "FOREIGN KEY"
+                    } else {
+                        "CONSTRAINT"
+                    },
+                    quote_ident(dialect, name.trim())
+                ));
             }
             StructureChange::AddColumn { column } => {
                 check_column(dialect, column)?;
@@ -889,6 +1033,99 @@ mod tests {
     }
 
     #[test]
+    fn foreign_keys() {
+        let key = |name: &str, on_update: &str, on_delete: &str| ForeignKeyInfo {
+            name: name.into(),
+            columns: vec!["customer_id".into()],
+            referenced_schema: None,
+            referenced_table: "customers".into(),
+            referenced_columns: vec!["id".into()],
+            on_update: on_update.into(),
+            on_delete: on_delete.into(),
+        };
+        let orders = TableRef::in_schema("public", "orders");
+        let one = |dialect: Dialect, change: StructureChange| {
+            structure_statements(dialect, &orders, &[change])
+                .unwrap()
+                .join("\n")
+        };
+        let add = |key: ForeignKeyInfo| StructureChange::AddForeignKey { key };
+        assert_eq!(
+            one(
+                Dialect::Postgres,
+                add(key("orders_customer_fk", "NO ACTION", "CASCADE"))
+            ),
+            "ALTER TABLE \"public\".\"orders\" ADD CONSTRAINT \"orders_customer_fk\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\") ON DELETE CASCADE"
+        );
+        assert_eq!(
+            one(Dialect::Mysql, add(key("", "cascade", "set null"))),
+            "ALTER TABLE `public`.`orders` ADD FOREIGN KEY (`customer_id`) REFERENCES `public`.`customers` (`id`) ON UPDATE CASCADE ON DELETE SET NULL"
+        );
+        // Another schema, two columns.
+        let mut wide = key("k", "", "");
+        wide.referenced_schema = Some("crm".into());
+        wide.columns = vec!["a".into(), " b ".into()];
+        wide.referenced_columns = vec!["x".into(), "y".into()];
+        assert_eq!(
+            one(Dialect::Postgres, add(wide.clone())),
+            "ALTER TABLE \"public\".\"orders\" ADD CONSTRAINT \"k\" FOREIGN KEY (\"a\", \"b\") REFERENCES \"crm\".\"customers\" (\"x\", \"y\")"
+        );
+        let drop = |name: &str| StructureChange::DropForeignKey { name: name.into() };
+        assert_eq!(
+            one(Dialect::Postgres, drop("k")),
+            "ALTER TABLE \"public\".\"orders\" DROP CONSTRAINT \"k\""
+        );
+        assert_eq!(
+            one(Dialect::Mysql, drop("k")),
+            "ALTER TABLE `public`.`orders` DROP FOREIGN KEY `k`"
+        );
+        // What is refused, with the reason.
+        let refused = |dialect: Dialect, change: StructureChange| {
+            structure_statements(dialect, &orders, &[change])
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            refused(Dialect::Sqlite, add(key("k", "", ""))).contains("SQLite cannot add or remove")
+        );
+        assert!(refused(Dialect::Sqlite, drop("k")).contains("SQLite cannot add or remove"));
+        assert!(refused(Dialect::Postgres, drop(" ")).contains("no name"));
+        assert!(
+            refused(Dialect::Mysql, add(key("k", "", "SET DEFAULT"))).contains("no SET DEFAULT")
+        );
+        assert!(refused(Dialect::Postgres, add(key("k", "EXPLODE", ""))).contains("EXPLODE"));
+        wide.referenced_columns = vec!["x".into()];
+        assert!(refused(Dialect::Postgres, add(wide.clone())).contains("counts must be the same"));
+        wide.columns = vec![" ".into()];
+        assert!(refused(Dialect::Postgres, add(wide.clone())).contains("at least one column"));
+        let mut nowhere = key("k", "", "");
+        nowhere.referenced_table = " ".into();
+        assert!(refused(Dialect::Postgres, add(nowhere)).contains("Choose the table"));
+        let mut blind = key("k", "", "");
+        blind.referenced_columns = vec![];
+        assert!(refused(Dialect::Postgres, add(blind)).contains("Name the columns"));
+        // A new table carries its keys in CREATE TABLE, also on SQLite.
+        let create = StructureChange::CreateTable {
+            columns: vec![ColumnSpec {
+                name: "customer_id".into(),
+                data_type: "INTEGER".into(),
+                nullable: true,
+                default_value: None,
+                comment: None,
+                is_auto_increment: false,
+                extra: None,
+            }],
+            primary_key: vec![],
+            indexes: vec![],
+            foreign_keys: vec![key("", "", "CASCADE")],
+        };
+        assert_eq!(
+            one(Dialect::Sqlite, create),
+            "CREATE TABLE \"public\".\"orders\" (\n  \"customer_id\" INTEGER,\n  FOREIGN KEY (\"customer_id\") REFERENCES \"customers\" (\"id\") ON DELETE CASCADE\n)"
+        );
+    }
+
+    #[test]
     fn create_table() {
         let column = |name: &str, data_type: &str, nullable: bool| ColumnSpec {
             name: name.into(),
@@ -909,6 +1146,7 @@ mod tests {
                 columns,
                 primary_key: key.into_iter().map(String::from).collect(),
                 indexes,
+                foreign_keys: Vec::new(),
             }
         };
         let index = IndexSpec {

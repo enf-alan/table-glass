@@ -51,10 +51,12 @@ public struct StructureIndex: Equatable, Sendable {
 public struct TableDefinition: Equatable, Sendable {
     public var columns: [StructureColumn]
     public var indexes: [StructureIndex]
+    public var foreignKeys: [StructureForeignKey]
 
-    public init(columns: [StructureColumn], indexes: [StructureIndex]) {
+    public init(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = []) {
         self.columns = columns
         self.indexes = indexes
+        self.foreignKeys = foreignKeys
     }
 }
 
@@ -67,8 +69,10 @@ public enum StructureEdit: Equatable, Sendable {
     case changeIndex(from: StructureIndex, to: StructureIndex)
     case dropIndex(String)
     case renameTable(String)
-    /// Makes the table itself, with its key (the columns marked as primary key) and its indexes.
-    case createTable(columns: [StructureColumn], indexes: [StructureIndex])
+    case addForeignKey(StructureForeignKey)
+    case dropForeignKey(String)
+    /// Makes the table itself, with its key (the columns marked as primary key), its indexes and its foreign keys.
+    case createTable(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = [])
 }
 
 /// What the structure view needs from a database.
@@ -83,8 +87,14 @@ public protocol StructureEditing: Sendable {
     var hasColumnComments: Bool { get }
     /// Whether a column of a new table can be marked "auto increment" (MySQL). Elsewhere the type says it (serial, INTEGER PRIMARY KEY).
     var hasAutoIncrement: Bool { get }
+    /// Whether a foreign key can be added to or removed from a table that exists (not on SQLite).
+    var changesForeignKeys: Bool { get }
+    /// What a foreign key can do on update and on delete.
+    var foreignKeyActions: [String] { get }
 }
 
 extension StructureEditing {
     public var hasAutoIncrement: Bool { false }
+    public var changesForeignKeys: Bool { true }
+    public var foreignKeyActions: [String] { ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"] }
 }

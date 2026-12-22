@@ -1406,6 +1406,7 @@ pub async fn check_structure(f: &Flavor) {
             columns: vec!["label".into()],
             is_unique: false,
         }],
+        foreign_keys: vec![],
     }];
     assert!(
         conn.preview_structure(copy.clone(), create.clone())
@@ -1432,6 +1433,110 @@ pub async fn check_structure(f: &Flavor) {
     // A second time the name is taken.
     assert!(conn.apply_structure(copy.clone(), create).await.is_err());
     conn.apply_item_operations(vec![drop(&copy)]).await.unwrap();
+
+    // 8. Foreign keys: made with a new table; dropped and added on a table that exists.
+    let parent = TableRef {
+        schema: table.schema.clone(),
+        name: format!("{name}_p"),
+    };
+    let child = TableRef {
+        schema: table.schema.clone(),
+        name: format!("{name}_k"),
+    };
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {}", child.name), None)
+        .await;
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {}", parent.name), None)
+        .await;
+    conn.apply_structure(
+        parent.clone(),
+        vec![StructureChange::CreateTable {
+            columns: vec![column("id", "integer", false)],
+            primary_key: vec!["id".into()],
+            indexes: vec![],
+            foreign_keys: vec![],
+        }],
+    )
+    .await
+    .unwrap();
+    let key = |on_delete: &str| ForeignKeyInfo {
+        name: format!("{name}_k_fk"),
+        columns: vec!["parent_id".into()],
+        referenced_schema: None,
+        referenced_table: parent.name.clone(),
+        referenced_columns: vec!["id".into()],
+        on_update: "NO ACTION".into(),
+        on_delete: on_delete.into(),
+    };
+    conn.apply_structure(
+        child.clone(),
+        vec![StructureChange::CreateTable {
+            columns: vec![
+                column("id", "integer", false),
+                column("parent_id", "integer", true),
+            ],
+            primary_key: vec!["id".into()],
+            indexes: vec![],
+            foreign_keys: vec![key("CASCADE")],
+        }],
+    )
+    .await
+    .unwrap();
+    let keys = conn
+        .table_structure(child.clone())
+        .await
+        .unwrap()
+        .foreign_keys;
+    assert_eq!(keys.len(), 1, "{}", f.name);
+    assert_eq!(keys[0].columns, ["parent_id"]);
+    assert_eq!(keys[0].referenced_table, parent.name);
+    assert_eq!(keys[0].referenced_columns, ["id"]);
+    assert_eq!(keys[0].on_delete, "CASCADE");
+    let drop_key = vec![StructureChange::DropForeignKey {
+        name: keys[0].name.clone(),
+    }];
+    let add_key = vec![StructureChange::AddForeignKey {
+        key: key("SET NULL"),
+    }];
+    if is_sqlite {
+        for change in [drop_key, add_key] {
+            let refused = conn.preview_structure(child.clone(), change).unwrap_err();
+            assert!(refused.to_string().contains("SQLite cannot add or remove"));
+        }
+    } else {
+        conn.apply_structure(child.clone(), drop_key).await.unwrap();
+        let keys = conn
+            .table_structure(child.clone())
+            .await
+            .unwrap()
+            .foreign_keys;
+        assert!(keys.is_empty(), "{}", f.name);
+        conn.apply_structure(child.clone(), add_key).await.unwrap();
+        let keys = conn
+            .table_structure(child.clone())
+            .await
+            .unwrap()
+            .foreign_keys;
+        assert_eq!(keys.len(), 1, "{}", f.name);
+        assert_eq!(keys[0].name, format!("{name}_k_fk"));
+        assert_eq!(keys[0].on_delete, "SET NULL");
+        // A key that points at a column that is not there is refused by the server.
+        let mut wrong = key("CASCADE");
+        wrong.name = format!("{name}_k_fk2");
+        wrong.referenced_columns = vec!["nothing".into()];
+        assert!(
+            conn.apply_structure(
+                child.clone(),
+                vec![StructureChange::AddForeignKey { key: wrong }]
+            )
+            .await
+            .is_err()
+        );
+    }
+    conn.apply_item_operations(vec![drop(&child), drop(&parent)])
+        .await
+        .unwrap();
     conn.disconnect().await;
 }
 

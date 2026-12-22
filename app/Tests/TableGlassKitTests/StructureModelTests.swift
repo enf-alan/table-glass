@@ -30,7 +30,7 @@ private final class FakeStructure: StructureEditing, @unchecked Sendable {
         if let failure { throw ConnectionFailure(failure) }
         applied.append(edits)
         appliedTables.append(table)
-        if case .createTable(let columns, let indexes)? = edits.first {
+        if case .createTable(let columns, let indexes, _)? = edits.first {
             definitionNow = TableDefinition(columns: columns, indexes: indexes)
         }
     }
@@ -79,7 +79,7 @@ struct StructureModelTests {
         model.indexes[0].columnsText = "name"
         #expect(model.changeCount == 4)
 
-        guard case .createTable(let columns, let indexes)? = model.edits().first else {
+        guard case .createTable(let columns, let indexes, _)? = model.edits().first else {
             Issue.record("no create")
             return
         }
