@@ -199,19 +199,28 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
             });
             b.param(&filter.values[0]);
         }
-        Contains => {
+        Contains | NotContains | HasPrefix | HasSuffix => {
             need_values(filter, 1)?;
             let needle = filter.values[0].as_text().unwrap_or_default();
-            let mut pattern = String::from("%");
+            let mut pattern = String::new();
+            if filter.operator != HasPrefix {
+                pattern.push('%');
+            }
             for c in needle.chars() {
                 if matches!(c, '%' | '_' | '!') {
                     pattern.push('!');
                 }
                 pattern.push(c);
             }
-            pattern.push('%');
+            if filter.operator != HasSuffix {
+                pattern.push('%');
+            }
             like_target(b, &filter.column);
-            b.push(" LIKE ");
+            b.push(if filter.operator == NotContains {
+                " NOT LIKE "
+            } else {
+                " LIKE "
+            });
             b.param(&Value::text(pattern));
             b.push(" ESCAPE '!'");
         }
@@ -249,10 +258,14 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
                 " IS NOT NULL"
             });
         }
-        Between => {
+        Between | NotBetween => {
             need_values(filter, 2)?;
             b.ident(&filter.column);
-            b.push(" BETWEEN ");
+            b.push(if filter.operator == Between {
+                " BETWEEN "
+            } else {
+                " NOT BETWEEN "
+            });
             b.param(&filter.values[0]);
             b.push(" AND ");
             b.param(&filter.values[1]);
@@ -629,6 +642,33 @@ mod tests {
             "SELECT * FROM `Weird Table` WHERE `Id` >= ? AND `select` LIKE ? ESCAPE '!'"
         ));
         assert!(my.preview.contains("`quote\"inside` IN ('a', 'b')"));
+    }
+
+    #[test]
+    fn prefix_suffix_and_negated_filters() {
+        let request = PageRequest {
+            table: TableRef {
+                schema: None,
+                name: "t".into(),
+            },
+            filters: vec![
+                filter("a", FilterOperator::NotContains, vec![Value::text("50%")]),
+                filter("b", FilterOperator::HasPrefix, vec![Value::text("a_b")]),
+                filter("c", FilterOperator::HasSuffix, vec![Value::text("z")]),
+                filter(
+                    "d",
+                    FilterOperator::NotBetween,
+                    vec![Value::int(1), Value::int(5)],
+                ),
+            ],
+            sorts: vec![],
+            limit: 10,
+            offset: 0,
+        };
+        let statement = page_query(Dialect::Postgres, &request, None).unwrap();
+        assert!(statement.preview.contains(
+            "\"a\"::text NOT LIKE '%50!%%' ESCAPE '!' AND \"b\"::text LIKE 'a!_b%' ESCAPE '!' AND \"c\"::text LIKE '%z' ESCAPE '!' AND \"d\" NOT BETWEEN 1 AND 5"
+        ), "{}", statement.preview);
     }
 
     #[test]

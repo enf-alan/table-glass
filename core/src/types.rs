@@ -354,12 +354,20 @@ pub enum FilterOperator {
     NotLike,
     /// `LIKE '%value%'`, with wildcards in the value taken literally.
     Contains,
+    /// The opposite of `Contains`.
+    NotContains,
+    /// `LIKE 'value%'`, with wildcards in the value taken literally.
+    HasPrefix,
+    /// `LIKE '%value'`, with wildcards in the value taken literally.
+    HasSuffix,
     In,
     NotIn,
     IsNull,
     IsNotNull,
     /// Needs exactly two values.
     Between,
+    /// The opposite of `Between`.
+    NotBetween,
     /// `raw_sql` is used as the condition, as written.
     RawSql,
 }

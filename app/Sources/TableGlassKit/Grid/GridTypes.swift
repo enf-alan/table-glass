@@ -74,8 +74,54 @@ public struct GridSort: Equatable, Sendable {
     }
 }
 
+/// How a filter line compares its column with its value.
+public enum GridFilterOperator: String, CaseIterable, Sendable {
+    case equal = "="
+    case notEqual = "<>"
+    case less = "<"
+    case greater = ">"
+    case lessOrEqual = "<="
+    case greaterOrEqual = ">="
+    case inList = "IN"
+    case notInList = "NOT IN"
+    case isNull = "IS NULL"
+    case isNotNull = "IS NOT NULL"
+    case between = "BETWEEN"
+    case notBetween = "NOT BETWEEN"
+    case like = "LIKE"
+    case notLike = "NOT LIKE"
+    case contains = "Contains"
+    case notContains = "Not contains"
+    case hasPrefix = "Has prefix"
+    case hasSuffix = "Has suffix"
+
+    /// How many value fields the line shows.
+    public var fieldCount: Int {
+        switch self {
+        case .isNull, .isNotNull: 0
+        case .between, .notBetween: 2
+        default: 1
+        }
+    }
+}
+
+/// One condition on the rows of a table. Conditions are joined with AND.
+public struct GridFilter: Equatable, Sendable {
+    public enum Condition: Equatable, Sendable {
+        case compare(column: String, GridFilterOperator, values: [String])
+        /// A condition written by hand, used as it is.
+        case rawSQL(String)
+    }
+
+    public let condition: Condition
+
+    public init(_ condition: Condition) {
+        self.condition = condition
+    }
+}
+
 /// Reads the rows of tables, a page at a time.
 public protocol TableBrowsing: Sendable {
-    func fetchPage(table: String, schema: String?, sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage
-    func countRows(table: String, schema: String?) async throws -> Int
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int
 }

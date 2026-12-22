@@ -8,6 +8,10 @@ struct TableContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.showsFilterBar, !model.columns.isEmpty {
+                FilterBarView(model: model, style: style)
+                Divider()
+            }
             content
             Divider()
             bottomBar
@@ -37,7 +41,7 @@ struct TableContentView: View {
                     }
                 )
                 if model.rows.isEmpty, model.error == nil, !model.isLoading {
-                    Text(model.offset > 0 ? "No rows on this page" : "This table has no rows")
+                    Text(model.offset > 0 ? "No rows on this page" : model.appliedFilters.isEmpty ? "This table has no rows" : "No rows match the filter")
                         .font(.callout)
                         .foregroundStyle(style.secondary)
                         .padding(.top, 70)
@@ -92,6 +96,15 @@ struct TableContentView: View {
             if model.isLoading, !model.isFirstLoad {
                 ProgressView().controlSize(.small)
             }
+            Button { model.toggleFilterBar() } label: {
+                Label(
+                    model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))",
+                    systemImage: model.appliedFilters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+            .disabled(model.columns.isEmpty)
+            .help(model.showsFilterBar ? "Hide the filter bar (⌘F)" : "Show the filter bar (⌘F)")
+            .uiID("grid.filters", text: model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))")
             Spacer()
             if !model.hiddenColumns.isEmpty {
                 Button("\(model.hiddenColumns.count) hidden") { model.showAllColumns() }
