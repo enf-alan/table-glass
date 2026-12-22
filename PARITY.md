@@ -148,11 +148,11 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | MENU-58 | Open the list of running queries | Menu "Tools > Process List" ⌘. | PG, MySQL | open |
-| MENU-59 | Open the Diagram window (see Needs a decision) | Menu "Tools > Show Diagram" | SQL | open |
-| MENU-60 | Open the Metrics Board window (see Needs a decision) | Menu "Tools > Show Metrics Board" | all | open |
+| MENU-59 | Open the Diagram window (see Extras) | Menu "Tools > Show Diagram" | SQL | open |
+| MENU-60 | Open the Metrics Board window (see Extras) | Menu "Tools > Show Metrics Board" | all | open |
 | MENU-61 | Open the user and privilege manager | Menu "Tools > User Management" | PG, MySQL | open |
 | MENU-62 | Search a text in all tables of the database | Menu "Tools > Search in Database..." | SQL; Redis ?; Mongo ? | open |
-| MENU-63 | Open the Sync Database window (see Needs a decision) | Menu "Tools > Sync database..." | PG, MySQL | open |
+| MENU-63 | Open the Sync Database window (see Extras) | Menu "Tools > Sync database..." | PG, MySQL | open |
 | MENU-64 | Open the legacy backup window | Menu "Tools > Backup database (Legacy)..." | PG, MySQL | open |
 | MENU-65 | Open the legacy restore window | Menu "Tools > Restore database (Legacy)..." | PG, MySQL | open |
 | MENU-66 | Run a script of a plugin | Menu "Tools > Run Custom Script" | all | left out (plugin system) |
@@ -256,8 +256,8 @@ The window shown at start: saved connections and groups on one side, the app nam
 | WEL-31 | Delete a connection (confirmation ?) | Right-click > "Delete" | all | open |
 | WEL-32 | Show the tag of each connection in its row (where and in which form ?) | Welcome window, connection list | all | open |
 | WEL-33 | If the saved connection list cannot be read, say so and offer to retry, to reset the list or to show the file | Alert at launch: "Retry", "Reset…", "Show in Finder" | all | open |
-| WEL-34 | Open the legacy backup and restore windows from the welcome window | Bottom-left "Sync database" button (it also leads to Sync Database, see Needs a decision) | PG, MySQL | open |
-| WEL-35 | Show the scheduled task list instead of the connection list (see Needs a decision) | Clock button at the top left; plug button to go back | PG, MySQL | open |
+| WEL-34 | Open the legacy backup and restore windows from the welcome window | Bottom-left "Sync database" button (it also leads to Sync Database, see Extras) | PG, MySQL | open |
+| WEL-35 | Show the scheduled task list instead of the connection list (see Extras) | Clock button at the top left; plug button to go back | PG, MySQL | open |
 | WEL-36 | Show the licence state and buttons to buy or activate | Welcome window, text and buttons under the app name | all | left out (licence screens) |
 
 ## Connection form (CONN)
@@ -441,7 +441,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-05 | Open the database switcher | Toolbar "Database" button; ⌘K | all | open |
 | WORK-06 | Open a SQL editor tab | Toolbar "SQL File" button; ⌘E | all | open |
 | WORK-07 | Reload the workspace | Toolbar "Reload" button; ⌘R | all | open |
-| WORK-08 | Open the Metrics Board (see Needs a decision) | Toolbar "Metrics" button | all | open |
+| WORK-08 | Open the Metrics Board (see Extras) | Toolbar "Metrics" button | all | open |
 | WORK-09 | Open the "Open Anything" quick switcher | Toolbar "Command" button; ⌘P | all | open |
 | WORK-10 | Show or hide the console log and the row detail sidebar from one two-part control | Toolbar "Panels" group: console ⌃⌘C, row detail Space | all | open |
 | WORK-11 | Show the list of background tasks and notices | Toolbar "Notifications" bell button | all | open |
@@ -540,7 +540,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-74 | Close without opening | Esc | all | open |
 | WORK-75 | Show the shortcut of an app command next to it | Result row of a command | all | open |
 | WORK-76 | App commands: open connection, open database, cancel running queries, user management, workspace overview, customize toolbar, settings, legacy backup, legacy restore | Type the command name in Open Anything | all | open |
-| WORK-77 | App commands for features under decision: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open |
+| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open |
 
 ### Console log
 
@@ -596,7 +596,7 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-05 | Open an item in a new tab | Right-click > "Open in new tab" | SQL; Redis ?; Mongo ? | open |
 | SIDE-06 | Open the structure of an item | Right-click > "Open structure" | SQL; Redis ?; Mongo ? | open |
 | SIDE-07 | Open a tab that lists all items with their details in a grid | Right-click > "Item overview" | SQL; Redis ?; Mongo ? | open |
-| SIDE-08 | Open the diagram for the item (see Needs a decision) | Right-click > "Show Diagram" | SQL | open |
+| SIDE-08 | Open the diagram for the item (see Extras) | Right-click > "Show Diagram" | SQL | open |
 | SIDE-09 | Copy the name of the item | Right-click > "Copy name" | SQL; Redis ?; Mongo ? | open |
 | SIDE-10 | Copy the name of a column shown under a table | Right-click a column > "Copy column name" | SQL; Redis ?; Mongo ? | open |
 | SIDE-11 | Pin an item so it stays at the top of the list, and unpin it | Right-click > "Pin to top" / "Unpin from top" | SQL; Redis ?; Mongo ? | open |
@@ -872,7 +872,7 @@ Changes made in a grid are kept as pending changes until they are committed.
 
 ## Row detail sidebar (DET)
 
-The right sidebar. Its first tab, "Details", shows the selected row as a form. The second tab, "Assistant", is the AI chat (see Needs a decision).
+The right sidebar. Its first tab, "Details", shows the selected row as a form. The second tab, "Assistant", is the AI chat (see Extras).
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
@@ -894,7 +894,7 @@ The right sidebar. Its first tab, "Details", shows the selected row as a form. T
 | DET-16 | Search options: match case, whole word, regular expression; loose (default) or contains matching | Magnifier menu of the search field | SQL; Redis ?; Mongo ? | open |
 | DET-17 | Edit several selected rows at once: a value typed in a field goes to all of them (how differing values are shown ?) | Select several rows, edit a field | SQL; Redis ?; Mongo ? | open |
 | DET-18 | Show the form of a column, index or other structure row when the structure view has focus | Space in the structure view | SQL | open |
-| DET-19 | Turn the AI chat tab on or off (see Needs a decision) | Sidebar settings button > "Enable LLM Chat" | all | open |
+| DET-19 | Turn the AI chat tab on or off (see Extras) | Sidebar settings button > "Enable LLM Chat" | all | open |
 
 ## Quick Look and value editors (QL)
 
@@ -1153,7 +1153,7 @@ The pane under the editor.
 | --- | --- | --- | --- | --- |
 | RES-01 | Show the rows a statement returned in a grid | Result pane, segment "Data" | all | open |
 | RES-02 | Show the message the statement produced, such as an error | Result pane, segment "Message" | all | open |
-| RES-03 | Draw a chart from the result (see Needs a decision) | Result pane, segment "Chart" | SQL | open |
+| RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open |
 | RES-04 | Show the number of rows and how long the statement took, network time included | Result pane, status text | all | open |
 | RES-05 | One result tab per statement when several statements run | Editor settings button > "Result view mode > Split results into Tabs" | all | open |
 | RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open |
@@ -1262,7 +1262,7 @@ Windows are quoted from the export and import wizard nibs.
 
 ## Backup and restore (BAK)
 
-The legacy windows that run the dump and restore tools shipped inside the app. Sync Database and scheduled backups are under Needs a decision.
+The legacy windows that run the dump and restore tools shipped inside the app. Sync Database and scheduled backups are under Extras.
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
@@ -1518,7 +1518,7 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 | THEME-41 | Application colours: Status border, Default status background, Error status background, Disconnected background, Reconnecting background | Fonts & Themes, colour lists | all | open |
 | THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open |
 | THEME-43 | The five preset status colours: Connection color 1 to 5 | Fonts & Themes, colour lists | all | open |
-| THEME-44 | Chart colours 1 to 5 (see Needs a decision) | Fonts & Themes, colour lists | all | open |
+| THEME-44 | Chart colours 1 to 5 (see Extras) | Fonts & Themes, colour lists | all | open |
 | THEME-45 | Map colours: Geometry outline, Polygon fill 1 to 3 | Fonts & Themes, colour lists | all | open |
 | THEME-46 | In which tab each colour is listed ? | ? | all | open |
 
@@ -1541,8 +1541,8 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | --- | --- | --- | --- | --- |
 | PREF-05 | Reopen the workspaces that were open when the app was closed | General > "Reopen closed workspaces at startup" | all | open |
 | PREF-06 | What ⌘T opens: a SQL editor tab or an empty tab | General > "Command + T to open": "SQL Query Editor tab", "Empty tab" | all | open |
-| PREF-07 | App language: follow the system; a button explains how to change it in the macOS settings (see Needs a decision) | General > "Language", "Change Language..." | all | open |
-| PREF-08 | Send crash reports, on or off (see Needs a decision) | General > "Report crashes" | all | open |
+| PREF-07 | App language: follow the system; a button explains how to change it in the macOS settings (see Extras) | General > "Language", "Change Language..." | all | open |
+| PREF-08 | Send crash reports, on or off (see Extras) | General > "Report crashes" | all | open |
 | PREF-09 | Default CSV delimiter | General > "CSV default" > "Delimiter" | all | open |
 | PREF-10 | Default CSV quote character | General > "CSV default" > "Swap" | all | open |
 | PREF-11 | Default CSV line break | General > "CSV default" > "Line break" | all | open |
@@ -1595,7 +1595,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-38 | Folder where saved queries and history are stored | Connections > "Queries/History" path | all | open |
 | PREF-39 | Folder for other data: filters, column positions and widths, temporary files | Connections > "Others" path | all | open |
 | PREF-40 | Put the folders back to their defaults | Connections > "Restore Defaults" | all | open |
-| PREF-41 | Connection sources: add, name and remove folders of shared connections (see Needs a decision) | Connections > "Connection Sources": "This Mac", "Add", "Name", "Folder", "Remove" | all | open |
+| PREF-41 | Connection sources: add, name and remove folders of shared connections (see Extras) | Connections > "Connection Sources": "This Mac", "Add", "Name", "Folder", "Remove" | all | open |
 
 ### Keymap pane
 
@@ -1618,8 +1618,8 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-54 | AI Agent pane (see Needs a decision) | Settings > AI Agent | all | open |
-| PREF-55 | MCP pane (see Needs a decision) | Settings > MCP | all | open |
+| PREF-54 | AI Agent pane (see Extras) | Settings > AI Agent | all | open |
+| PREF-55 | MCP pane (see Extras) | Settings > MCP | all | open |
 | PREF-56 | License pane | Settings > License | all | left out (licence screens) |
 | PREF-57 | About pane: version and build | Settings > About | all | open |
 | PREF-58 | About pane: copy the version information | About > "Copy Version Info" | all | open |
@@ -1847,9 +1847,9 @@ These parts of TablePlus are not built. Rows that belong to them are marked `lef
 - **iOS upsell, feedback and update windows**: the offer of the iOS app, "Private message...", "Check for Updates...", beta updates, the switches for automatic updates, update notices.
 - **Engines other than the six**: SQL Server, Oracle, Cassandra, ClickHouse, CockroachDB, Greenplum, Amazon Redshift, Vertica, Snowflake, BigQuery, DynamoDB, DuckDB (with MotherDuck and Parquet files), LibSQL, Cloudflare D1, Elasticsearch, InfluxDB, Amazon Athena, and SingleStore (a dialect of the MySQL form).
 
-## Needs a decision
+## Extras
 
-Large functions of TablePlus 27.5.0 that go beyond a classic database client. They are not ruled in or out yet. Where the menu bar, the toolbar or a settings pane has an entry for one of them, that entry has a row above with status `open` and a pointer to this section. Their inner screens have no rows yet. The function counts are rough, from the labels in their windows.
+Large functions of TablePlus 27.5.0 that go beyond a classic database client. Alan decided on 2026-12-22 to include them: items 1 to 8 and 11 are in scope and are built in their own phase, after the Redis and MongoDB screens. Items 9 and 10 are still open, with a default written on each. Where the menu bar, the toolbar or a settings pane has an entry for one of them, that entry has a row above with status `open` and a pointer to this section. Their inner screens have no rows yet: each item gets its own area of rows, written from the running app, before it is built.
 
 1. **AI chat ("Assistant")**. A second tab in the right sidebar where the user asks a language model to write or explain queries. It can take the structure of chosen tables as context, run read-only queries on its own and ask for approval before other queries. Providers: OpenAI, Anthropic, Google AI, OpenRouter, DeepSeek, Ollama, GitHub Copilot, the Codex and Claude command line tools, any OpenAI-compatible server, any agent that speaks the Agent Client Protocol. Screens: chat, context picker, chat history, approval popover, Settings > AI Agent. The Diagram and Metrics Board windows have the same Assistant button. About 30 functions.
 2. **MCP server and integrations**. A local server inside the app that lets outside AI tools list and open saved connections and run queries. Settings > MCP: enable, port, remote access over TLS with a certificate export, access tokens with permissions (read only, read and write, full, per connection) and connection limits, one-click setup for coding agents, approval before risky queries. An "Integrations Activity" window logs every request with search, time range and token filters, CSV export, and a list of connected clients that can be disconnected. A helper command line tool is bundled. About 40 functions.
@@ -1859,9 +1859,9 @@ Large functions of TablePlus 27.5.0 that go beyond a classic database client. Th
 6. **Scheduled tasks**. The clock button of the welcome window: backups and syncs that repeat (once, hourly, daily, weekly, monthly, or by hand), keep the last N files, compress, run scripts before and after, have a time-out, need approval for connections in a safe mode, can be tested, run now, turned on and off, and write a history with logs and notices. A setting starts the app for due tasks. About 30 functions.
 7. **Chart tab of query results**. The third segment of the result pane: pick the x-axis and y-axis columns, line, bar or pie chart, styles (label count and rotation, grid lines, minimum value, colours, pie labels and percentages), reset, define a chart by a comment in the query, export the chart as a picture, and "Add to Metrics Board". About 15 functions.
 8. **Shared connection sources and shared query folders**. Extra folders of connections next to "This Mac" in the welcome window (add, reload, show in Finder, remove, read-only and unavailable states, move connections between sources, ask before running a start-up script that came from a shared source), and "Add a shared Folder to Queries...". This may fall under the team sharing that is already left out. The three data folder paths in Settings > Connections (PREF) belong to the same question. About 15 functions.
-9. **App languages**. TablePlus ships in English, German, French, Japanese, Russian, Vietnamese and Simplified Chinese, with a Language entry in Settings > General. Decide which languages TableGlass ships in. 1 function, plus the translations.
-10. **Crash reports**. Settings > General > "Report crashes" sends crash data to the vendor. Decide whether TableGlass reports crashes at all, and to where. 1 function.
-11. **MongoDB sign-in through an identity provider (OIDC)**. The app can open a browser sign-in for MongoDB servers that require it (row in CONN). Decide whether this is in scope. About 3 functions.
+9. **App languages**. TablePlus ships in English, German, French, Japanese, Russian, Vietnamese and Simplified Chinese, with a Language entry in Settings > General. Not decided. Default until Alan says otherwise: English only, with the Language entry present. 1 function, plus the translations.
+10. **Crash reports**. Settings > General > "Report crashes" sends crash data to the vendor. Not decided. Default until Alan says otherwise: no crash data leaves the Mac, and the switch is left out. 1 function.
+11. **MongoDB sign-in through an identity provider (OIDC)**. The app can open a browser sign-in for MongoDB servers that require it (row in CONN). In scope. About 3 functions.
 
 ## Not confirmed
 
