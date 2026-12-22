@@ -1,0 +1,81 @@
+import Foundation
+
+/// One cell of the data grid, as it is shown.
+public enum GridValue: Equatable, Hashable, Sendable {
+    case null
+    case text(String)
+    case number(String)
+    case bool(Bool)
+    case binary(Data)
+    case json(String)
+    /// A date, time or timestamp, as the server wrote it.
+    case moment(String)
+
+    /// What the cell shows. NULL and empty text show a placeholder word.
+    public var display: String {
+        switch self {
+        case .null: "NULL"
+        case .text(let text): text.isEmpty ? "EMPTY" : text
+        case .number(let text), .json(let text), .moment(let text): text
+        case .bool(let value): value ? "TRUE" : "FALSE"
+        case .binary(let data):
+            data.isEmpty ? "EMPTY" : "0x" + data.prefix(32).map { String(format: "%02X", $0) }.joined() + (data.count > 32 ? "…" : "")
+        }
+    }
+
+    /// True when `display` is a placeholder word and not the value itself.
+    public var isPlaceholder: Bool {
+        switch self {
+        case .null: true
+        case .text(let text): text.isEmpty
+        case .binary(let data): data.isEmpty
+        default: false
+        }
+    }
+
+    /// The value as copied text: NULL is the word NULL, empty text is empty.
+    public var copyText: String {
+        switch self {
+        case .null: "NULL"
+        case .text(let text): text
+        case .binary(let data): data.isEmpty ? "" : "0x" + data.map { String(format: "%02X", $0) }.joined()
+        default: display
+        }
+    }
+}
+
+public struct GridColumn: Equatable, Sendable {
+    public let name: String
+    public let typeName: String
+
+    public init(name: String, typeName: String) {
+        self.name = name
+        self.typeName = typeName
+    }
+}
+
+public struct GridPage: Equatable, Sendable {
+    public var columns: [GridColumn]
+    public var rows: [[GridValue]]
+
+    public init(columns: [GridColumn], rows: [[GridValue]]) {
+        self.columns = columns
+        self.rows = rows
+    }
+}
+
+public struct GridSort: Equatable, Sendable {
+    public let column: String
+    public let descending: Bool
+
+    public init(column: String, descending: Bool) {
+        self.column = column
+        self.descending = descending
+    }
+}
+
+/// Reads the rows of tables, a page at a time.
+public protocol TableBrowsing: Sendable {
+    func fetchPage(table: String, schema: String?, sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage
+    func countRows(table: String, schema: String?) async throws -> Int
+}

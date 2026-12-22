@@ -264,6 +264,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
+        case #selector(AppCommands.reloadCurrentTab(_:)):
+            return model.currentGrid != nil
         case #selector(AppCommands.reloadWorkspace(_:)):
             return model.link == .connected
         case #selector(AppCommands.reconnect(_:)):
@@ -317,6 +319,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func reloadWorkspace(_ sender: Any?) {
         let model = model
         Task { await model.reloadItems() }
+    }
+
+    @objc func reloadCurrentTab(_ sender: Any?) {
+        guard let grid = model.currentGrid else { return }
+        Task { await grid.reload() }
     }
 
     @objc func reconnect(_ sender: Any?) {

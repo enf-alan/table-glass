@@ -3,9 +3,10 @@ import SwiftUI
 extension View {
     /// Names a control for UI tests (the accessibility identifier) and, in debug
     /// builds, for the debug driver, which needs to know where the control is.
-    func uiID(_ id: String) -> some View {
+    /// `text` is what the control shows, for the debug driver to read back.
+    func uiID(_ id: String, text: String = "") -> some View {
         #if DEBUG
-        return accessibilityIdentifier(id).background(UIMarker(id: id))
+        return accessibilityIdentifier(id).background(UIMarker(id: id, text: text))
         #else
         return accessibilityIdentifier(id)
         #endif
@@ -16,16 +17,19 @@ extension View {
 /// An invisible view behind a control that knows the control's place on screen.
 struct UIMarker: NSViewRepresentable {
     let id: String
+    var text = ""
 
     func makeNSView(context: Context) -> MarkerView {
         let view = MarkerView()
         view.markerID = id
+        view.markerText = text
         MarkerView.all.add(view)
         return view
     }
 
     func updateNSView(_ view: MarkerView, context: Context) {
         view.markerID = id
+        view.markerText = text
     }
 
     final class MarkerView: NSView {
@@ -33,6 +37,7 @@ struct UIMarker: NSViewRepresentable {
         static let all = NSHashTable<MarkerView>.weakObjects()
 
         var markerID = ""
+        var markerText = ""
 
         // Never takes a click meant for the control in front of it.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
