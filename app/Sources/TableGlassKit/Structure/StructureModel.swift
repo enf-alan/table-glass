@@ -102,7 +102,7 @@ public final class StructureModel {
         }
     }
 
-    public private(set) var table: String
+    public private(set) var table: String { didSet { triggers?.table = table } }
     public let schema: String?
     /// Why the structure cannot be changed (a view); `nil` when it can.
     public let readOnlyReason: String?
@@ -147,11 +147,17 @@ public final class StructureModel {
     /// True while this is a table that does not exist yet: Commit creates it.
     public private(set) var isNew = false
 
+    /// The triggers of the table, where the database has triggers; `nil` for a table that is still to be made.
+    public private(set) var triggers: TriggersModel?
+    /// True while the triggers of the table are shown.
+    public var showsTriggers = false
+
     /// A table that is still to be made, in this schema.
     public convenience init(newTableIn schema: String?, backend: StructureEditing) {
         self.init(table: "", schema: schema, backend: backend)
         isNew = true
         isFirstLoad = false
+        triggers = nil
     }
 
     public init(table: String, schema: String?, backend: StructureEditing, readOnlyReason: String? = nil) {
@@ -160,6 +166,18 @@ public final class StructureModel {
         self.backend = backend
         self.readOnlyReason = readOnlyReason
         tableName = table
+        if backend is TriggerEditing, !table.isEmpty {
+            let triggers = TriggersModel(table: table, schema: schema) { [weak self] in self?.backend as? TriggerEditing }
+            triggers.confirm = { [weak self] statements in
+                guard let self, let confirm = self.confirm else { return true }
+                // The question is a sheet of the window: the triggers step aside while it is asked.
+                self.showsTriggers = false
+                let goOn = await confirm(statements)
+                self.showsTriggers = true
+                return goOn
+            }
+            self.triggers = triggers
+        }
     }
 
     /// Goes on with another connection to the same database (after a reconnect).

@@ -429,6 +429,51 @@ extension SQLBackend: ItemManaging {
     }
 }
 
+extension SQLBackend: TriggerEditing {
+    func triggers(table: String, schema: String?) async throws -> [TableTrigger] {
+        try await translating { try await link.listTriggers(table: TableRef(schema: schema, name: table)) }
+            .map { TableTrigger(name: $0.name, timing: $0.timing, event: $0.event) }
+    }
+
+    func triggerText(table: String, schema: String?, name: String) async throws -> String {
+        try await translating { try await link.triggerDefinition(table: TableRef(schema: schema, name: table), name: name) }
+    }
+
+    func previewTrigger(table: String, schema: String?, oldName: String?, text: String) throws -> [String] {
+        do {
+            return try link.previewTrigger(table: TableRef(schema: schema, name: table), oldName: oldName, text: text)
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func saveTrigger(table: String, schema: String?, oldName: String?, text: String) async throws {
+        try await translating { try await link.saveTrigger(table: TableRef(schema: schema, name: table), oldName: oldName, text: text) }
+    }
+
+    func previewTriggerDrop(table: String, schema: String?, name: String) -> String {
+        link.previewTriggerDrop(table: TableRef(schema: schema, name: table), name: name)
+    }
+
+    func dropTrigger(table: String, schema: String?, name: String) async throws {
+        try await translating { try await link.dropTrigger(table: TableRef(schema: schema, name: table), name: name) }
+    }
+
+    func triggerTemplate(table: String) -> String {
+        switch link.engine() {
+        case .postgres:
+            let quoted = "\"" + table.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            return "CREATE TRIGGER new_trigger\nBEFORE INSERT ON \(quoted)\nFOR EACH ROW\nEXECUTE FUNCTION function_name();"
+        case .sqlite:
+            let quoted = "\"" + table.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            return "CREATE TRIGGER new_trigger\nAFTER INSERT ON \(quoted)\nBEGIN\n  SELECT 1;\nEND;"
+        default:
+            let quoted = "`" + table.replacingOccurrences(of: "`", with: "``") + "`"
+            return "CREATE TRIGGER new_trigger\nBEFORE INSERT ON \(quoted)\nFOR EACH ROW\nBEGIN\n  SET NEW.column_name = NEW.column_name;\nEND;"
+        }
+    }
+}
+
 extension SQLBackend: StructureEditing {
     func definition(table: String, schema: String?) async throws -> TableDefinition {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }

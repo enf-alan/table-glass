@@ -1540,6 +1540,123 @@ pub async fn check_structure(f: &Flavor) {
     conn.disconnect().await;
 }
 
+/// Triggers: one is made on a scratch table, read back, changed, kept when the
+/// new text fails, and dropped. `make` gives the CREATE TRIGGER text for a table,
+/// a trigger name and the number the trigger writes into column `n`.
+pub async fn check_triggers(f: &Flavor, make: impl Fn(&str, &str, u8) -> String) {
+    let conn = f.connect().await;
+    let table = f.table(&format!("tg_trg_{}", std::process::id()));
+    let name = format!("tg_trg_{}_t", std::process::id());
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {}", table.name), None)
+        .await;
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE TABLE {} (id INTEGER PRIMARY KEY, n INTEGER)",
+            table.name
+        ),
+    )
+    .await;
+    let fired = |id: u8| {
+        let conn = conn.clone();
+        let table = table.name.clone();
+        async move {
+            run_ok(
+                &conn,
+                &format!("INSERT INTO {table} (id, n) VALUES ({id}, 0)"),
+            )
+            .await;
+            let cell = scalar(&conn, &format!("SELECT n FROM {table} WHERE id = {id}")).await;
+            number(&cell)
+        }
+    };
+    assert!(conn.list_triggers(table.clone()).await.unwrap().is_empty());
+    assert!(
+        conn.trigger_definition(table.clone(), name.clone())
+            .await
+            .is_err()
+    );
+    for wrong in ["", "DROP TABLE x", "CREATE VIEW v AS SELECT 1"] {
+        assert!(
+            conn.save_trigger(table.clone(), None, wrong.to_string())
+                .await
+                .is_err()
+        );
+    }
+
+    match conn
+        .save_trigger(table.clone(), None, make(&table.name, &name, 1))
+        .await
+    {
+        Err(error) if f.name == "MySQL" && error.message().contains("1419") => {
+            // The test user of this server may not make triggers while binary logging is on.
+            eprintln!("MySQL: triggers not tried: {}", error.message());
+        }
+        made => {
+            made.unwrap();
+            let listed = conn.list_triggers(table.clone()).await.unwrap();
+            assert_eq!(listed.len(), 1, "{}", f.name);
+            assert_eq!(listed[0].name, name);
+            assert_eq!(fired(1).await, 1.0, "{}", f.name);
+
+            // What the database gives back can be saved again as it is.
+            let given = conn
+                .trigger_definition(table.clone(), name.clone())
+                .await
+                .unwrap();
+            assert!(given.to_uppercase().starts_with("CREATE"), "{given}");
+            let shown = conn
+                .preview_trigger(table.clone(), Some(name.clone()), given.clone())
+                .unwrap();
+            assert_eq!(shown.len(), 2);
+            assert!(shown[0].starts_with("DROP TRIGGER"), "{}", shown[0]);
+            conn.save_trigger(table.clone(), Some(name.clone()), given)
+                .await
+                .unwrap();
+            assert_eq!(fired(2).await, 1.0, "{}", f.name);
+
+            conn.save_trigger(
+                table.clone(),
+                Some(name.clone()),
+                make(&table.name, &name, 2),
+            )
+            .await
+            .unwrap();
+            assert_eq!(fired(3).await, 2.0, "{}", f.name);
+            assert_eq!(conn.list_triggers(table.clone()).await.unwrap().len(), 1);
+
+            // A text the server refuses leaves the old trigger.
+            let broken = make("tg_no_such_table", &name, 3);
+            let refused = conn
+                .save_trigger(table.clone(), Some(name.clone()), broken)
+                .await
+                .unwrap_err();
+            if f.name == "MySQL" || f.name == "MariaDB" {
+                assert!(
+                    refused.message().contains("The old trigger was put back."),
+                    "{}",
+                    refused.message()
+                );
+            }
+            assert_eq!(fired(4).await, 2.0, "{}", f.name);
+
+            conn.drop_trigger(table.clone(), name.clone())
+                .await
+                .unwrap();
+            assert!(conn.list_triggers(table.clone()).await.unwrap().is_empty());
+            assert_eq!(fired(5).await, 0.0, "{}", f.name);
+            assert!(
+                conn.drop_trigger(table.clone(), name.clone())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    run_ok(&conn, &format!("DROP TABLE {}", table.name)).await;
+    conn.disconnect().await;
+}
+
 /// Saving definitions: a view and (where there are any) a function are made,
 /// changed, and keep their old definition when the new one fails.
 pub async fn check_definition_saving(f: &Flavor) {

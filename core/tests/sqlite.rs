@@ -596,6 +596,17 @@ async fn structure_changes() {
 }
 
 #[tokio::test]
+async fn triggers() {
+    let Some(f) = ready() else { return };
+    check_triggers(&f, |table, name, n| {
+        format!(
+            "CREATE TRIGGER {name} AFTER INSERT ON {table}\nBEGIN\n  UPDATE {table} SET n = {n} WHERE id = NEW.id;\nEND"
+        )
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn definition_saving() {
     let Some(f) = ready() else { return };
     check_definition_saving(&f).await;
