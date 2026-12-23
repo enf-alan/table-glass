@@ -177,6 +177,29 @@ private struct FakeConnector: WorkspaceConnector {
     }
 }
 
+@Suite("Item list layout")
+struct SidebarLayoutTests {
+    @Test("Views are listed among the tables and procedures among the functions, by name without regard to case")
+    func layout() {
+        let items = [
+            SidebarItem(name: "orders", kind: .table, group: "Tables"),
+            SidebarItem(name: "Weird Table", kind: .table, group: "Tables"),
+            SidebarItem(name: "order_totals", kind: .view, group: "Materialized Views"),
+            SidebarItem(name: "active_customers", kind: .view, group: "Views"),
+            SidebarItem(name: "touch", kind: .function, group: "Functions"),
+            SidebarItem(name: "orders_for_customer", kind: .function, group: "Procedures"),
+        ]
+        let sections = SidebarLayout.sections(items)
+        #expect(sections.map(\.title) == ["Functions", "Tables"])
+        #expect(sections[0].items.map(\.name) == ["orders_for_customer", "touch"])
+        #expect(sections[1].items.map(\.name) == ["active_customers", "order_totals", "orders", "Weird Table"])
+        // An item still says what it is.
+        #expect(sections[1].items.map(\.group) == ["Views", "Materialized Views", "Tables", "Tables"])
+        #expect(SidebarLayout.sections(items.filter { $0.kind != .function }).map(\.title) == ["Tables"])
+        #expect(SidebarLayout.sections([]).isEmpty)
+    }
+}
+
 @MainActor
 @Suite("Workspace connection and item list")
 struct WorkspaceLinkTests {

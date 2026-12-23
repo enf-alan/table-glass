@@ -357,7 +357,6 @@ impl DocumentConnection {
             .await?;
         let mut collections: Vec<CollectionInfo> = specs
             .into_iter()
-            .filter(|s: &mongodb::results::CollectionSpecification| !s.name.starts_with("system."))
             .map(|s| CollectionInfo {
                 name: s.name,
                 kind: match s.collection_type {

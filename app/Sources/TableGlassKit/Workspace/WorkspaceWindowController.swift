@@ -49,7 +49,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         super.init(window: window)
         window.delegate = self
 
-        let toolbar = NSToolbar(identifier: "WorkspaceToolbar")
+        let toolbar = NSToolbar(identifier: "WorkspaceToolbar2")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
@@ -135,9 +135,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
-            Item.left, Item.connection, Item.commit, Item.safeMode,
+            // The order of the reference app: the status area sits between "SQL File" and the bell.
+            Item.left, Item.connection, Item.commit, Item.safeMode, Item.database, Item.sql,
             .flexibleSpace, Item.status, .flexibleSpace,
-            Item.database, Item.sql, Item.reload, Item.metrics, Item.command, Item.panels, Item.notifications,
+            Item.notifications, Item.reload, Item.metrics, Item.command, Item.panels,
         ]
     }
 
