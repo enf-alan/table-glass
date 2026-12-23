@@ -262,6 +262,41 @@ public final class WorkspaceModel {
     // MARK: User management (see Users/UsersView.swift)
 
     public var showsUsers = false
+
+    /// The export window for several tables, while it is open.
+    public var tablesExport: TablesExportModel?
+
+    /// The tables and views an export can take.
+    public var exportableItems: [SidebarItem] {
+        sections.flatMap(\.items).filter { $0.kind == .table || $0.kind == .view }
+    }
+
+    /// "Export Tables...": the window, with that item ticked, or else the one in the front tab.
+    public func exportTables(ticking item: SidebarItem? = nil) {
+        guard let browser = backend?.browser, !exportableItems.isEmpty else { return }
+        var ticked: Set<String> = []
+        if let item, item.hasRows {
+            ticked = [item.name]
+        } else if case .item(let name)? = selectedTab?.kind {
+            ticked = [name]
+        }
+        tablesExport = TablesExportModel(items: exportableItems, ticked: ticked, browser: browser, database: statusDatabase)
+    }
+
+    /// "Export this Table with Column Selection..." on an item of the list: its tab, then its export window.
+    public func exportTable(_ item: SidebarItem) {
+        openItem(item)
+        Task {
+            // The window lists the table's fields, which are known once its first rows are here.
+            for _ in 0..<50 {
+                if let grid = currentGrid, grid.table == item.name, !grid.columns.isEmpty {
+                    grid.startExport(.table)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
     public internal(set) var users: UsersModel?
 
     // MARK: Process list (see ProcessList.swift)
