@@ -328,7 +328,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func toggleBottomSidebar(_ sender: Any?) { model.showsConsole.toggle() }
     @objc func findItemsInSidebar(_ sender: Any?) { model.focusSidebarSearch() }
 
-    @objc func newTab(_ sender: Any?) { model.newTab() }
+    @objc func newTab(_ sender: Any?) { model.newTab(model.settings?.newTabOpens == .empty ? .empty : .query) }
     @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }

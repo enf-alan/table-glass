@@ -151,7 +151,7 @@ struct ConnectionFormView: View {
                 }
                 .labelsHidden()
                 .frame(width: 180)
-                .uiID("form.safeMode")
+                .uiID("form.safeMode", text: form.draft.safeMode.label)
                 Spacer()
             }
         }

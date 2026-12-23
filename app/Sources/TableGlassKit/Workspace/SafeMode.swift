@@ -20,6 +20,41 @@ public enum SafeGate {
         return word == "select" || word == "explain" || word == "show"
     }
 
+    /// Whether a statement is an UPDATE or DELETE with no WHERE: it changes every row of its table.
+    /// Text in quotes and comments does not count as a WHERE.
+    public static func lacksWhere(_ sql: String) -> Bool {
+        var bare = ""
+        var rest = Substring(sql)
+        while let character = rest.first {
+            if rest.hasPrefix("--") || rest.hasPrefix("#") {
+                rest = rest.drop(while: { $0 != "\n" })
+            } else if rest.hasPrefix("/*") {
+                guard let end = rest.range(of: "*/") else { break }
+                rest = rest[end.upperBound...]
+                bare.append(" ")
+            } else if character == "'" || character == "\"" || character == "`" {
+                // To the closing quote; a doubled quote stays inside.
+                var inside = rest.dropFirst()
+                while let next = inside.first {
+                    inside = inside.dropFirst()
+                    if next == "\\", character != "`" {
+                        inside = inside.dropFirst()
+                    } else if next == character {
+                        if inside.first == character { inside = inside.dropFirst() } else { break }
+                    }
+                }
+                rest = inside
+                bare.append(" x ")
+            } else {
+                bare.append(character)
+                rest = rest.dropFirst()
+            }
+        }
+        let words = bare.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") })
+        guard let first = words.first, first == "update" || first == "delete" else { return false }
+        return !words.contains("where")
+    }
+
     /// Whether this level asks before these statements.
     public static func asks(_ mode: SafeMode, for statements: [String]) -> Bool {
         switch mode {
@@ -55,6 +90,10 @@ public struct SafePrompt: Equatable, Sendable {
     public let statements: [String]
     /// The password of the connection must be typed (Safe Mode 1 and 2).
     public let needsPassword: Bool
+    /// How many of the statements are an UPDATE or DELETE with no WHERE.
+    public var withoutWhere = 0
+    /// True when the question is asked only because of those (the connection's level would not ask).
+    public var onlyWarns = false
 }
 
 extension WorkspaceModel {
@@ -70,8 +109,18 @@ extension WorkspaceModel {
     /// Silent Mode never asks; Alert Mode shows the statements; Safe Mode also
     /// wants the connection's password (when the connection has one stored).
     public func confirmSending(_ statements: [String]) async -> Bool {
-        guard SafeGate.asks(connection.safeMode, for: statements) else { return true }
-        return await ask(SafePrompt(purpose: .send, statements: statements, needsPassword: isSafeLevel && storedPassword != nil))
+        let risky = settings?.warnsWithoutWhere == true ? statements.filter(SafeGate.lacksWhere) : []
+        if SafeGate.asks(connection.safeMode, for: statements) {
+            var prompt = SafePrompt(purpose: .send, statements: statements, needsPassword: isSafeLevel && storedPassword != nil)
+            prompt.withoutWhere = risky.count
+            return await ask(prompt)
+        }
+        guard !risky.isEmpty else { return true }
+        // The level would not ask, but these change every row: show just them.
+        var prompt = SafePrompt(purpose: .send, statements: risky, needsPassword: false)
+        prompt.withoutWhere = risky.count
+        prompt.onlyWarns = true
+        return await ask(prompt)
     }
 
     /// The toolbar's level menu: lowering the level from a safe mode wants the password first.
@@ -123,6 +172,18 @@ struct SafePromptView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if prompt.withoutWhere > 0, !prompt.onlyWarns {
+                let warning = prompt.statements.count == 1
+                    ? "It has no WHERE: it changes or deletes every row of its table."
+                    : prompt.withoutWhere == 1
+                        ? "One of them is an UPDATE or DELETE without WHERE: it changes every row of its table."
+                        : "\(prompt.withoutWhere) of them are an UPDATE or DELETE without WHERE: they change every row of their tables."
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .uiID("safe.where", text: warning)
+            }
             if !prompt.statements.isEmpty {
                 let text = prompt.statements.map { $0.hasSuffix(";") ? $0 : $0 + ";" }.joined(separator: "\n")
                 ScrollView {
@@ -168,13 +229,17 @@ struct SafePromptView: View {
 
     private var title: String {
         switch prompt.purpose {
-        case .send: "\(level) is on"
+        case .send: prompt.onlyWarns ? "No WHERE: every row is changed" : "\(level) is on"
         case .changeLevel(let mode): "Change \(level) to \(mode.label)?"
         }
     }
 
     private var explanation: String {
         switch prompt.purpose {
+        case .send where prompt.onlyWarns:
+            return prompt.statements.count == 1
+                ? "This statement has no WHERE, so it changes or deletes every row of its table in \(model.connection.title). Send it anyway?"
+                : "These \(prompt.statements.count) statements have no WHERE, so each changes or deletes every row of its table in \(model.connection.title). Send them anyway?"
         case .send:
             let count = prompt.statements.count
             let what = count == 1 ? "This statement is" : "These \(count) statements are"
