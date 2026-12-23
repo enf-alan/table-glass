@@ -676,6 +676,10 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
     var explainPrefix: String? { link.engine() == .sqlite ? "EXPLAIN QUERY PLAN " : "EXPLAIN " }
 
     func run(sql: String, maxRows: Int?) async -> QueryOutcome {
+        // Sent as it is, this would leave the connection waiting for rows that never come.
+        if SQLDump.isClientCopy(sql) {
+            return QueryOutcome(failure: "COPY ... FROM STDIN and COPY ... TO STDOUT pass their rows through the psql command line tool and cannot be run here. Use a file on the server (COPY ... FROM '/path'), or INSERT statements.")
+        }
         let run = await link.runQuery(sql: sql, maxRows: maxRows.map { UInt64(clamping: $0) })
         return QueryOutcome(
             results: run.results.map { result in

@@ -754,17 +754,10 @@ struct ItemMenu: View {
                 .disabled(!(item.kind == .table || item.kind == .view))
         }
         Menu("Import") {
-            Button("From CSV...") {
-                Task {
-                    if let file = await ImportPanel.choose(types: ["csv", "tsv", "txt"], message: "Choose the CSV file to import") {
-                        model.importCSV(file: file, into: item)
-                    }
-                }
-            }
-            .disabled(!model.canImportRows)
-            later("From JSON...")
+            Button("From CSV...") { model.startImport(.csv, into: item) }.disabled(!model.canImportRows)
+            Button("From JSON...") { model.startImport(.json, into: item) }.disabled(!model.canImportRows)
             Divider()
-            later("From SQL Dump...")
+            Button("From SQL Dump...") { model.startImport(.sqlDump) }.disabled(!model.canImportSQL)
         }
         Divider()
         Menu("New") {
@@ -807,9 +800,14 @@ private struct TransferSheets: ViewModifier {
                     TablesExportSheet(model: export) { model.tablesExport = nil }
                 }
             }
+            .sheet(isPresented: showsDump) {
+                if let window = model.dumpImport {
+                    SQLDumpImportSheet(model: window) { model.dumpImport = nil }
+                }
+            }
             .sheet(isPresented: showsImport) {
-                if let wizard = model.csvImport {
-                    CSVImportSheet(model: wizard) { model.csvImport = nil }
+                if let wizard = model.fileImport {
+                    FileImportSheet(model: wizard) { model.fileImport = nil }
                 }
             }
     }
@@ -818,7 +816,11 @@ private struct TransferSheets: ViewModifier {
         Binding(get: { model.tablesExport != nil }, set: { if !$0 { model.tablesExport = nil } })
     }
 
+    private var showsDump: Binding<Bool> {
+        Binding(get: { model.dumpImport != nil }, set: { if !$0 { model.dumpImport = nil } })
+    }
+
     private var showsImport: Binding<Bool> {
-        Binding(get: { model.csvImport != nil }, set: { if !$0 { model.csvImport = nil } })
+        Binding(get: { model.fileImport != nil }, set: { if !$0 { model.fileImport = nil } })
     }
 }

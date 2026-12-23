@@ -486,11 +486,12 @@ struct TableGridView: NSViewRepresentable {
             menu.addItem(.separator())
             let imports = NSMenu()
             imports.autoenablesItems = false
-            add("From CSV...", to: imports, enabled: model.onImportCSV != nil) { self.model.onImportCSV?() }
-            later("From JSON...", to: imports)
+            for kind in [ImportKind.csv, .json] {
+                add(kind.rawValue, to: imports, enabled: model.onImport != nil) { self.model.onImport?(kind) }
+            }
             imports.addItem(.separator())
-            later("From SQL Dump...", to: imports)
-            submenu("Import", imports, enabled: model.onImportCSV != nil)
+            add(ImportKind.sqlDump.rawValue, to: imports, enabled: model.onImport != nil) { self.model.onImport?(.sqlDump) }
+            submenu("Import", imports, enabled: model.onImport != nil)
             add("Export current page...", enabled: table.numberOfRows > 0) { self.model.startExport(.page) }
             menu.addItem(.separator())
             add("Delete", enabled: editable && hasRows) {
