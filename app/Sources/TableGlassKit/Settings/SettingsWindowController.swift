@@ -36,6 +36,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
     case editor = "Editor"
     case themes = "Fonts & Themes"
     case security = "Security"
+    case keymap = "Keymap"
     case about = "About"
 
     var symbol: String {
@@ -44,6 +45,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
         case .editor: "text.cursor"
         case .themes: "paintpalette"
         case .security: "lock.shield"
+        case .keymap: "keyboard"
         case .about: "info.circle"
         }
     }
@@ -55,6 +57,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
     case lightStyle, darkStyle, opacity, blur
     case defaultSafeMode, warnsWithoutWhere
+    case shortcuts
     case version
 
     public var pane: SettingsPane {
@@ -63,6 +66,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .lightStyle, .darkStyle, .opacity, .blur: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
+        case .shortcuts: .keymap
         case .version: .about
         }
     }
@@ -82,6 +86,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .blur: "Blur"
         case .defaultSafeMode: "Default Safe Mode for new connection"
         case .warnsWithoutWhere: "Warn before UPDATE or DELETE without WHERE"
+        case .shortcuts: "Keyboard shortcuts"
         case .version: "Version"
         }
     }
@@ -97,6 +102,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .opacity, .blur: "transparent transparency glass background"
         case .defaultSafeMode: "alert silent protection"
         case .warnsWithoutWhere: "all rows protection"
+        case .shortcuts: "keymap keys hotkey " + KeyAction.allCases.map(\.title).joined(separator: " ")
         case .version: "build about"
         }
     }
@@ -141,6 +147,7 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     @Bindable var editor: EditorSettings
     @Bindable var appearance: AppearanceStore
+    var keymap: KeymapStore = .shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -175,7 +182,9 @@ struct SettingsView: View {
                     .font(.title3.weight(.semibold))
                     .uiID("settings.title", text: title)
                 let items = model.items
-                if items.isEmpty {
+                if !model.isSearching, model.pane == .keymap {
+                    KeymapPane(keymap: keymap)
+                } else if items.isEmpty {
                     Text("No settings match \"\(model.search.trimmingCharacters(in: .whitespaces))\".")
                         .foregroundStyle(.secondary)
                         .uiID("settings.empty")
@@ -199,7 +208,7 @@ struct SettingsView: View {
                     .uiID("settings.items", text: items.map(\.rawValue).joined(separator: ","))
                 }
                 if !model.isSearching { footer }
-                Spacer(minLength: 0)
+                if model.isSearching || model.pane != .keymap { Spacer(minLength: 0) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -260,6 +269,12 @@ struct SettingsView: View {
             .frame(width: 200)
             .uiID("settings.defaultSafeMode", text: settings.defaultSafeMode.label)
         case .warnsWithoutWhere: toggle($settings.warnsWithoutWhere, id: "settings.warnsWithoutWhere")
+        case .shortcuts:
+            Button("Show Keymap") {
+                model.search = ""
+                model.pane = .keymap
+            }
+            .uiID("settings.shortcuts")
         case .version:
             HStack(spacing: 10) {
                 Text(SettingsModel.versionInfo)
@@ -294,6 +309,8 @@ struct SettingsView: View {
                 Button("Reset to standard") { appearance.resetToStandard() }
                     .uiID("settings.reset")
             }
+        case .keymap:
+            EmptyView()
         case .security:
             note("The safe mode of a connection that exists is changed in its connection form or from the shield in its toolbar. "
                 + "The warning is shown before the statement is sent, in every safe mode.")
