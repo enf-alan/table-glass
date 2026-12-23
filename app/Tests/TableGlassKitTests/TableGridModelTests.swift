@@ -93,12 +93,12 @@ struct TableGridModelTests {
         await model.load()
         #expect(model.rows.count == 300)
         #expect(model.columns.map(\.name) == ["id", "label", "note"])
-        #expect(model.countText == "Rows 1–300 of 1,000")
+        #expect(model.countText == "1-300 of 1,000 rows")
         #expect(!model.canGoBack)
         #expect(model.canGoForward)
         await model.nextPage()
         #expect(table.counts == 1)
-        #expect(model.countText == "Rows 301–600 of 1,000")
+        #expect(model.countText == "301-600 of 1,000 rows")
     }
 
     @Test("Next stops at the last page, previous at the first")
@@ -107,7 +107,7 @@ struct TableGridModelTests {
         await model.load()
         await model.nextPage()
         await model.nextPage()
-        #expect(model.countText == "Rows 601–650 of 650")
+        #expect(model.countText == "601-650 of 650 rows")
         #expect(!model.canGoForward)
         let asked = table.requests.count
         await model.nextPage()
@@ -123,7 +123,7 @@ struct TableGridModelTests {
         let (model, _) = grid(0)
         await model.load()
         #expect(model.rows.isEmpty)
-        #expect(model.countText == "No rows")
+        #expect(model.countText == "0 rows")
         #expect(!model.canGoForward)
     }
 
@@ -162,7 +162,7 @@ struct TableGridModelTests {
         let accepted = await model.applyPageSettings()
         #expect(accepted)
         #expect(!model.showsPageSettings)
-        #expect(model.countText == "Rows 981–1,000 of 1,000")
+        #expect(model.countText == "981-1,000 of 1,000 rows")
         #expect(!model.canGoForward)
         model.openPageSettings()
         model.offsetText = "5000"
@@ -254,7 +254,7 @@ struct TableGridModelTests {
         await model.reload()
         #expect(model.error == "relation does not exist")
         #expect(model.rows.count == 5)
-        #expect(model.countText == "Rows 1–5 of 5")
+        #expect(model.countText == "1-5 of 5 rows")
         table.failure = nil
         await model.reload()
         #expect(model.error == nil)
@@ -275,7 +275,7 @@ struct TableGridModelTests {
         model.selectedRows = [1]
         table.total = 7
         await model.reload()
-        #expect(model.countText == "Rows 1–7 of 7")
+        #expect(model.countText == "1-7 of 7 rows")
         #expect(model.selectedRows.isEmpty)
         #expect(table.counts == 2)
     }
@@ -315,7 +315,7 @@ struct TableGridFilterTests {
         await model.applyFilter(id)
         #expect(table.filters.last == [GridFilter(.compare(column: "id", .equal, values: ["5"]))])
         #expect(model.offset == 0)
-        #expect(model.countText == "Rows 1–5 of 5")
+        #expect(model.countText == "1-5 of 5 rows")
         #expect(model.isApplied(model.filterLines[0]))
         model.filterLines[0].value = "6"
         #expect(!model.isApplied(model.filterLines[0]))
@@ -409,10 +409,10 @@ struct TableGridFilterTests {
         model.toggleFilterBar()
         model.filterLines[0].value = "3"
         await model.applyAllFilters()
-        #expect(model.countText == "Rows 1–3 of 3")
+        #expect(model.countText == "1-3 of 3 rows")
         await model.clearFilters()
         #expect(model.appliedFilters.isEmpty)
-        #expect(model.countText == "Rows 1–300 of 1,000")
+        #expect(model.countText == "1-300 of 1,000 rows")
         #expect(model.filterLines.count == 1)
         #expect(!model.isApplied(model.filterLines[0]))
     }
@@ -427,7 +427,7 @@ struct TableGridFilterTests {
         #expect(model.filterLines.isEmpty)
         #expect(!model.showsFilterBar)
         #expect(model.appliedFilters.isEmpty)
-        #expect(model.countText == "Rows 1–300 of 1,000")
+        #expect(model.countText == "1-300 of 1,000 rows")
     }
 
     @Test("Filter with column reuses an empty first line, else adds a line")
@@ -534,7 +534,7 @@ struct TableGridEditTests {
         #expect(model.editSet().edits == [.insert(values: [GridCell("label", .text("new"))])])
         await model.commitChanges()
         #expect(table.applied.last?.edits.count == 1)
-        #expect(model.countText == "Rows 1–6 of 6")
+        #expect(model.countText == "1-6 of 6 rows")
     }
 
     @Test("Duplicated rows copy the values but not the key")
@@ -788,11 +788,17 @@ struct GridValueTests {
         #expect(GridValue(Value.float(value: 3)) == .number("3"))
         #expect(GridValue(Value.float(value: 1.5)) == .number("1.5"))
         #expect(GridValue(Value.float(value: -0.000001)) == .number("-0.000001"))
-        #expect(GridValue(Value.float(value: .infinity)) == .number("inf"))
+        #expect(GridValue(Value.float(value: .infinity)) == .number("Infinity"))
+        #expect(GridValue(Value.float(value: -.infinity)) == .number("-Infinity"))
+        #expect(GridValue(Value.float(value: .nan)) == .number("NaN"))
         #expect(GridValue(Value.uuid(value: "a0ee")) == .text("a0ee"))
         #expect(GridValue(Value.dateTime(value: "2026-12-22 13:45:30")) == .moment("2026-12-22 13:45:30"))
         #expect(GridValue(Value.json(value: "[]")) == .json("[]"))
-        #expect(GridValue(Value.array(values: [.int(value: 1), .null, .text(value: "a b")])) == .text("{1,NULL,a b}"))
+        #expect(GridValue(Value.array(values: [.int(value: 1), .null, .text(value: "a b")])) == .text("{1,NULL,\"a b\"}"))
+        // As PostgreSQL writes an array: quotes where an item could be misread.
+        let words: [Value] = [.text(value: "one"), .text(value: "two words"), .text(value: "with \"quote\""), .text(value: ""), .text(value: "null"), .text(value: "a\\b")]
+        #expect(GridValue(Value.array(values: words)) == .text(#"{one,"two words","with \"quote\"","","null","a\\b"}"#))
+        #expect(GridValue(Value.array(values: [.array(values: [.int(value: 1)]), .array(values: [])])) == .text("{{1},{}}"))
     }
 }
 

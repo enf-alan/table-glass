@@ -894,12 +894,32 @@ extension GridValue {
         case .bytes(let value): self = .binary(value)
         case .date(let value), .time(let value), .dateTime(let value), .dateTimeTz(let value): self = .moment(value)
         case .json(let value): self = .json(value)
-        case .array(let values): self = .text("{" + values.map { GridValue($0).copyText }.joined(separator: ",") + "}")
+        case .array(let values): self = .text(Self.arrayText(values))
         }
     }
 
+    /// An array as PostgreSQL writes it, which is also what it reads back: `{one,"two words","with \"quote\"",NULL,""}`.
+    /// An item is quoted when it is empty, is the word NULL, or has a space, a comma, a brace, a quote or a backslash.
+    static func arrayText(_ values: [Value]) -> String {
+        "{" + values.map { item -> String in
+            switch item {
+            case .null: return "NULL"
+            case .array(let inner): return arrayText(inner)
+            case .text(let text), .uuid(let text), .json(let text):
+                let plain = !text.isEmpty && text.lowercased() != "null"
+                    && !text.contains { $0.isWhitespace || ",{}\"\\".contains($0) }
+                if plain { return text }
+                return "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            default: return GridValue(item).copyText
+            }
+        }.joined(separator: ",") + "}"
+    }
+
     /// 3.0 as "3", 0.1 as "0.1": no trailing ".0", no exponent for everyday sizes.
+    /// Not a number and the infinities as PostgreSQL writes them.
     static func plain(_ value: Double) -> String {
+        if value.isNaN { return "NaN" }
+        if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
         if value.isFinite, value == value.rounded(), abs(value) < 1e15 {
             return String(Int64(value))
         }

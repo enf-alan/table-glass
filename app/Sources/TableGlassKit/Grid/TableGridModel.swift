@@ -228,7 +228,7 @@ public final class TableGridModel {
         return true
     }
 
-    /// Such as "Rows 1–300 of 1,000", "No rows" or "Row 301–450".
+    /// Such as "1-300 of 1,000 rows" or "0 rows", worded as in the reference app.
     public var countText: String {
         if isFirstLoad { return "Loading…" }
         if error != nil, columns.isEmpty { return "" }
@@ -237,10 +237,10 @@ public final class TableGridModel {
             if let total, total > 0 {
                 return "No rows on this page · \(Self.grouped(total)) \(appliedFilters.isEmpty ? "in the table" : "match the filter")"
             }
-            return appliedFilters.isEmpty ? "No rows" : "No rows match the filter"
+            return appliedFilters.isEmpty ? "0 rows" : "No rows match the filter"
         }
-        let range = "\(Self.grouped(offset + 1))–\(Self.grouped(offset + rows.count))"
-        return all.map { "Rows \(range) of \($0)" } ?? "Rows \(range) · counting…"
+        let range = "\(Self.grouped(offset + 1))-\(Self.grouped(offset + rows.count))"
+        return all.map { "\(range) of \($0) rows" } ?? "\(range) rows · counting…"
     }
 
     private static func grouped(_ number: Int) -> String {

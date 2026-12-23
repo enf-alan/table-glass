@@ -16,6 +16,12 @@ func walk(_ e: AXUIElement, _ depth: Int) {
     }
     if let value = attr(e, kAXValueAttribute) { let text = "\(value)"; if !text.isEmpty, text.count < 200 { parts.append("v=\"\(text.prefix(70))\"") } }
     if let on = attr(e, kAXEnabledAttribute) as? Bool, !on { parts.append("off") }
+    // With AXFRAME=1 in the environment: where the control is on screen (x,y width x height).
+    if ProcessInfo.processInfo.environment["AXFRAME"] != nil, let p = attr(e, kAXPositionAttribute), let z = attr(e, kAXSizeAttribute) {
+        var point = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point); AXValueGetValue(z as! AXValue, .cgSize, &size)
+        parts.append("@\(Int(point.x)),\(Int(point.y)) \(Int(size.width))x\(Int(size.height))")
+    }
     print(parts.joined(separator: " ")); lines += 1
     var children = (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
     if role == "AXTable" { if children.count > 14 { print(String(repeating: " ", count: depth + 1) + "… \(children.count) children, first 14 shown"); children = Array(children.prefix(14)) } }
