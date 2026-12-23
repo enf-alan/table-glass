@@ -399,16 +399,47 @@ impl KeyValueConnection {
         }
     }
 
+    /// Sends several commands in one go and waits for all their answers.
+    async fn send_all(&self, pipe: &redis::Pipeline) -> Result<Vec<redis::Value>> {
+        use std::sync::atomic::Ordering;
+        let mut guard = self.conn.lock().await;
+        if guard.is_none() {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(CoreError::database("The connection is closed."));
+            }
+            *guard = Some(open(&self.config, self.database.load(Ordering::SeqCst)).await?);
+        }
+        let Some(conn) = guard.as_mut() else {
+            return Err(CoreError::internal("no connection"));
+        };
+        tokio::select! {
+            result = pipe.query_async::<Vec<redis::Value>>(conn) => result.map_err(map_err),
+            _ = self.cancel.notified() => {
+                *guard = None;
+                Err(CoreError::cancelled())
+            }
+        }
+    }
+
+    /// Type and time to live of each key, asked in one go.
     async fn describe_keys(&self, keys: Vec<Vec<u8>>) -> Result<Vec<KeyInfo>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut pipe = redis::pipe();
+        for key in &keys {
+            pipe.cmd("TYPE").arg(key).cmd("PTTL").arg(key);
+        }
+        let mut answers = self.send_all(&pipe).await?.into_iter();
         let mut infos = Vec::with_capacity(keys.len());
         for key in keys {
-            let key_type = match self.send(redis::cmd("TYPE").arg(&key)).await? {
-                redis::Value::SimpleString(s) => s,
-                redis::Value::BulkString(b) => String::from_utf8_lossy(&b).into_owned(),
+            let key_type = match answers.next() {
+                Some(redis::Value::SimpleString(s)) => s,
+                Some(redis::Value::BulkString(b)) => String::from_utf8_lossy(&b).into_owned(),
                 _ => "none".to_string(),
             };
-            let ttl = match self.send(redis::cmd("PTTL").arg(&key)).await? {
-                redis::Value::Int(ms) if ms >= 0 => Some(ms),
+            let ttl = match answers.next() {
+                Some(redis::Value::Int(ms)) if ms >= 0 => Some(ms),
                 _ => None,
             };
             infos.push(KeyInfo {
@@ -596,6 +627,32 @@ impl KeyValueConnection {
             reply: reply_of(value),
             elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
+    }
+
+    /// Runs several commands as one transaction (MULTI ... EXEC): all of
+    /// them or none, with no other command of this app in between. Answers
+    /// one reply per command.
+    pub async fn run_transaction(&self, commands: Vec<Vec<Vec<u8>>>) -> Result<Vec<RedisReply>> {
+        if commands.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut pipe = redis::pipe();
+        pipe.atomic();
+        for arguments in &commands {
+            let Some((name, rest)) = arguments.split_first() else {
+                return Err(CoreError::invalid("A command in the transaction is empty."));
+            };
+            let command = pipe.cmd(&String::from_utf8_lossy(name).to_ascii_uppercase());
+            for argument in rest {
+                command.arg(argument.as_slice());
+            }
+        }
+        Ok(self
+            .send_all(&pipe)
+            .await?
+            .into_iter()
+            .map(reply_of)
+            .collect())
     }
 
     /// Runs a command typed as one line, split the way redis-cli splits it.

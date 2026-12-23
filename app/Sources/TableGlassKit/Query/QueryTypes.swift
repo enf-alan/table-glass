@@ -41,10 +41,13 @@ public protocol QueryRunning: Sendable {
     var usesBackslashEscapes: Bool { get }
     /// What to write before a statement to ask for its plan; `nil` when the engine has none.
     var explainPrefix: String? { get }
+    /// True when each line is a command of its own (Redis, Valkey) and not SQL ended by a semicolon.
+    var splitsByLine: Bool { get }
 }
 
 extension QueryRunning {
     public var explainPrefix: String? { nil }
+    public var splitsByLine: Bool { false }
 }
 
 /// The rows of a query result as the grid reads a table: all in memory, ordered here.

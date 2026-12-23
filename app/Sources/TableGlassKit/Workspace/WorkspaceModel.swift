@@ -102,7 +102,7 @@ public struct SidebarItem: Identifiable, Equatable, Sendable {
     }
 
     /// Whether the item has rows to show in the data grid.
-    public var hasRows: Bool { kind == .table || kind == .view }
+    public var hasRows: Bool { kind == .table || kind == .view || kind == .key }
 }
 
 public struct SidebarSection: Identifiable, Equatable, Sendable {

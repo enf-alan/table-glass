@@ -5,11 +5,14 @@ public struct DatabaseEntry: Equatable, Sendable, Identifiable {
     public let name: String
     /// The database this workspace is on.
     public let isCurrent: Bool
+    /// A word about it, such as "12 keys".
+    public let detail: String?
     public var id: String { name }
 
-    public init(name: String, isCurrent: Bool = false) {
+    public init(name: String, isCurrent: Bool = false, detail: String? = nil) {
         self.name = name
         self.isCurrent = isCurrent
+        self.detail = detail
     }
 }
 
@@ -206,6 +209,11 @@ struct DatabaseSwitcherView: View {
                                 .foregroundStyle(picked ? .white : .secondary)
                             Text(database.name)
                                 .lineLimit(1)
+                            if let detail = database.detail {
+                                Text(detail)
+                                    .font(.caption)
+                                    .foregroundStyle(picked ? .white.opacity(0.85) : .secondary)
+                            }
                             Spacer()
                             if database.isCurrent {
                                 Text("open now")
@@ -233,7 +241,7 @@ struct DatabaseSwitcherView: View {
                             }
                         }
                         .id(database.name)
-                        .uiID("database.\(database.name)", text: picked ? "picked" : database.isCurrent ? "current" : "")
+                        .uiID("database.\(database.name)", text: [picked ? "picked" : database.isCurrent ? "current" : "", database.detail ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
                     }
                 }
                 .padding(4)

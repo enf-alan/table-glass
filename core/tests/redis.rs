@@ -166,6 +166,14 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn transaction_is_all_or_none() {
+                let Some(c) = ready($engine).await else {
+                    return;
+                };
+                super::transaction(c).await;
+            }
+
+            #[tokio::test]
             async fn unicode_and_binary_keys() {
                 let Some(c) = ready($engine).await else {
                     return;
@@ -686,4 +694,38 @@ async fn cancel(config: ConnectionConfig) {
             value: "PONG".into()
         }
     );
+}
+
+async fn transaction(config: ConnectionConfig) {
+    let conn = connect_key_value(config).await.unwrap();
+    run(&conn, &["DEL", "tg_tx:a", "tg_tx:b"]).await;
+    // Every command runs and each has its answer.
+    let replies = conn
+        .run_transaction(vec![
+            args(&["SET", "tg_tx:a", "1"]),
+            args(&["hset", "tg_tx:b", "f", "v"]),
+            args(&["RENAMENX", "tg_tx:a", "tg_tx:b"]),
+            args(&["GET", "tg_tx:a"]),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(replies.len(), 4);
+    assert_eq!(replies[0], ok());
+    assert_eq!(replies[1], RedisReply::Int { value: 1 });
+    // The new name exists, so the rename answers 0.
+    assert_eq!(replies[2], RedisReply::Int { value: 0 });
+    assert_eq!(replies[3], t("1"));
+    // A command the server refuses when it is queued: nothing is changed.
+    let refused = conn
+        .run_transaction(vec![
+            args(&["SET", "tg_tx:a", "2"]),
+            args(&["NOSUCHCOMMAND", "x"]),
+        ])
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(run(&conn, &["GET", "tg_tx:a"]).await, t("1"));
+    assert!(conn.run_transaction(vec![]).await.unwrap().is_empty());
+    assert!(conn.run_transaction(vec![vec![]]).await.is_err());
+    run(&conn, &["DEL", "tg_tx:a", "tg_tx:b"]).await;
+    conn.disconnect().await;
 }

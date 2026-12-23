@@ -154,6 +154,15 @@ public final class QueryTabModel {
     public func statements(for scope: Scope) -> [String] {
         let whole = text as NSString
         let escapes = runner?.usesBackslashEscapes ?? false
+        if runner?.splitsByLine == true {
+            if selection.length > 0, selection.location + selection.length <= whole.length {
+                return RedisText.commandLines(in: whole.substring(with: selection))
+            }
+            switch scope {
+            case .all: return RedisText.commandLines(in: text)
+            case .current: return RedisText.commandLine(at: selection.location, in: text).map { [$0] } ?? []
+            }
+        }
         if selection.length > 0, selection.location + selection.length <= whole.length {
             let part = whole.substring(with: selection)
             return SQLScanner.statements(in: part, backslashEscapes: escapes).map { (part as NSString).substring(with: $0) }
