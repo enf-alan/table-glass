@@ -43,11 +43,14 @@ public protocol QueryRunning: Sendable {
     var explainPrefix: String? { get }
     /// True when each line is a command of its own (Redis, Valkey) and not SQL ended by a semicolon.
     var splitsByLine: Bool { get }
+    /// The statements of an editor's text, for an engine with its own rules (MongoDB); `nil` for SQL.
+    func statementRanges(in text: String) -> [NSRange]?
 }
 
 extension QueryRunning {
     public var explainPrefix: String? { nil }
     public var splitsByLine: Bool { false }
+    public func statementRanges(in text: String) -> [NSRange]? { nil }
 }
 
 /// The rows of a query result as the grid reads a table: all in memory, ordered here.

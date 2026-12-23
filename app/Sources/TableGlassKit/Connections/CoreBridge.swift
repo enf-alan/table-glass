@@ -808,9 +808,57 @@ extension KeyValueBackend: DatabaseSwitching {
     func dropDatabase(named name: String) async throws {}
 }
 
+/// The core's MongoDB connection, as the document grid and the editor ask it.
+struct CoreMongo: MongoCommanding {
+    let link: DocumentConnection
+    let databaseName: String
+
+    func find(collection: String, filter: String?, projection: String?, sort: String?, skip: Int, limit: Int) async throws -> [String] {
+        let request = FindRequest(
+            database: databaseName, collection: collection, filter: filter, projection: projection, sort: sort,
+            skip: UInt64(max(skip, 0)), limit: UInt32(clamping: max(limit, 0)), canonical: false
+        )
+        return try await translating { try await link.find(request: request).documents }
+    }
+
+    func count(collection: String, filter: String?) async throws -> Int {
+        Int(try await translating { try await link.count(database: databaseName, collection: collection, filter: filter) })
+    }
+
+    func command(_ json: String, admin: Bool) async throws -> String {
+        try await translating { try await link.runCommand(database: admin ? "admin" : databaseName, command: json, canonical: false) }
+    }
+
+    func collectionNames() async throws -> [String] {
+        try await translating { try await link.listCollections(database: databaseName) }.map(\.name)
+    }
+
+    func databaseNames() async throws -> [String] {
+        try await translating { try await link.listDatabases() }.map(\.name)
+    }
+
+    func cancel() {
+        link.cancel()
+    }
+}
+
 struct DocumentBackend: WorkspaceBackend {
     let link: DocumentConnection
     let database: String
+    let rows: MongoBrowser
+    let statements: MongoRunner
+
+    init(link: DocumentConnection, database: String) {
+        self.link = link
+        self.database = database
+        let mongo = CoreMongo(link: link, databaseName: database)
+        rows = MongoBrowser(link: mongo)
+        statements = MongoRunner(link: mongo)
+    }
+
+    // With no database chosen there is nothing to read rows or run statements on.
+    var browser: TableBrowsing? { database.isEmpty ? nil : rows }
+    var runner: QueryRunning? { database.isEmpty ? nil : statements }
 
     func serverVersion() async throws -> String {
         try await translating { try await link.serverVersion() }

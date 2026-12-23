@@ -432,6 +432,26 @@ impl DocumentConnection {
         })
     }
 
+    /// Runs a database command given as a JSON document, such as
+    /// `{"insert": "users", "documents": [{"name": "Ada"}]}`. The command's
+    /// name is its first key. Answers the server's reply as JSON; a command
+    /// that opens a cursor answers its first batch.
+    pub async fn run_command(
+        &self,
+        database: String,
+        command: String,
+        canonical: bool,
+    ) -> Result<String> {
+        let Some(command) = parse_document("command", Some(&command))? else {
+            return Err(CoreError::invalid("Type a command."));
+        };
+        let db = self.client.database(&database);
+        let reply = self
+            .cancellable(async { db.run_command(command).await })
+            .await?;
+        Ok(to_json(reply, canonical))
+    }
+
     /// How many documents of a collection pass the filter.
     pub async fn count(
         &self,
