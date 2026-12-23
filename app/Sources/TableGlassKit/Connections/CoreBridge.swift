@@ -46,6 +46,32 @@ public struct CoreConnector: ConnectionTester, WorkspaceConnector {
         }
     }
 
+    // MARK: What the dump tools need
+
+    /// The password the connection signs in with, read the way the connection says.
+    public func password(for connection: SavedConnection) async throws -> String {
+        switch connection.passwordMode {
+        case .noPassword: return ""
+        case .commandLine: return try await Self.runPasswordCommand(connection.passwordCommand)
+        case .keychain, .askEveryTime: return try secrets.secret(.password, for: connection.id) ?? ""
+        }
+    }
+
+    /// The names of the server's databases, read over a connection of its own.
+    public func databaseNames(of connection: SavedConnection) async throws -> [String] {
+        let backend = try await open(connection)
+        defer { Task { await backend.disconnect() } }
+        guard let switcher = backend as? DatabaseSwitching else { return [] }
+        return try await switcher.listDatabases().map(\.name)
+    }
+
+    public func createDatabase(named name: String, on connection: SavedConnection) async throws {
+        let backend = try await open(connection)
+        defer { Task { await backend.disconnect() } }
+        guard let switcher = backend as? DatabaseSwitching else { return }
+        try await switcher.createDatabase(named: name)
+    }
+
     // MARK: Saved connection to core settings
 
     /// The core's settings for a saved connection. Pure apart from the password

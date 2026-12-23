@@ -261,6 +261,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
     }
 
+    // MARK: Backup and restore
+
+    private var backupWindows: [BackupMode: BackupWindowController] = [:]
+
+    private func showBackup(_ mode: BackupMode) {
+        guard let connector else { return }
+        // A window that is busy stays; one that is idle starts fresh, with the list as it is now.
+        if let open = backupWindows[mode], open.model.isRunning || open.window?.isVisible == true {
+            show(open.window)
+            return
+        }
+        let services = BackupServices(
+            databases: { try await connector.databaseNames(of: $0) },
+            createDatabase: { try await connector.createDatabase(named: $1, on: $0) },
+            password: { try await connector.password(for: $0) },
+            tools: { DumpToolFinder.installed($0) },
+            runner: ProcessDumpRunner()
+        )
+        let model = BackupModel(mode: mode, connections: welcomeModel.store.allConnections, services: services)
+        let controller = BackupWindowController(model: model)
+        backupWindows[mode] = controller
+        show(controller.window)
+        // The connection of the window in front is offered first.
+        if let front = workspaces.first(where: { $0.window?.isMainWindow == true })?.model.connection ?? (workspaces.count == 1 ? workspaces[0].model.connection : nil) {
+            Task { await model.pickConnection(front.id) }
+        }
+    }
+
+    @objc func backupDatabase(_ sender: Any?) { showBackup(.backup) }
+    @objc func restoreDatabase(_ sender: Any?) { showBackup(.restore) }
+
     @objc func showPreferences(_ sender: Any?) {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(appearanceStore: appearanceStore)
