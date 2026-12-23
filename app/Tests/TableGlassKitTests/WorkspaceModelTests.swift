@@ -254,6 +254,41 @@ struct WorkspaceLinkTests {
         #expect(none.link == .failed("This build cannot open connections."))
     }
 
+    @Test("Pinned items come first in their section and are remembered per connection")
+    func pins() async throws {
+        let suite = "tableglass.tests.pins.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let connection = SavedConnection(driver: .postgres)
+        let model = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
+        model.pinDefaults = defaults
+        await model.connect()
+        let customers = sections[0].items[2], view = sections[1].items[0]
+        #expect(!model.isPinned(customers))
+        model.togglePin(customers)
+        model.togglePin(view)
+        #expect(model.visibleSections[0].items.map(\.name) == ["customers", "orders", "order_items"])
+        #expect(model.sections == sections)
+        model.sidebarSearch = "ORDER"
+        #expect(model.visibleSections[0].items.map(\.name) == ["orders", "order_items"])
+        model.sidebarSearch = ""
+
+        // The same connection, opened again, has its pins; another connection has none.
+        let again = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
+        again.pinDefaults = defaults
+        await again.connect()
+        #expect(again.isPinned(customers) && again.isPinned(view))
+        let other = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: FakeConnector(sections: sections))
+        other.pinDefaults = defaults
+        await other.connect()
+        #expect(other.pinnedItemIDs.isEmpty)
+
+        again.togglePin(customers)
+        again.togglePin(view)
+        #expect(again.visibleSections == sections)
+        #expect(defaults.dictionary(forKey: "sidebar.pinnedItems")?.isEmpty == true)
+    }
+
     @Test("Search keeps the items whose name has the text, and drops empty sections")
     func search() async {
         let model = model(FakeConnector(sections: sections))
