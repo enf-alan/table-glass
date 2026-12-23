@@ -310,6 +310,45 @@ struct TableGridView: NSViewRepresentable {
             table.scrollColumnToVisible(next)
         }
 
+        // MARK: Quick Look
+
+        private var quickPopover: NSPopover?
+
+        /// Opens the Quick Look Editor under a cell: the whole value, in a view that suits it.
+        func quickLook(row: Int, tableColumn: Int) {
+            guard let table, row >= 0, row < table.numberOfRows, tableColumn >= 0, tableColumn < table.numberOfColumns,
+                  let index = columnIndex(table.tableColumns[tableColumn])
+            else { return }
+            quickPopover?.close()
+            if !table.selectedRowIndexes.contains(row) {
+                table.selectRowIndexes([row], byExtendingSelection: false)
+                model.selectedRows = table.selectedRowIndexes
+            }
+            focus(tableColumn: tableColumn)
+            let column = model.columns[index]
+            let lock = model.readOnlyReason ?? (model.rowState(row) == .deleted ? "The row is marked for deletion." : nil)
+            let look = QuickLookModel(
+                column: column.name, typeName: column.typeName, rowNumber: row + 1,
+                value: model.displayValue(row: row, column: index), lockReason: lock
+            ) { [weak model] text in
+                model?.setText(text, row: row, column: index)
+            }
+            let popover = NSPopover()
+            popover.behavior = .semitransient
+            popover.contentViewController = NSHostingController(rootView: QuickLookView(
+                model: look, inWindow: false,
+                openInWindow: { [weak popover] in
+                    popover?.close()
+                    QuickLookWindows.show(look)
+                },
+                close: { [weak popover] in popover?.close() }
+            ))
+            table.scrollRowToVisible(row)
+            table.scrollColumnToVisible(tableColumn)
+            popover.show(relativeTo: table.frameOfCell(atColumn: tableColumn, row: row), of: table, preferredEdge: .maxY)
+            quickPopover = popover
+        }
+
         // MARK: Clipboard
 
         func copySelectedCells(as format: GridCopyFormat = .plainText) {
@@ -485,7 +524,8 @@ struct TableGridView: NSViewRepresentable {
             if onCell { focus(tableColumn: table.clickedColumn) }
             let hasRows = row >= 0 || !table.selectedRowIndexes.isEmpty
             let editable = model.isEditable
-            later("Quick Look Editor")
+            add("Quick Look Editor", enabled: onCell) { self.quickLook(row: row, tableColumn: table.clickedColumn) }
+            shortcut("\r")
             let values = NSMenu()
             values.autoenablesItems = false
             if onCell, let index {
@@ -682,6 +722,29 @@ final class GridTableView: NSTableView {
     /// Edit > Paste to Selected Cells (⇧⌘V)
     @objc func pasteToSelectedCells(_ sender: Any?) {
         coordinator?.pasteToSelectedCells()
+    }
+
+    /// ⌘↩ while the grid has the keyboard: the Quick Look Editor of the current cell.
+    /// Asked before the menus, where ⌘↩ is "Run Current Query" for the editor.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.type == .keyDown, modifiers == .command, event.keyCode == 36, window?.firstResponder === self,
+           let coordinator, let row = selectedRowIndexes.first {
+            coordinator.quickLook(row: row, tableColumn: coordinator.focusedTableColumn ?? 0)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// A click with the middle button opens the cell's Quick Look Editor.
+    override func otherMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point), tableColumn = column(at: point)
+        guard event.buttonNumber == 2, row >= 0, tableColumn >= 0, let coordinator else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        coordinator.quickLook(row: row, tableColumn: tableColumn)
     }
 
     /// A click on a cell makes it the current one.
