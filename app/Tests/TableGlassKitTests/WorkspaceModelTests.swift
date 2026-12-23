@@ -177,6 +177,22 @@ private struct FakeConnector: WorkspaceConnector {
     }
 }
 
+@Suite("Status area words")
+struct StatusWordsTests {
+    @Test("The status area and the window title are worded as in the reference app")
+    func words() {
+        #expect(StatusWords.status(tag: "local", server: "PostgreSQL 18.7", name: "Shop", database: "tableglass") == "LOCAL | PostgreSQL 18.7 : Shop : tableglass")
+        #expect(StatusWords.status(tag: "", server: "PostgreSQL 18.7", name: "Shop", database: "tableglass") == "PostgreSQL 18.7 : Shop : tableglass")
+        #expect(StatusWords.status(tag: "development", server: "Redis 8.12.2", name: "Cache", database: "") == "DEVELOPMENT | Redis 8.12.2 : Cache")
+        #expect(StatusWords.status(tag: "testing", server: "MongoDB 8.3.18", name: "Docs", database: "tableglass") == "TESTING | Mongo 8.3.18 : Docs : tableglass")
+        // Before the server has answered there is no version yet.
+        #expect(StatusWords.status(tag: "local", server: "", name: "Shop", database: "tableglass") == "LOCAL | Shop : tableglass")
+        #expect(StatusWords.title(server: "PostgreSQL 18.7", name: "Shop", database: "tableglass") == "Shop : tableglass - PostgreSQL 18.7")
+        #expect(StatusWords.title(server: "Redis 8.12.2", name: "Cache", database: "") == "Cache - Redis 8.12.2")
+        #expect(StatusWords.title(server: "", name: "Shop", database: "tableglass") == "Shop : tableglass")
+    }
+}
+
 @Suite("Item list layout")
 struct SidebarLayoutTests {
     @Test("Views are listed among the tables and procedures among the functions, by name without regard to case")

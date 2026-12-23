@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// The middle of the toolbar: which connection this window is on, in the
@@ -32,31 +33,21 @@ struct StatusAreaView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(style.foreground.color)
-                if !model.connection.tag.isEmpty {
-                    TagPill(name: model.connection.tag, color: tagColor(model.connection.tag) ?? HexColor("8E8E93"))
-                }
             }
             .padding(.horizontal, 12)
-            .frame(width: 340, height: 26)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
             .background(statusColor.opacity(0.22), in: Capsule())
             .overlay(Capsule().strokeBorder(statusColor.opacity(0.55), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .help("\(stateLabel). Click for the connection info.")
-        .uiID("status")
+        .uiID("status", text: text)
     }
 
-    /// "Name : host : database", without the parts the connection does not have.
     /// The state of the link is the dot in front, and the tooltip.
-    private var text: String {
-        let connection = model.activeConnection
-        var parts = [connection.title]
-        if connection.subtitle != connection.title, !connection.subtitle.isEmpty {
-            parts.append(connection.subtitle)
-        }
-        return parts.joined(separator: " : ")
-    }
+    private var text: String { model.statusText }
 
     private var dotColor: Color {
         switch model.link {
@@ -74,6 +65,49 @@ struct StatusAreaView: View {
         case .failed: "Connection failed"
         case .notConnected: "Not connected"
         }
+    }
+}
+
+/// What the status area and the window's title say, worded as in the reference app.
+public enum StatusWords {
+    /// The server as it is named there: "PostgreSQL 18.7", "Mongo 8.3.18".
+    static func server(_ version: String) -> String {
+        version.hasPrefix("MongoDB ") ? "Mongo " + version.dropFirst(8) : version
+    }
+
+    /// "LOCAL | PostgreSQL 18.7 : name : database", without the parts there are none of.
+    public static func status(tag: String, server: String, name: String, database: String) -> String {
+        let parts = [Self.server(server), name, database].filter { !$0.isEmpty }.joined(separator: " : ")
+        return tag.isEmpty ? parts : tag.uppercased() + " | " + parts
+    }
+
+    /// "name : database - PostgreSQL 18.7".
+    public static func title(server: String, name: String, database: String) -> String {
+        let front = [name, database].filter { !$0.isEmpty }.joined(separator: " : ")
+        return server.isEmpty ? front : front + " - " + Self.server(server)
+    }
+}
+
+extension WorkspaceModel {
+    /// The database the workspace is on, as the status area names it: none on Redis and Valkey (the reference
+    /// app shows none there), the file's name on SQLite.
+    var statusDatabase: String {
+        let connection = activeConnection
+        switch connection.driver {
+        case .redis, .valkey: return ""
+        case .sqlite: return (connection.filePath as NSString).lastPathComponent
+        case .mongodb where connection.database.isEmpty:
+            return URL(string: connection.url).map { $0.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) } ?? ""
+        default: return connection.database
+        }
+    }
+
+    public var statusText: String {
+        StatusWords.status(tag: connection.tag, server: serverVersion, name: connection.title, database: statusDatabase)
+    }
+
+    public var windowTitle: String {
+        StatusWords.title(server: serverVersion, name: connection.title, database: statusDatabase)
     }
 }
 

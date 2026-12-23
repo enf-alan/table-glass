@@ -27,7 +27,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             backing: .buffered,
             defer: false
         )
-        window.title = model.connection.title
+        window.title = model.windowTitle
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
         window.prepareForGlass()
@@ -109,7 +109,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     private func followTitle() {
         withObservationTracking {
-            window?.title = model.connection.title
+            window?.title = model.windowTitle
         } onChange: { [weak self] in
             Task { @MainActor in self?.followTitle() }
         }
@@ -131,6 +131,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         static let panels = NSToolbarItem.Identifier("panels")
         static let notifications = NSToolbarItem.Identifier("notifications")
         static let user = NSToolbarItem.Identifier("user")
+    }
+
+    private var statusWidthConstraint: NSLayoutConstraint?
+    private var statusResizeObserver: NSObjectProtocol?
+    /// What is left of the toolbar beside the other items, between 240 and 720 points.
+    private var statusWidth: CGFloat {
+        min(720, max(240, (window?.frame.width ?? 1100) - 722))
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -184,7 +191,18 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 tagColor: { [weak self] name in self?.tagColor(name) },
                 showInfo: { [weak self] in self?.showConnectionInfo(nil) }
             ))
-            host.frame.size = host.fittingSize
+            // As wide as the window leaves room for, so the whole text shows where it can.
+            host.translatesAutoresizingMaskIntoConstraints = false
+            let width = host.widthAnchor.constraint(equalToConstant: statusWidth)
+            NSLayoutConstraint.activate([width, host.heightAnchor.constraint(equalToConstant: 26)])
+            statusWidthConstraint = width
+            if statusResizeObserver == nil {
+                statusResizeObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didResizeNotification, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.statusWidthConstraint?.constant = self?.statusWidth ?? 340 }
+                }
+            }
             item.view = host
             item.visibilityPriority = .high
             return item
