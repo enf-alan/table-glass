@@ -549,6 +549,55 @@ struct TableGridEditTests {
         #expect(model.selectedRows == [5, 6])
     }
 
+    @Test("Copy Selected Cells takes the current column of the selected rows")
+    func copyCells() async throws {
+        let (model, _) = await grid()
+        model.selectedRows = [0, 1]
+        #expect(try model.selectedCellsText() == nil)
+        model.focusedColumn = 1
+        #expect(try model.selectedCellsText() == "row 1\nrow 2")
+        #expect(try model.selectedCellsText(as: .insert) == "INSERT;\nINSERT;")
+        model.focusedColumn = 2
+        #expect(try model.selectedCellsText() == "\nNULL")
+    }
+
+    @Test("Paste adds the clipboard's lines as new rows")
+    func pasteRows() async {
+        let (model, _) = await grid()
+        model.pasteRows("DEFAULT\tpasted\tNULL\r\n9\tshort\n\n")
+        #expect(model.insertedRows.count == 2)
+        #expect(model.insertedRows[0] == [nil, .text("pasted"), .null])
+        #expect(model.insertedRows[1] == [.number("9"), .text("short"), nil])
+        #expect(model.selectedRows == [5, 6])
+        model.pasteRows("1\t2\t3\t4")
+        #expect(model.insertedRows.count == 2)
+        #expect(model.editProblem == "Nothing was pasted: a line of the clipboard has 4 values, and the table shows 3 columns.")
+        model.pasteRows("\n")
+        #expect(model.editProblem == "The clipboard holds no text to paste.")
+    }
+
+    @Test("Paste to Selected Cells fills from the current cell and says what did not fit")
+    func pasteCells() async {
+        let (model, _) = await grid()
+        model.selectedRows = [0, 1, 2]
+        model.pasteToSelectedCells("x")
+        #expect(model.editProblem?.hasPrefix("Click a cell first") == true)
+        model.focusedColumn = 1
+        model.pasteToSelectedCells("x")
+        #expect((0...2).map { model.displayValue(row: $0, column: 1) } == [.text("x"), .text("x"), .text("x")])
+        #expect(model.editProblem == nil)
+        model.selectedRows = [0, 1]
+        model.pasteToSelectedCells("a\tNULL\tover\nb\tn\nc\tz")
+        #expect(model.displayValue(row: 0, column: 1) == .text("a"))
+        #expect(model.displayValue(row: 0, column: 2) == .null)
+        #expect(model.displayValue(row: 1, column: 2) == .text("n"))
+        #expect(model.displayValue(row: 2, column: 1) == .text("x"))
+        #expect(model.editProblem == "Pasted 4 cells. Skipped: 1 line of the clipboard had no selected row; 1 value in a line had no column to the right.")
+        model.selectedRows = [0, 1, 2]
+        model.pasteToSelectedCells("p\nq")
+        #expect(model.editProblem == "Pasted 2 cells. Skipped: 1 selected row got nothing, the clipboard has only 2 lines.")
+    }
+
     @Test("Deleting marks rows of the table and removes rows that are new")
     func delete() async {
         let (model, table) = await grid()

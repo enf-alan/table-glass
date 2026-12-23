@@ -263,7 +263,84 @@ struct TableGridView: NSViewRepresentable {
                 : NSAttributedString(string: text, attributes: [.foregroundColor: cell.textField?.textColor ?? foreground])
             // A changed cell is tinted until Commit or Discard.
             cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? NSColor.systemYellow.withAlphaComponent(0.30).cgColor : nil
+            frame(cell, current: tableView.selectedRowIndexes.contains(row) && index == model.currentColumn)
             return cell
+        }
+
+        // MARK: The current cell
+
+        /// The current cell of each selected row has a thin frame in the accent colour.
+        private func frame(_ cell: GridCellView, current: Bool) {
+            cell.layer?.borderWidth = current ? 1.5 : 0
+            cell.layer?.borderColor = current ? NSColor(parent.style.accent.color).cgColor : nil
+            cell.layer?.cornerRadius = current ? 3 : 0
+        }
+
+        /// Draws the frames again after the selection or the current column changed.
+        func refreshFocus() {
+            guard let table else { return }
+            let current = model.currentColumn
+            table.enumerateAvailableRowViews { rowView, row in
+                let selected = table.selectedRowIndexes.contains(row)
+                for tableColumn in 0..<table.numberOfColumns {
+                    guard let cell = rowView.view(atColumn: tableColumn) as? GridCellView else { continue }
+                    self.frame(cell, current: selected && self.columnIndex(table.tableColumns[tableColumn]) == current)
+                }
+            }
+        }
+
+        /// Makes the cell's column the current one.
+        func focus(tableColumn: Int) {
+            guard let table, tableColumn >= 0, tableColumn < table.numberOfColumns else { return }
+            model.focusedColumn = columnIndex(table.tableColumns[tableColumn])
+            refreshFocus()
+        }
+
+        /// The current column's place in the table, if it is shown.
+        var focusedTableColumn: Int? {
+            guard let table, let current = model.currentColumn else { return nil }
+            return table.tableColumns.firstIndex { columnIndex($0) == current }
+        }
+
+        /// ← and → move the current cell along the row.
+        func moveFocus(by step: Int) {
+            guard let table, table.numberOfColumns > 0 else { return }
+            let next = min(max((focusedTableColumn ?? (step > 0 ? -1 : table.numberOfColumns)) + step, 0), table.numberOfColumns - 1)
+            focus(tableColumn: next)
+            table.scrollColumnToVisible(next)
+        }
+
+        // MARK: Clipboard
+
+        func copySelectedCells(as format: GridCopyFormat = .plainText) {
+            do {
+                if let text = try model.selectedCellsText(as: format) {
+                    parent.copy(text)
+                } else {
+                    model.editProblem = "Click a cell first: its column in the selected rows is what gets copied."
+                }
+            } catch {
+                model.editProblem = error.localizedDescription
+            }
+        }
+
+        private var clipboard: String? { NSPasteboard.general.string(forType: .string) }
+
+        func pasteRows() {
+            guard let text = clipboard, !text.isEmpty else {
+                model.editProblem = "The clipboard holds no text to paste."
+                return
+            }
+            model.pasteRows(text)
+            if let table, let last = model.selectedRows.last, last < table.numberOfRows { table.scrollRowToVisible(last) }
+        }
+
+        func pasteToSelectedCells() {
+            guard let text = clipboard, !text.isEmpty else {
+                model.editProblem = "The clipboard holds no text to paste."
+                return
+            }
+            model.pasteToSelectedCells(text)
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -278,6 +355,7 @@ struct TableGridView: NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !isSyncingSelection, let table else { return }
             model.selectedRows = table.selectedRowIndexes
+            refreshFocus()
         }
 
         func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
@@ -403,6 +481,8 @@ struct TableGridView: NSViewRepresentable {
                 menu.addItem(item)
             }
             let onCell = row >= 0 && index != nil
+            // The cell under the pointer becomes the current one, as with a click.
+            if onCell { focus(tableColumn: table.clickedColumn) }
             let hasRows = row >= 0 || !table.selectedRowIndexes.isEmpty
             let editable = model.isEditable
             later("Quick Look Editor")
@@ -422,8 +502,13 @@ struct TableGridView: NSViewRepresentable {
             add("Refresh") { self.parent.run { await $0.reload() } }
             shortcut("r", [.command, .option])
             menu.addItem(.separator())
-            later("Paste", key: "v")
-            later("Paste to Selected Cells", key: "v", [.command, .shift])
+            add("Paste", enabled: editable) { self.pasteRows() }
+            shortcut("v")
+            add("Paste to Selected Cells", enabled: editable && onCell) {
+                self.selectClickedRow()
+                self.pasteToSelectedCells()
+            }
+            shortcut("v", [.command, .shift])
             add("Add Row", enabled: editable) { self.model.addRow() }
             shortcut("i")
             add("Duplicate", enabled: editable && hasRows) {
@@ -459,8 +544,15 @@ struct TableGridView: NSViewRepresentable {
                     self.model.editProblem = error.localizedDescription
                 }
             }, enabled: hasRows)
-            later("Copy Selected Cells", key: "c", [.command, .shift])
-            submenu("Copy Selected Cells As", formats(nil), enabled: false)
+            add("Copy Selected Cells", enabled: onCell) {
+                self.selectClickedRow()
+                self.copySelectedCells()
+            }
+            shortcut("c", [.command, .shift])
+            submenu("Copy Selected Cells As", formats { format in
+                self.selectClickedRow()
+                self.copySelectedCells(as: format)
+            }, enabled: onCell)
             if let index {
                 let name = model.columns[index].name
                 add("Copy All Column Values") {
@@ -577,6 +669,30 @@ final class GridTableView: NSTableView {
         coordinator?.copyRows(sender)
     }
 
+    /// Edit > Copy Selected Cells (⇧⌘C)
+    @objc func copySelectedCells(_ sender: Any?) {
+        coordinator?.copySelectedCells()
+    }
+
+    /// Edit > Paste (⌘V): the clipboard's lines as new rows.
+    @objc func paste(_ sender: Any?) {
+        coordinator?.pasteRows()
+    }
+
+    /// Edit > Paste to Selected Cells (⇧⌘V)
+    @objc func pasteToSelectedCells(_ sender: Any?) {
+        coordinator?.pasteToSelectedCells()
+    }
+
+    /// A click on a cell makes it the current one.
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let tableColumn = column(at: point)
+        if row(at: point) >= 0, tableColumn >= 0 { coordinator?.focus(tableColumn: tableColumn) }
+        super.mouseDown(with: event)
+        coordinator?.refreshFocus()
+    }
+
     override func cancelOperation(_ sender: Any?) {
         deselectAll(sender)
     }
@@ -604,7 +720,11 @@ final class GridTableView: NSTableView {
                 return
             }
             if event.keyCode == 36, let row = selectedRowIndexes.first, numberOfColumns > 0 {
-                coordinator.beginEdit(row: row, tableColumn: max(0, selectedColumn))
+                coordinator.beginEdit(row: row, tableColumn: coordinator.focusedTableColumn ?? 0)
+                return
+            }
+            if event.keyCode == 123 || event.keyCode == 124 {
+                coordinator.moveFocus(by: event.keyCode == 124 ? 1 : -1)
                 return
             }
         }
@@ -628,6 +748,18 @@ final class GridTableView: NSTableView {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(copy(_:)) {
             return !selectedRowIndexes.isEmpty
+        }
+        if let model = coordinator?.parent.model {
+            switch item.action {
+            case #selector(copySelectedCells(_:)):
+                return !selectedRowIndexes.isEmpty && model.currentColumn != nil
+            case #selector(paste(_:)):
+                return model.isEditable
+            case #selector(pasteToSelectedCells(_:)):
+                return model.isEditable && !selectedRowIndexes.isEmpty && model.currentColumn != nil
+            default:
+                break
+            }
         }
         return super.validateUserInterfaceItem(item)
     }
