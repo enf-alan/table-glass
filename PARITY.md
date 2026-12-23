@@ -31,6 +31,17 @@ The list was made by reading only. TablePlus was not started and no database was
 
 So the list says what exists and where it is. How a function behaves in detail is settled when its row is compared in both apps, which is what `done` asks for.
 
+## Compared with the running app
+
+From the parity pass on, rows are also compared with TablePlus running on this Mac. TablePlus opens only the local test databases, from a connection URL, so nothing is saved in it and its own connections are not opened. Its menus and windows are read through the accessibility interface of macOS; a control is pressed only inside the test window.
+
+Compared so far:
+
+- **Menu bar** (2026-12-23, with a PostgreSQL table open in both apps): every menu, item, separator and key of TablePlus 27.5.0 against TableGlass. After the fixes of that day the two agree except for: "Register license..." and "Check for Updates..." (left out), "Schedule Task History…", "Run Custom Script" and "Manage Plugins..." (plugin system and scheduled tasks, left out or open), "Enable SSH & Bash Script Log" (MENU-104, open), "Private message..." (left out), the Theme menu (own styles by design), and the items macOS adds for window tabs ("Show Tab Bar", "Show All Tabs", "Merge All Windows", "Move Tab to New Window", "Show Next Tab", "Show Previous Tab"), because a TablePlus workspace is a macOS window tab and a TableGlass workspace is a window.
+- Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
+
+A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
+
 ## Areas
 
 | Prefix | Area | Rows |
@@ -168,7 +179,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-71 | Open the connection picker | Menu "Connection > Open a Connection..." ⇧⌘K | all | open |
 | MENU-72 | Run the statement under the caret (or the selection) | Menu "Connection > Run Current Query" ⌘↩ | all | open |
 | MENU-73 | Run every statement in the editor | Menu "Connection > Run All Queries" ⇧⌘↩ | all | open |
-| MENU-74 | Choose the text encoding used to show data (list of encodings ?) | Menu "Connection > View Using Encoding" | ? | open |
+| MENU-74 | Choose the text encoding used to show data. The list depends on the engine: 25 MySQL character sets from "utf8mb4 - UTF8 Full Unicode" to "big5 - Big5 Traditional Chinese"; on PostgreSQL "Default", "UTF8 - all" and 31 client encodings from "EUC_TW - Traditional Chinese, Taiwanese" to "WIN1250 - Central European" (lists on SQLite, Redis, Mongo ?) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open (the lists are shown, dimmed; choosing one is not built) |
 | MENU-75 | Reload the whole workspace (item list and open tab) | Menu "Connection > Reload Workspace" ⌘R | all | open |
 | MENU-76 | Reload only the content of the current tab | Menu "Connection > Reload Current Tab" ⌥⌘R | all | open |
 | MENU-77 | Drop the connection and connect again | Menu "Connection > Reconnect" ⇧⌘R | all | open |
@@ -201,8 +212,8 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-94 | Select the next tab | Menu "Navigate > Select Next Tab" ⌘] | all | open |
 | MENU-95 | Select the previous tab | Menu "Navigate > Select Previous Tab" ⌘[ | all | open |
 | MENU-96 | Select tab number 1 to 9 | Menu "Navigate > Select Tab at Index > Tab 1" to "Tab 9", ⌘1 to ⌘9 | all | open |
-| MENU-97 | Go to the next open workspace | Menu "Navigate > Select Next Workspace" ⇧⌘] | all | open |
-| MENU-98 | Go to the previous open workspace | Menu "Navigate > Select Previous Workspace" ⇧⌘[ | all | open |
+| MENU-97 | Go to the next open workspace | Menu "Navigate > Select Next Workspace" ⇧⌘] (the menu writes it ⇧⌘}) | all | open |
+| MENU-98 | Go to the previous open workspace | Menu "Navigate > Select Previous Workspace" ⇧⌘[ (the menu writes it ⇧⌘{) | all | open |
 | MENU-99 | Split the content area and show a second pane on the right | Menu "Navigate > Split Pane Right" ⇧⌘D | all | open |
 
 ### Window and Help menus
@@ -215,7 +226,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-103 | Open the list of changes of each version | Menu "Help > Changelogs" | all | open |
 | MENU-104 | Turn the log of SSH and bash script activity on or off | Menu "Help > Enable SSH & Bash Script Log" | all | open |
 | MENU-105 | Send a private message to the vendor | Menu "Help > Private message..." | all | left out (feedback window) |
-| MENU-106 | Open the public issue tracker in the browser | Menu "Help > Report bug & feedback" ⌘? | all | open |
+| MENU-106 | Open the public issue tracker in the browser | Menu "Help > Report bug & feedback" (no key in the running app) | all | open |
 
 ## Welcome window and connection list (WEL)
 
@@ -567,7 +578,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-91 | Disconnect and close the workspace | ⌥⌘.; menu "Connection > Disconnect"; connection info popover "Disconnect" | all | open |
 | WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open |
 | WORK-93 | Keep an idle connection open by pinging the server every 30 seconds (setting) | Automatic; see PREF | all | open |
-| WORK-94 | Choose the text encoding used to show data (list ?) | Menu "Connection > View Using Encoding" | ? | open |
+| WORK-94 | Choose the text encoding used to show data (the lists: see MENU-74) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open |
 
 ### Notifications and other windows
 
@@ -1874,7 +1885,7 @@ Every `?` in the tables above, grouped by the question behind it. One answer oft
 | MENU-14 | The docs say ⌘N shows the connection list and that a connection opened from it gets its own window. Whether that list is the welcome window or the picker sheet is not confirmed. | Choose File > New Workspace in TablePlus with one workspace open and with none. |
 | WORK-100 | The SQL Viewer window has a path bar and an editor area in its nib. Whether the text can be edited and saved, and whether it can run queries, is not confirmed. | Open a .sql file with File > New SQL Viewer and try to edit, save and run. |
 | MENU-21 | File > Close has no key in the nib, while ⌘W belongs to Navigate > Close Tab. What ⌘W does on the last tab and in windows without tabs is not confirmed. | Press ⌘W on the last tab of a workspace, in the welcome window and in the Settings window. |
-| MENU-74, WORK-94 | The nib holds only one sample entry ("UTF-8") for the "View Using Encoding" submenu. The real list is built at run time and was not readable. | Open Connection > View Using Encoding on a MySQL and a PostgreSQL connection and copy the list. |
+| MENU-74, WORK-94 | The lists for MySQL and PostgreSQL were read from the running app. Not read yet: the lists on SQLite, Redis and MongoDB, whether the items are enabled, and what choosing one does. | Open Connection > View Using Encoding on each of those connections with TablePlus in front, and choose an encoding on a test database. |
 | MENU-79, THEME-05 | The built-in theme entries and the "More themes" submenu are filled at run time. The bundle holds five theme files (Silver Dark, Jade Dark, Polaris Dark, Sunset Dark, Sunset Light) and the strings name Auto, Light and Dark; the exact order and grouping in the menu is not confirmed. | Open the Theme menu in TablePlus and copy it. |
 | WEL-02 | How a user brings the welcome window back while a workspace is open is not confirmed (the workspace nib has a "show welcome screen" action, but its control is not identifiable). | In TablePlus, with a workspace open and the welcome window closed, try the Dock icon, the Window menu and the toolbar. |
 | WEL-08 | Keyboard use of the connection list (Return to connect, Delete to delete, arrow keys) is not described in the docs and is not in the nib. | Select a connection in the welcome window and press Return, Delete and Space. |

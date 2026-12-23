@@ -295,7 +295,13 @@ extension MainMenu {
         }
         // A letter with Shift is written as a capital (see `add`).
         let shifted = shortcut.flags.contains(.shift) && shortcut.key.count == 1 && shortcut.key.first?.isLetter == true
-        item.keyEquivalent = shifted ? shortcut.key.uppercased() : shortcut.key
+        // A bracket with Shift is written as the brace on the same key: the menu then reads ⇧⌘} as in the reference app.
+        let braces = ["]": "}", "[": "{"]
+        if shortcut.flags.contains(.shift), let brace = braces[shortcut.key] {
+            item.keyEquivalent = brace
+        } else {
+            item.keyEquivalent = shifted ? shortcut.key.uppercased() : shortcut.key
+        }
         item.keyEquivalentModifierMask = shortcut.flags
     }
 
@@ -313,7 +319,7 @@ extension MainMenu {
         let changeable = Set(KeyAction.allCases.map(\.selector))
         var out: [(title: String, shortcut: Shortcut)] = [("New SQL Query", Shortcut("e"))]
         walk(menu) { item in
-            guard !item.keyEquivalent.isEmpty, item.action.map({ !changeable.contains($0) }) ?? false else { return }
+            guard !item.keyEquivalent.isEmpty, item.keyEquivalent != " ", item.action.map({ !changeable.contains($0) }) ?? false else { return }
             var flags = item.keyEquivalentModifierMask
             if item.keyEquivalent.count == 1, item.keyEquivalent.first?.isUppercase == true { flags.insert(.shift) }
             out.append((item.title, Shortcut(item.keyEquivalent, flags)))

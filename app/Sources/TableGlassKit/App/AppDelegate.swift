@@ -263,7 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func stepWorkspace(by offset: Int) {
         guard workspaces.count > 1 else { return }
-        let front = workspaces.firstIndex { $0.window?.isKeyWindow == true } ?? 0
+        // The workspace in front: the key window, or (in the background, where no window is key) the first in window order.
+        let order = NSApp.orderedWindows
+        let front = workspaces.firstIndex { $0.window?.isKeyWindow == true }
+            ?? order.lazy.compactMap { window in self.workspaces.firstIndex { $0.window === window } }.first ?? 0
         show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
     }
 
