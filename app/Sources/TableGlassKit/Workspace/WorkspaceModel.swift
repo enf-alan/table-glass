@@ -311,6 +311,10 @@ public final class WorkspaceModel {
                 await grid.reload()
             }
         }
+        wizard.confirm = { [weak self, weak wizard] statements in
+            guard let self else { return false }
+            return await self.confirmSending(statements, hide: { self.csvImport = nil }, show: { self.csvImport = wizard })
+        }
         csvImport = wizard
     }
 

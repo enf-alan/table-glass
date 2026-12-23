@@ -71,6 +71,8 @@ public final class CSVImportModel {
     @ObservationIgnored private let schemas: [String: String?]
     @ObservationIgnored private var data = Data()
     @ObservationIgnored private var cancelled = false
+    /// Safe mode's question before anything is sent, with the first statements of the import.
+    @ObservationIgnored var confirm: ([String]) async -> Bool = { _ in true }
     /// Called with the table's name once rows went in.
     @ObservationIgnored var onImported: (String) async -> Void = { _ in }
 
@@ -245,12 +247,24 @@ public final class CSVImportModel {
         let places = targets.enumerated().compactMap { index, target in target.map { (index, $0) } }
         if firstLineIsHeader { _ = reader.next() }
         var line = firstLineIsHeader ? 1 : 0
+        func inserts(_ rows: [[CSVField]]) -> [GridEdit] {
+            rows.map { row in
+                GridEdit.insert(values: places.map { index, column in GridCell(column, Self.value(index < row.count ? row[index] : nil)) })
+            }
+        }
+        // Safe mode is asked with the first statements; the rest are of the same kind.
+        var ahead = reader
+        let sample = GridEditSet(keyIsPrimary: true, edits: inserts(ahead.rows(limit: 3)))
+        var statements = (try? browser.previewEdits(table: name, schema: schema, edits: sample)) ?? []
+        if ahead.next() != nil { statements.append("-- and the other rows of \(file.lastPathComponent)") }
+        guard await confirm(statements) else {
+            problem = "Nothing was imported: the import was not confirmed."
+            return
+        }
         while !cancelled {
             let rows = reader.rows(limit: Self.batchSize)
             if rows.isEmpty { break }
-            let edits = rows.map { row in
-                GridEdit.insert(values: places.map { index, column in GridCell(column, Self.value(index < row.count ? row[index] : nil)) })
-            }
+            let edits = inserts(rows)
             do {
                 try await browser.applyEdits(table: name, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: edits))
             } catch {
