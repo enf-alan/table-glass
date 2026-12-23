@@ -70,7 +70,21 @@ final class DebugDriver: NSObject {
         self.timer = timer
     }
 
+    /// Keeps the app's windows under the desktop picture, so that driving the app never covers
+    /// what the person at the Mac is doing: nothing of it shows, and it can still be photographed.
+    /// Sheets, popovers and menus go there too. `-debug.onscreen YES` leaves the windows in view.
+    private let hidesWindows = !UserDefaults.standard.bool(forKey: "debug.onscreen")
+    static let hiddenLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+
+    private func hideWindows() {
+        guard hidesWindows else { return }
+        for window in NSApp.windows where window.isVisible && window.level != Self.hiddenLevel {
+            window.level = Self.hiddenLevel
+        }
+    }
+
     private func poll() {
+        hideWindows()
         if let menu = openMenu {
             openMenu = nil
             menuOpened(menu)
@@ -108,6 +122,11 @@ final class DebugDriver: NSObject {
         swap(NSWindow.self, #selector(getter: NSWindow.isKeyWindow), #selector(NSWindow.debugDriver_isKeyWindow))
         swap(NSApplication.self, #selector(getter: NSApplication.keyWindow), #selector(NSApplication.debugDriver_keyWindow))
         swap(NSApplication.self, #selector(getter: NSApplication.isActive), #selector(NSApplication.debugDriver_isActive))
+        // Copy and paste use a clipboard of the driver's own, so the person's clipboard is left alone.
+        if let a = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general)),
+           let b = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.debugDriver_general)) {
+            method_exchangeImplementations(a, b)
+        }
         // A sheet takes the keyboard from its window, and in the background AppKit does not
         // hand it back when the sheet closes, as it does for a person. The driver does it then.
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: nil) { note in
@@ -194,6 +213,9 @@ final class DebugDriver: NSObject {
             return try toolbar(target, pick: command["item"] as? String ?? "")
         case "scroll":
             return try scroll(try find(target, index: index), lines: command["count"] as? Int ?? 5)
+        case "pasteboard":
+            // What the app last copied. Under the driver the app copies to a clipboard of its own.
+            return NSPasteboard.general.string(forType: .string) ?? ""
         case "value":
             return try value(of: try find(target, index: index))
         case "menu":
@@ -274,7 +296,7 @@ final class DebugDriver: NSObject {
         case "alert":
             return try answerAlert(target)
         default:
-            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, menu, grid, cell, header, close or alert")
+            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, pasteboard, menu, grid, cell, header, close or alert")
         }
     }
 
@@ -619,6 +641,23 @@ final class DebugDriver: NSObject {
     private var pendingMenuPath: [String] = []
     private var lastMenuResult = ""
 
+    private static func listing(_ menu: NSMenu, _ path: String) -> [String] {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        var lines: [String] = []
+        for item in menu.items {
+            if item.isSeparatorItem { lines.append(path + "---"); continue }
+            var key = ""
+            if !item.keyEquivalent.isEmpty {
+                let flags = item.keyEquivalentModifierMask
+                key = (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "") + (flags.contains(.shift) ? "⇧" : "")
+                    + (flags.contains(.command) ? "⌘" : "") + item.keyEquivalent.uppercased()
+            }
+            lines.append("\(path)\(item.title)\t\(key)\t\(item.isEnabled ? "on" : "off")")
+            if let sub = item.submenu { lines += listing(sub, path + item.title + " > ") }
+        }
+        return lines
+    }
+
     /// A menu opened. While it is open the app handles nothing else, so the wanted
     /// item is picked right here: the menu is closed and the item's action is run.
     private func menuOpened(_ menu: NSMenu?) {
@@ -635,6 +674,12 @@ final class DebugDriver: NSObject {
         for (position, title) in path.enumerated() {
             current.update()
             guard let index = current.items.firstIndex(where: { $0.title == title }) else {
+                if title == "?" {
+                    // "?" lists the menu as it is: separators, shortcuts, greyed items, submenus.
+                    lastMenuResult = Self.listing(current, "").joined(separator: "\n")
+                    current.cancelTrackingWithoutAnimation()
+                    return
+                }
                 lastMenuResult = "no item \"\(title)\"; the menu has: \(current.items.map(\.title).filter { !$0.isEmpty })"
                 menu.cancelTracking()
                 return
@@ -798,6 +843,11 @@ extension NSWindow {
         // The two methods are exchanged, so this call runs AppKit's own.
         DebugDriver.keyWindow == nil ? debugDriver_isKeyWindow() : DebugDriver.keyWindow === self
     }
+}
+
+extension NSPasteboard {
+    private nonisolated(unsafe) static let debugDriver_own = NSPasteboard(name: NSPasteboard.Name("TableGlassDebugDriver"))
+    @objc fileprivate class var debugDriver_general: NSPasteboard { debugDriver_own }
 }
 
 extension NSApplication {

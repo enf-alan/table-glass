@@ -27,6 +27,8 @@ final class StripeView: NSView {
     }
 }
 
+let hiddenLayer = Int(CGWindowLevelForKey(.desktopWindow)) - 1
+
 struct Failure: Error, CustomStringConvertible { let description: String }
 
 /// The app's windows: the main one first (the largest), then any sheet or dialog on it.
@@ -37,9 +39,10 @@ func findWindows(of appName: String) async throws -> [SCWindow] {
     var last: [CGRect] = []
     var stable = 0
     for _ in 0..<48 {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let windows = content.windows.filter {
-            $0.owningApplication?.applicationName == appName && $0.windowLayer == 0 && $0.frame.width > 100
+            // Layer 0, or under the desktop picture, where the driver keeps the windows out of sight.
+            $0.owningApplication?.applicationName == appName && ($0.windowLayer == 0 || $0.windowLayer == hiddenLayer) && $0.frame.width > 100
         }.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
         let frames = windows.map(\.frame)
         if !frames.isEmpty && frames == last {
@@ -80,14 +83,14 @@ func run() async throws {
         window.order(.below, relativeTo: Int(target.windowID))
         backdrop = window
         try await Task.sleep(for: .milliseconds(700))
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let b = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
             throw Failure(description: "the backdrop window did not appear")
         }
         included.append(b)
     }
 
-    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     guard let display = content.displays.first(where: { $0.frame.intersects(target.frame) }) else {
         throw Failure(description: "the window is not on any display")
     }

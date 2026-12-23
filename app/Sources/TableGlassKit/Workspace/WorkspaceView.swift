@@ -722,53 +722,66 @@ struct ItemMenu: View {
     let model: WorkspaceModel
     let item: SidebarItem
 
+    /// A function TablePlus has here that is not built yet: in its place, greyed out.
+    private func later(_ title: String) -> some View {
+        Button(title) {}.disabled(true)
+    }
+
     var body: some View {
+        let manages = model.managesItems && item.hasRows
         Button("Open in new tab") { model.openItem(item, inNewTab: true) }
-        if item.hasRows, model.backendEditsStructure {
-            Button("Open structure") { model.openStructure(of: item) }
+        Button("Open structure") { model.openStructure(of: item) }
+            .disabled(!(item.hasRows && model.backendEditsStructure))
+        if item.kind == .view, model.hasDefinition(item) {
+            Button("Edit Definition") { model.openDefinition(of: item) }
         }
+        Divider()
+        later("Item overview")
+        later("Show Diagram")
+        Divider()
         Button("Copy name") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.name, forType: .string)
         }
-        if item.kind == .view, model.hasDefinition(item) {
-            Button("Edit Definition") { model.openDefinition(of: item) }
+        Divider()
+        later("Pin to top")
+        Divider()
+        Menu("Export") {
+            later("Export Tables...")
+            later("Export this Table with Column Selection...")
         }
-        if model.canCreateTable {
+        Menu("Import") {
+            later("From CSV...")
+            later("From JSON...")
             Divider()
-            Menu("New") {
-                Button("Table") { model.newTable() }
-                ForEach(model.newItemGroups, id: \.self) { group in
-                    Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
-                }
-            }
+            later("From SQL Dump...")
         }
-        if !item.hasRows, model.hasDefinition(item) {
-            Divider()
-            Menu("Copy Script As") {
-                Button("Creation") { Task { await model.copyCreation(of: item) } }
-            }
-        }
-        if model.managesItems, item.hasRows {
-            Divider()
-            Menu("Copy Script As") {
-                if model.hasDefinition(item) {
-                    Button("Creation") { Task { await model.copyCreation(of: item) } }
-                }
-                Button("Drop") { model.copyScript(.drop, for: item) }
-                if item.kind == .table {
-                    Button("Truncate") { model.copyScript(.truncate, for: item) }
-                }
-                Button("Select top 100") { model.copyScript(.selectTop100, for: item) }
-            }
-            if item.kind == .table {
-                Button("Clone...") { model.ask(.clone, for: item) }
+        Divider()
+        Menu("New") {
+            Button("Table") { model.newTable() }.disabled(!model.canCreateTable)
+            ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
+                Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
             }
             Divider()
-            if item.kind == .table {
-                Button("Truncate...") { model.ask(.truncate, for: item) }
-            }
-            Button("Delete...") { model.ask(.delete, for: item) }
+            later("New Group")
         }
+        Menu("Copy Script As") {
+            Button("Creation") { Task { await model.copyCreation(of: item) } }
+                .disabled(!model.hasDefinition(item))
+            Button("Drop") { model.copyScript(.drop, for: item) }.disabled(!manages)
+            Button("Truncate") { model.copyScript(.truncate, for: item) }.disabled(!(manages && item.kind == .table))
+            Divider()
+            Button("Select top 100") { model.copyScript(.selectTop100, for: item) }.disabled(!manages)
+        }
+        Divider()
+        Button("Clone...") { model.ask(.clone, for: item) }.disabled(!(manages && item.kind == .table))
+        Button("Truncate...") { model.ask(.truncate, for: item) }.disabled(!(manages && item.kind == .table))
+        Button("Delete...") { model.ask(.delete, for: item) }.disabled(!manages)
+    }
+
+    /// "New >" in TablePlus's order: views, then functions and procedures, then materialized views.
+    static func newOrder(_ groups: [String]) -> [String] {
+        let order = ["Views", "Functions", "Procedures", "Materialized Views"]
+        return groups.sorted { (order.firstIndex(of: $0) ?? order.count) < (order.firstIndex(of: $1) ?? order.count) }
     }
 }

@@ -385,62 +385,119 @@ struct TableGridView: NSViewRepresentable {
                 target.addItem(item)
             }
             menu.autoenablesItems = false
-            add("Refresh") { self.parent.run { await $0.reload() } }
-            menu.addItem(.separator())
-            if row >= 0, let index {
-                let editable = model.canEdit(row: row, column: index)
-                add("Edit Cell", enabled: editable) { self.beginEdit(row: row, tableColumn: table.clickedColumn) }
-                let values = NSMenu()
-                values.autoenablesItems = false
-                add("NULL", to: values, enabled: editable) { self.model.setValue(.null, row: row, column: index) }
-                add("Empty", to: values, enabled: editable) { self.model.setValue(.text(""), row: row, column: index) }
-                add("Default", to: values, enabled: editable && self.model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
-                let item = NSMenuItem(title: "Set Value", action: nil, keyEquivalent: "")
-                item.submenu = values
-                menu.addItem(item)
-                menu.addItem(.separator())
+            /// A function TablePlus has here that is not built yet: in its place, greyed out.
+            func later(_ title: String, to target: NSMenu = menu, key: String = "", _ modifiers: NSEvent.ModifierFlags = .command) {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: key)
+                item.keyEquivalentModifierMask = modifiers
+                item.isEnabled = false
+                target.addItem(item)
             }
+            func shortcut(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) {
+                menu.items.last?.keyEquivalent = key
+                menu.items.last?.keyEquivalentModifierMask = modifiers
+            }
+            func submenu(_ title: String, _ items: NSMenu, enabled: Bool = true) {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = items
+                item.isEnabled = enabled
+                menu.addItem(item)
+            }
+            let onCell = row >= 0 && index != nil
             let hasRows = row >= 0 || !table.selectedRowIndexes.isEmpty
+            let editable = model.isEditable
+            later("Quick Look Editor")
+            let values = NSMenu()
+            values.autoenablesItems = false
+            if onCell, let index {
+                let canSet = model.canEdit(row: row, column: index)
+                add("EMPTY", to: values, enabled: canSet) { self.model.setValue(.text(""), row: row, column: index) }
+                values.addItem(.separator())
+                add("NULL", to: values, enabled: canSet) { self.model.setValue(.null, row: row, column: index) }
+                add("DEFAULT", to: values, enabled: canSet && self.model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
+                values.addItem(.separator())
+                later("Add a file...", to: values)
+            }
+            submenu("Set Value", values, enabled: onCell)
+            menu.addItem(.separator())
+            add("Refresh") { self.parent.run { await $0.reload() } }
+            shortcut("r", [.command, .option])
+            menu.addItem(.separator())
+            later("Paste", key: "v")
+            later("Paste to Selected Cells", key: "v", [.command, .shift])
+            add("Add Row", enabled: editable) { self.model.addRow() }
+            shortcut("i")
+            add("Duplicate", enabled: editable && hasRows) {
+                self.selectClickedRow()
+                self.model.duplicateSelectedRows()
+            }
+            shortcut("d")
+            menu.addItem(.separator())
             add("Copy Rows", enabled: hasRows) {
                 self.selectClickedRow()
                 self.copyRows(nil)
             }
-            let forms = NSMenu()
-            forms.autoenablesItems = false
-            for format in GridCopyFormat.allCases {
-                add(format.rawValue, to: forms, enabled: hasRows) {
-                    self.selectClickedRow()
-                    do {
-                        if let text = try self.model.copyText(as: format) { self.parent.copy(text) }
-                    } catch {
-                        self.model.editProblem = error.localizedDescription
+            shortcut("c")
+            /// The formats, grouped as TablePlus groups them.
+            func formats(_ run: ((GridCopyFormat) -> Void)?) -> NSMenu {
+                let forms = NSMenu()
+                forms.autoenablesItems = false
+                for format in GridCopyFormat.allCases {
+                    if [.json, .markdown, .csv, .insert].contains(format) { forms.addItem(.separator()) }
+                    if let run {
+                        add(format.rawValue, to: forms, enabled: hasRows) { run(format) }
+                    } else {
+                        later(format.rawValue, to: forms)
                     }
                 }
+                return forms
             }
-            let formsItem = NSMenuItem(title: "Copy Rows As", action: nil, keyEquivalent: "")
-            formsItem.submenu = forms
-            formsItem.isEnabled = hasRows
-            menu.addItem(formsItem)
+            submenu("Copy Rows As", formats { format in
+                self.selectClickedRow()
+                do {
+                    if let text = try self.model.copyText(as: format) { self.parent.copy(text) }
+                } catch {
+                    self.model.editProblem = error.localizedDescription
+                }
+            }, enabled: hasRows)
+            later("Copy Selected Cells", key: "c", [.command, .shift])
+            submenu("Copy Selected Cells As", formats(nil), enabled: false)
             if let index {
                 let name = model.columns[index].name
                 add("Copy All Column Values") {
                     if let text = self.model.columnValuesText(name) { self.parent.copy(text) }
                 }
-                if row >= 0, model.reference(row: row, column: index) != nil {
-                    add("Open the referenced row") { self.model.follow(row: row, column: index) }
-                }
+            } else {
+                later("Copy All Column Values")
             }
             menu.addItem(.separator())
-            let editable = model.isEditable
-            add("Add Row", enabled: editable) { self.model.addRow() }
-            add("Duplicate Rows", enabled: editable && (row >= 0 || !table.selectedRowIndexes.isEmpty)) {
-                self.selectClickedRow()
-                self.model.duplicateSelectedRows()
+            let quick = NSMenu()
+            quick.autoenablesItems = false
+            if onCell, let index, !model.isQueryResult {
+                let name = model.columns[index].name
+                let groups = QuickFilter.choices(column: name, value: model.displayValue(row: row, column: index) ?? nil)
+                for (at, group) in groups.enumerated() {
+                    if at > 0 { quick.addItem(.separator()) }
+                    for choice in group {
+                        add(choice.title, to: quick) { self.parent.run { await $0.quickFilter(column: name, choice.op, value: choice.value) } }
+                    }
+                }
             }
-            add("Delete Rows", enabled: editable && (row >= 0 || !table.selectedRowIndexes.isEmpty)) {
+            submenu("Quick Filter", quick, enabled: quick.numberOfItems > 0)
+            menu.addItem(.separator())
+            let imports = NSMenu()
+            imports.autoenablesItems = false
+            later("From CSV...", to: imports)
+            later("From JSON...", to: imports)
+            imports.addItem(.separator())
+            later("From SQL Dump...", to: imports)
+            submenu("Import", imports, enabled: false)
+            later("Export current page...")
+            menu.addItem(.separator())
+            add("Delete", enabled: editable && hasRows) {
                 self.selectClickedRow()
                 self.model.deleteSelectedRows()
             }
+            shortcut("\u{8}", [])
         }
 
         /// The header's menu, built for the column under the pointer.
@@ -458,6 +515,21 @@ struct TableGridView: NSViewRepresentable {
                 let item = ClosureMenuItem(title: title, run: action)
                 target.addItem(item)
             }
+            func add(_ title: String, to target: NSMenu = menu, enabled: Bool, _ action: @escaping @MainActor () -> Void) {
+                let item = ClosureMenuItem(title: title, run: action)
+                item.isEnabled = enabled
+                target.addItem(item)
+            }
+            menu.autoenablesItems = false
+            add("Copy name") { self.parent.copy(name) }
+            menu.addItem(.separator())
+            add("Filter with column", enabled: !model.isQueryResult) { self.model.startFilter(on: name) }
+            add("Hide this column", enabled: model.visibleColumns.count > 1) { self.model.hideColumn(name) }
+            menu.addItem(.separator())
+            add("Expand columns to fit the content") { self.model.fitColumnsToContent() }
+            add("Reset column positions") { self.model.resetColumnPositions() }
+            add("Show all columns", enabled: !model.hiddenColumns.isEmpty) { self.model.showAllColumns() }
+            menu.addItem(.separator())
             add("Sort Ascending") { self.parent.run { await $0.setSort(name, descending: false) } }
             add("Sort Descending") { self.parent.run { await $0.setSort(name, descending: true) } }
             let multi = NSMenu()
@@ -466,24 +538,8 @@ struct TableGridView: NSViewRepresentable {
             let multiItem = NSMenuItem(title: "Sort multiple Columns", action: nil, keyEquivalent: "")
             multiItem.submenu = multi
             menu.addItem(multiItem)
-            if model.sort(of: name) != nil {
-                add("Remove sort") { self.parent.run { await $0.removeSort(name) } }
-            }
             menu.addItem(.separator())
-            if !model.isQueryResult {
-                add("Filter with column") { self.model.startFilter(on: name) }
-            }
-            menu.addItem(.separator())
-            if model.visibleColumns.count > 1 {
-                add("Hide this column") { self.model.hideColumn(name) }
-            }
-            if !model.hiddenColumns.isEmpty {
-                add("Show all columns") { self.model.showAllColumns() }
-            }
-            add("Expand columns to fit the content") { self.model.fitColumnsToContent() }
-            add("Reset column positions") { self.model.resetColumnPositions() }
-            menu.addItem(.separator())
-            add("Copy column name") { self.parent.copy(name) }
+            add("Remove sort", enabled: model.sort(of: name) != nil) { self.parent.run { await $0.removeSort(name) } }
         }
     }
 }
