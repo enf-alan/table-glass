@@ -46,6 +46,8 @@ public final class TableGridModel {
     public private(set) var isCommitting = false
     /// Asked to open the row a foreign key cell points at.
     @ObservationIgnored public var onFollow: ((GridReference, GridValue) -> Void)?
+    /// "Import > From CSV..." of a cell's menu; `nil` where rows cannot be imported.
+    @ObservationIgnored public var onImportCSV: (@MainActor () -> Void)?
 
     /// Something the table view is asked to do with its columns.
     public enum ColumnRequest: Equatable, Sendable {

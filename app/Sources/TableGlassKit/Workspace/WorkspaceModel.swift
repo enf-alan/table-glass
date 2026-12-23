@@ -236,6 +236,15 @@ public final class WorkspaceModel {
                 }
                 grid.structure = structure
             }
+            if item.kind == .table, backendEditsStructure {
+                grid.onImportCSV = { [weak self] in
+                    Task {
+                        if let file = await ImportPanel.choose(types: ["csv", "tsv", "txt"], message: "Choose the CSV file to import") {
+                            self?.importCSV(file: file, into: item)
+                        }
+                    }
+                }
+            }
             grid.onFollow = { [weak self] reference, value in
                 self?.openReference(reference, value: value, from: item)
             }
@@ -281,6 +290,28 @@ public final class WorkspaceModel {
             ticked = [name]
         }
         tablesExport = TablesExportModel(items: exportableItems, ticked: ticked, browser: browser, database: statusDatabase)
+    }
+
+    /// The CSV import wizard, while it is open.
+    public var csvImport: CSVImportModel?
+
+    /// Rows can be imported into the tables of a SQL database.
+    public var canImportRows: Bool { link == .connected && backendEditsStructure && !tableNames.isEmpty }
+
+    /// "Import > From CSV...": the wizard for this file, with that table chosen, or else the one in the front tab.
+    public func importCSV(file: URL, into item: SidebarItem? = nil) {
+        guard canImportRows, let browser = backend?.browser else { return }
+        var table = item?.kind == .table ? item?.name : nil
+        if table == nil, case .item(let name)? = selectedTab?.kind { table = name }
+        let tables = sections.flatMap(\.items).filter { $0.kind == .table }
+        let wizard = CSVImportModel(file: file, tables: tables, table: table, browser: browser)
+        wizard.onImported = { [weak self] name in
+            // The open tabs of that table show the new rows.
+            for grid in (self?.grids.values).map(Array.init) ?? [] where grid.table == name && !grid.hasChanges {
+                await grid.reload()
+            }
+        }
+        csvImport = wizard
     }
 
     /// "Export this Table with Column Selection..." on an item of the list: its tab, then its export window.
