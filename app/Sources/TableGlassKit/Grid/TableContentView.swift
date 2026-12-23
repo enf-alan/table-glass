@@ -27,6 +27,11 @@ struct TableContentView: View {
         .sheet(isPresented: Binding(get: { model.preview != nil }, set: { if !$0 { model.preview = nil } })) {
             previewSheet
         }
+        .sheet(isPresented: Binding(get: { model.export != nil }, set: { if !$0 { model.export = nil } })) {
+            if let export = model.export {
+                RowExportSheet(model: export) { model.export = nil }
+            }
+        }
         .task(id: ObjectIdentifier(model)) {
             if model.isFirstLoad {
                 await model.load()

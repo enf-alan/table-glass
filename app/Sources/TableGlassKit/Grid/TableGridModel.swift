@@ -732,6 +732,50 @@ public final class TableGridModel {
         return statements.map { $0.hasSuffix(";") ? $0 : $0 + ";" }.joined(separator: "\n")
     }
 
+    // MARK: Export
+
+    /// The export window, while it is open.
+    public var export: RowExportModel?
+
+    public func startExport(_ scope: ExportScope) {
+        guard !columns.isEmpty else { return }
+        export = RowExportModel(scope: scope, grid: self)
+    }
+
+    /// The applied filter's conditions as the lines of the bar read.
+    var appliedConditionTexts: [String] {
+        filterLines.filter { appliedLineIDs.contains($0.id) }.map { line in
+            guard let column = line.column else { return line.value }
+            switch line.op.fieldCount {
+            case 0: return "\(column) \(line.op.rawValue)"
+            case 2: return "\(column) \(line.op.rawValue) \(line.value) AND \(line.secondValue)"
+            default: return "\(column) \(line.op.rawValue) \(line.value)"
+            }
+        }
+    }
+
+    /// Rows for an export, with only the named columns: the page as it is on screen, or rows fetched from the server.
+    func exportRows(_ scope: ExportScope, columns names: [String], offset: Int, limit: Int) async throws -> [[GridValue?]] {
+        if scope == .page || isQueryResult {
+            guard offset == 0 else { return [] }
+            let indexes = names.compactMap { name in columns.firstIndex { $0.name == name } }
+            return (0..<displayRowCount).filter { rowState($0) != .deleted }.map { row in indexes.map { displayValue(row: row, column: $0) } }
+        }
+        let page = try await browser.fetchPage(
+            table: table, schema: schema, filters: scope == .filter ? appliedFilters : [], sorts: effectiveSorts, limit: limit, offset: offset
+        )
+        let indexes = names.compactMap { name in page.columns.firstIndex { $0.name == name } }
+        return page.rows.map { row in indexes.map { Optional(row[$0]) } }
+    }
+
+    /// INSERT statements for these rows, written by the core in the connection's dialect.
+    func insertStatements(columns names: [String], rows: [[GridValue?]]) throws -> [String] {
+        let edits = rows.map { row in
+            GridEdit.insert(values: zip(names, row).compactMap { name, value in value.map { GridCell(name, $0) } })
+        }
+        return try browser.previewEdits(table: table, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: edits))
+    }
+
     /// Every value of one column on this page, one a line ("Copy All Column Values").
     public func columnValuesText(_ column: String) -> String? {
         guard let index = columns.firstIndex(where: { $0.name == column }) else { return nil }

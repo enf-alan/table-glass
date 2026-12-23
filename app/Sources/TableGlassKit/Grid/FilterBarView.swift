@@ -15,14 +15,15 @@ struct FilterBarView: View {
                 lineView($line)
             }
             HStack(spacing: 8) {
-                // The reference app's three buttons on the left; their functions are not built yet.
+                // The reference app's three buttons on the left; settings and SQL are not built yet.
                 Button {} label: { Image(systemName: "gearshape") }
                     .disabled(true)
                     .help("Advanced Filter settings")
                     .accessibilityLabel("Advanced Filter settings")
-                Button("Export") {}
-                    .disabled(true)
-                    .help("Export the filter result")
+                Button("Export") { model.startExport(.filter) }
+                    .disabled(model.appliedFilters.isEmpty)
+                    .help(model.appliedFilters.isEmpty ? "Export the filter result. Apply a filter first." : "Export the filter result")
+                    .uiID("filter.export")
                 Button("SQL") {}
                     .disabled(true)
                     .help("Show the filter queries")
