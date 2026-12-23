@@ -242,6 +242,11 @@ public final class WorkspaceModel {
     /// The app's settings; without them (tests) nothing extra is asked.
     @ObservationIgnored public var settings: AppSettings?
 
+    // MARK: User management (see Users/UsersView.swift)
+
+    public var showsUsers = false
+    public internal(set) var users: UsersModel?
+
     // MARK: Process list (see ProcessList.swift)
 
     public var showsProcesses = false

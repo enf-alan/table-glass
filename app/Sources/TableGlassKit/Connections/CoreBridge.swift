@@ -400,6 +400,79 @@ extension SQLBackend: ProcessListing {
     }
 }
 
+extension SQLBackend: UserManaging {
+    var userDialect: UserDialect? {
+        switch link.engine() {
+        case .postgres: .postgres
+        case .mysql: .mysql
+        case .mariadb: .mariadb
+        default: nil
+        }
+    }
+
+    private func rows(_ sql: String) async throws -> [[String]] {
+        let outcome = await run(sql: sql, maxRows: 100_000)
+        if let failure = outcome.failure { throw ConnectionFailure(failure) }
+        return (outcome.results.first?.rows ?? []).map { row in row.map { $0 == .null ? "" : $0.copyText } }
+    }
+
+    func loadUserDirectory() async throws -> UserDirectory {
+        guard let dialect = userDialect else { return UserDirectory() }
+        return dialect == .postgres ? try await postgresUsers() : try await mysqlUsers(dialect)
+    }
+
+    private func postgresUsers() async throws -> UserDirectory {
+        let attributes = UserSQL.globalGroups(.postgres).flatMap(\.privileges).map(\.sql)
+        let columns = ["rolcanlogin", "rolcreatedb", "rolcreaterole", "rolsuper", "rolreplication", "rolbypassrls"]
+        var users: [ServerUser] = []
+        // The roles the server keeps for itself (pg_...) are not shown.
+        for row in try await rows("SELECT rolname, \(columns.map { "\($0)::int" }.joined(separator: ", ")) FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY rolname") {
+            var global: Set<String> = []
+            for (index, attribute) in attributes.enumerated() where index + 1 < row.count && row[index + 1] == "1" { global.insert(attribute) }
+            users.append(ServerUser(name: row[0], global: global))
+        }
+        let outside = "table_schema NOT IN ('pg_catalog', 'information_schema')"
+        let known = Set(UserSQL.scopedPrivileges(.postgres).map(\.sql))
+        for row in try await rows("SELECT grantee, table_schema || '.' || table_name, privilege_type FROM information_schema.role_table_grants WHERE \(outside)") {
+            guard row.count == 3, known.contains(row[2]), let index = users.firstIndex(where: { $0.name == row[0] }) else { continue }
+            users[index].scoped[row[1], default: []].insert(row[2])
+        }
+        let tables = try await rows("SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE \(outside) AND table_type = 'BASE TABLE' ORDER BY 1")
+        return UserDirectory(users: users, scopes: tables.compactMap(\.first))
+    }
+
+    private func mysqlUsers(_ dialect: UserDialect) async throws -> UserDirectory {
+        let globals = UserSQL.globalGroups(dialect).flatMap(\.privileges).map(\.sql)
+        let scoped = UserSQL.scopedPrivileges(dialect).map(\.sql)
+        let limits = ["max_user_connections", "max_questions", "max_updates"]
+        var users: [ServerUser] = []
+        let userColumns = (globals.map(UserSQL.mysqlColumn) + limits).joined(separator: ", ")
+        for row in try await rows("SELECT User, Host, \(userColumns) FROM mysql.user ORDER BY User, Host") {
+            guard row.count == 2 + globals.count + limits.count else { continue }
+            var user = ServerUser(name: row[0], host: row[1])
+            for (index, privilege) in globals.enumerated() where row[index + 2] == "Y" { user.global.insert(privilege) }
+            for (index, limit) in UserSQL.limits.enumerated() {
+                let value = Int(Double(row[2 + globals.count + index]) ?? 0)
+                if value != 0 { user.limits[limit.key] = value }
+            }
+            users.append(user)
+        }
+        for row in try await rows("SELECT User, Host, Db, \(scoped.map(UserSQL.mysqlColumn).joined(separator: ", ")) FROM mysql.db") {
+            guard row.count == 3 + scoped.count, let index = users.firstIndex(where: { $0.name == row[0] && $0.host == row[1] }) else { continue }
+            let has = Set(scoped.enumerated().filter { row[$0.offset + 3] == "Y" }.map(\.element))
+            // In mysql.db an underscore in the name is written with a backslash.
+            if !has.isEmpty { users[index].scoped[row[2].replacingOccurrences(of: "\\", with: ""), default: []].formUnion(has) }
+        }
+        let system: Set<String> = ["information_schema", "performance_schema", "mysql", "sys"]
+        let databases = try await rows("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY 1").compactMap(\.first).filter { !system.contains($0) }
+        return UserDirectory(users: users, scopes: databases)
+    }
+
+    func sendUserStatement(_ sql: String) async throws {
+        try await runAlone(sql)
+    }
+}
+
 extension SQLBackend: ItemManaging {
     func previewItemOperations(_ operations: [ItemOperationRequest]) throws -> [String] {
         do {
