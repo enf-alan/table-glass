@@ -12,3 +12,4 @@ Build one with `swiftc -O menudump.swift -o /tmp/menudump`.
 To compare the menu bars: open the same test table in both apps, then `diff <(menudump TablePlus | cut -f1,2) <(menudump TableGlass | cut -f1,2)` after replacing the app names.
 
 - `axmenu <app> <window title prefix> <text> [nth]`: opens the right-click menu of the element showing that text inside the one matching window, prints it (path, shortcut, on or off) and closes it without choosing. The menu shows on screen for a moment.
+- `axmove <app> <window title prefix> <x> <y>`: moves the one matching window; `6000 6000` parks a test window in the corner of the screen, out of the way.

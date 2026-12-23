@@ -15,6 +15,17 @@ struct FilterBarView: View {
                 lineView($line)
             }
             HStack(spacing: 8) {
+                // The reference app's three buttons on the left; their functions are not built yet.
+                Button {} label: { Image(systemName: "gearshape") }
+                    .disabled(true)
+                    .help("Advanced Filter settings")
+                    .accessibilityLabel("Advanced Filter settings")
+                Button("Export") {}
+                    .disabled(true)
+                    .help("Export the filter result")
+                Button("SQL") {}
+                    .disabled(true)
+                    .help("Show the filter queries")
                 if let problem = model.filterProblem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
@@ -30,11 +41,11 @@ struct FilterBarView: View {
                 Spacer()
                 Button("Clear") { Task { await model.clearFilters() } }
                     .disabled(model.appliedFilters.isEmpty)
-                    .help("Show the table without a filter")
+                    .help("Reload the table content without the filters")
                     .uiID("filter.clear")
                 Button("Apply All") { Task { await model.applyAllFilters() } }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help("Apply every checked line, joined with AND")
+                    .help("Apply all checked filters (⌘↵)")
                     .uiID("filter.applyAll")
             }
         }
@@ -59,7 +70,7 @@ struct FilterBarView: View {
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .fixedSize()
-                .help("Apply All uses only checked lines")
+                .help("Include/exclude this filter when Apply All")
                 .uiID("filter.on.\(number)")
             Picker("Column", selection: Binding(
                 get: { value.column ?? Self.rawSQL },
@@ -86,18 +97,18 @@ struct FilterBarView: View {
             }
             fields(line, number: number)
             Button(model.isApplied(value) ? "Applied" : "Apply") { Task { await model.applyFilter(value.id) } }
-                .help("Filter the table by this line alone")
+                .help("Apply the filter (↵)")
                 .uiID("filter.apply.\(number)", text: model.isApplied(value) ? "Applied" : "Apply")
             Button { Task { await model.removeFilterLine(value.id) } } label: {
                 Image(systemName: "minus")
             }
-            .help("Remove this line")
+            .help("Remove this filter")
             .accessibilityLabel("Remove filter line")
             .uiID("filter.remove.\(number)")
             Button { model.addFilterLine(after: value.id) } label: {
                 Image(systemName: "plus")
             }
-            .help("Add a line like this one")
+            .help("Clone this filter")
             .accessibilityLabel("Add filter line")
             .uiID("filter.add.\(number)")
         }

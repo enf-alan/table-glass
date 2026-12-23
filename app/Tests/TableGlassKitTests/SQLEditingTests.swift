@@ -54,9 +54,9 @@ struct SQLEditingTests {
 
     @Test("The caret position is given as line, column and offset")
     func position() {
-        #expect(SQLEditing.position(in: "", selection: NSRange(location: 0, length: 0)) == "Ln 1, Col 1, Pos 0")
-        #expect(SQLEditing.position(in: "ab\ncd", selection: NSRange(location: 4, length: 0)) == "Ln 2, Col 2, Pos 4")
-        #expect(SQLEditing.position(in: "ab\ncd", selection: NSRange(location: 3, length: 2)) == "Ln 2, Col 1, Pos 3 (2 selected)")
+        #expect(SQLEditing.position(in: "", selection: NSRange(location: 0, length: 0)) == "line 1, column 1, location 0")
+        #expect(SQLEditing.position(in: "ab\ncd", selection: NSRange(location: 4, length: 0)) == "line 2, column 2, location 4")
+        #expect(SQLEditing.position(in: "ab\ncd", selection: NSRange(location: 3, length: 2)) == "line 2, column 1, location 3 (2 selected)")
     }
 
     @MainActor
@@ -97,7 +97,7 @@ struct SQLEditingTests {
         #expect(editor.editRevision == 1)
         #expect(editor.status == "This text cannot be formatted: a bracket is not closed.")
         #expect(editor.statusIsError)
-        #expect(editor.caretText == "Ln 1, Col 1, Pos 0")
+        #expect(editor.caretText == "line 1, column 1, location 0")
         #expect(!editor.canExplain)
         await editor.run(.current, explain: true)
         #expect(editor.status == "Not connected. Press ⇧⌘R to connect again.")

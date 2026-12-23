@@ -31,7 +31,7 @@ struct StatusAreaView: View {
                 Text(text)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
                     .foregroundStyle(style.foreground.color)
             }
             .padding(.horizontal, 12)
@@ -76,8 +76,9 @@ public enum StatusWords {
     }
 
     /// "LOCAL | PostgreSQL 18.7 : name : database", without the parts there are none of.
-    public static func status(tag: String, server: String, name: String, database: String) -> String {
-        let parts = [Self.server(server), name, database].filter { !$0.isEmpty }.joined(separator: " : ")
+    /// `item` is the table in the front tab ("public.customers"), when there is one.
+    public static func status(tag: String, server: String, name: String, database: String, item: String = "") -> String {
+        let parts = [Self.server(server), name, database, item].filter { !$0.isEmpty }.joined(separator: " : ")
         return tag.isEmpty ? parts : tag.uppercased() + " | " + parts
     }
 
@@ -102,8 +103,15 @@ extension WorkspaceModel {
         }
     }
 
+    /// The item in the front tab as the status area names it: with its schema on PostgreSQL, the bare name elsewhere.
+    var statusItem: String {
+        guard case .item(let name)? = selectedTab?.kind else { return "" }
+        guard activeConnection.driver == .postgres, let schema = sections.flatMap(\.items).first(where: { $0.name == name })?.schema, !schema.isEmpty else { return name }
+        return schema + "." + name
+    }
+
     public var statusText: String {
-        StatusWords.status(tag: connection.tag, server: serverVersion, name: connection.title, database: statusDatabase)
+        StatusWords.status(tag: connection.tag, server: serverVersion, name: connection.title, database: statusDatabase, item: statusItem)
     }
 
     public var windowTitle: String {

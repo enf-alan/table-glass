@@ -185,6 +185,8 @@ struct StatusWordsTests {
         #expect(StatusWords.status(tag: "", server: "PostgreSQL 18.7", name: "Shop", database: "tableglass") == "PostgreSQL 18.7 : Shop : tableglass")
         #expect(StatusWords.status(tag: "development", server: "Redis 8.12.2", name: "Cache", database: "") == "DEVELOPMENT | Redis 8.12.2 : Cache")
         #expect(StatusWords.status(tag: "testing", server: "MongoDB 8.3.18", name: "Docs", database: "tableglass") == "TESTING | Mongo 8.3.18 : Docs : tableglass")
+        // A table in the front tab is named last.
+        #expect(StatusWords.status(tag: "local", server: "PostgreSQL 18.7", name: "Shop", database: "tableglass", item: "public.customers") == "LOCAL | PostgreSQL 18.7 : Shop : tableglass : public.customers")
         // Before the server has answered there is no version yet.
         #expect(StatusWords.status(tag: "local", server: "", name: "Shop", database: "tableglass") == "LOCAL | Shop : tableglass")
         #expect(StatusWords.title(server: "PostgreSQL 18.7", name: "Shop", database: "tableglass") == "Shop : tableglass - PostgreSQL 18.7")
