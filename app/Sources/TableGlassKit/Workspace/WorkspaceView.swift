@@ -166,7 +166,7 @@ struct WorkspaceView: View {
             case .empty:
                 Placeholder(
                     symbol: "square.dashed", title: "Empty tab",
-                    text: "Choose an item in the list on the left, or press ⌘E for a SQL editor.", style: style
+                    text: "Choose an item in the list on the left, or press ⌘E for \(model.queryLanguage == .sql ? "a SQL editor" : "a query editor").", style: style
                 )
             case .query:
                 if let query = model.queries[tab.id] {

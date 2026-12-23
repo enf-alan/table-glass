@@ -43,6 +43,8 @@ public protocol QueryRunning: Sendable {
     var explainPrefix: String? { get }
     /// True when each line is a command of its own (Redis, Valkey) and not SQL ended by a semicolon.
     var splitsByLine: Bool { get }
+    /// What the editor's text is written in.
+    var language: QueryLanguage { get }
     /// The statements of an editor's text, for an engine with its own rules (MongoDB); `nil` for SQL.
     func statementRanges(in text: String) -> [NSRange]?
 }
@@ -50,6 +52,7 @@ public protocol QueryRunning: Sendable {
 extension QueryRunning {
     public var explainPrefix: String? { nil }
     public var splitsByLine: Bool { false }
+    public var language: QueryLanguage { .sql }
     public func statementRanges(in text: String) -> [NSRange]? { nil }
 }
 
@@ -108,4 +111,9 @@ public final class ResultRows: TableBrowsing {
             return a.copyText.localizedStandardCompare(b.copyText)
         }
     }
+}
+
+/// What a query tab's text is written in: SQL, Redis commands, or MongoDB shell statements.
+public enum QueryLanguage: Equatable, Sendable {
+    case sql, redis, mongo
 }

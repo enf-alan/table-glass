@@ -14,14 +14,14 @@ struct QueryTabView: View {
 
     var body: some View {
         VSplitView {
-            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, revision: model.textRevision,
+            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, sql: model.isSQL, revision: model.textRevision,
                 edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines,
                 catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion
             )
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
                     if model.text.isEmpty {
-                        Text(canRun ? "Type SQL here. ⌘↩ runs the statement at the caret, ⇧⌘↩ runs all." : "This kind of database takes no SQL.")
+                        Text(canRun ? model.placeholder : "This kind of database takes no SQL.")
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(style.secondary)
                             .padding(.leading, 13)
@@ -98,7 +98,8 @@ struct QueryTabView: View {
             .help("How many rows of each statement to keep")
             .uiID("query.limit", text: QueryTabModel.label(for: model.rowLimit))
             Button("Beautify") { model.perform(.beautify) }
-                .help("Lay the SQL out over lines (⌘I). With a selection, only the selection.")
+                .disabled(!model.isSQL)
+                .help(model.isSQL ? "Lay the SQL out over lines (⌘I). With a selection, only the selection." : "Beautify lays out SQL. This connection has no SQL.")
                 .uiID("query.beautify")
             Menu {
                 Button("Beautify  ⌘I") { model.perform(.beautify) }
@@ -109,6 +110,7 @@ struct QueryTabView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .disabled(!model.isSQL)
             .help("Beautify or Uglify")
             .accessibilityLabel("Beautify options")
             .uiID("query.beautifyMenu")

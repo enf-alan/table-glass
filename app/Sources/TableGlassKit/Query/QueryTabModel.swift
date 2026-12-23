@@ -198,7 +198,20 @@ public final class QueryTabModel {
     public private(set) var editRevision = 0
 
     /// Beautify, Uglify and the comment toggles.
+    /// Whether the text is SQL: only then can it be laid out (Beautify), explained and completed.
+    public var isSQL: Bool { (runner?.language ?? .sql) == .sql }
+
+    /// What an empty editor says.
+    public var placeholder: String {
+        switch runner?.language ?? .sql {
+        case .sql: "Type SQL here. ⌘↩ runs the statement at the caret, ⇧⌘↩ runs all."
+        case .redis: "Type commands here, one per line: GET user:1. ⌘↩ runs the line at the caret, ⇧⌘↩ runs all."
+        case .mongo: "Type statements here: db.orders.find({status: \"paid\"}).limit(10). ⌘↩ runs the one at the caret, ⇧⌘↩ runs all."
+        }
+    }
+
     public func perform(_ action: EditorAction) {
+        if action == .beautify || action == .uglify, !isSQL { return }
         do {
             guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false) else { return }
             editRequest = edit

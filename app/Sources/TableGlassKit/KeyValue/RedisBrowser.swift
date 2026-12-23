@@ -128,6 +128,7 @@ public struct RedisRunner: QueryRunning {
 
     public var usesBackslashEscapes: Bool { false }
     public var splitsByLine: Bool { true }
+    public var language: QueryLanguage { .redis }
 
     public func run(sql: String, maxRows: Int?) async -> QueryOutcome {
         var outcome = QueryOutcome()

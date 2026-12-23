@@ -87,6 +87,7 @@ public struct MongoRunner: QueryRunning {
     }
 
     public var usesBackslashEscapes: Bool { true }
+    public var language: QueryLanguage { .mongo }
 
     public func statementRanges(in text: String) -> [NSRange]? {
         MongoText.statements(in: text)

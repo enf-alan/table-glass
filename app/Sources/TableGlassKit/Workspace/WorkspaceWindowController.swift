@@ -296,9 +296,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.currentQuery != nil
         case #selector(AppCommands.addRow(_:)):
             if let structure = model.currentStructure { return structure.isEditable }
-            return model.currentGrid?.isEditable == true || model.currentQuery != nil
-        case #selector(AppCommands.beautifyQuery(_:)), #selector(AppCommands.uglifyQuery(_:)),
-             #selector(AppCommands.toggleLineComment(_:)), #selector(AppCommands.toggleBlockComment(_:)):
+            if let query = model.currentQuery { return query.isSQL }
+            return model.currentGrid?.isEditable == true
+        case #selector(AppCommands.beautifyQuery(_:)), #selector(AppCommands.uglifyQuery(_:)):
+            return model.currentQuery?.isSQL == true
+        case #selector(AppCommands.toggleLineComment(_:)), #selector(AppCommands.toggleBlockComment(_:)):
             return model.currentQuery != nil
         case #selector(AppCommands.increaseFontSize(_:)):
             return EditorSettings.shared.canIncrease
