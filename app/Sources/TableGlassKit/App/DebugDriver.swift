@@ -552,18 +552,25 @@ final class DebugDriver: NSObject {
         return true
     }
 
-    private static let keyCodes: [String: (code: UInt16, characters: String)] = [
+    private typealias KeyCode = (code: UInt16, characters: String)
+    private static let namedKeys: [String: KeyCode] = [
         "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7F}"),
         "escape": (53, "\u{1B}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
-    ].merging(Dictionary(uniqueKeysWithValues: [
-        // The US layout's virtual key codes.
+    ]
+    /// The US layout's virtual key codes.
+    private static let letterKeys: [(String, UInt16)] = [
         ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9),
         ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19),
         ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("=", 24), ("9", 25), ("7", 26), ("-", 27), ("8", 28),
         ("0", 29), ("]", 30), ("o", 31), ("u", 32), ("[", 33), ("i", 34), ("p", 35), ("l", 37), ("j", 38),
         ("k", 40), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("`", 50), ("\\", 42),
-    ].map { ($0.0, (code: UInt16($0.1), characters: $0.0)) })) { first, _ in first }
+    ]
+    private static let keyCodes: [String: KeyCode] = {
+        var all = namedKeys
+        for (letter, code) in letterKeys { all[letter] = (code, letter) }
+        return all
+    }()
 
     nonisolated(unsafe) private static var keyTrace = ""
 
