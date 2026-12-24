@@ -15,7 +15,8 @@ struct QueryTabView: View {
     var body: some View {
         VSplitView {
             SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, revision: model.textRevision,
-                edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines
+                edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines,
+                catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion
             )
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
@@ -114,6 +115,15 @@ struct QueryTabView: View {
             Menu {
                 Toggle("Return on Error", isOn: $model.returnOnError)
                 Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
+                Menu("Autocomplete options") {
+                    Toggle("Tables", isOn: Binding(get: { settings.suggestTables }, set: { settings.suggestTables = $0 }))
+                    Toggle("Functions", isOn: Binding(get: { settings.suggestFunctions }, set: { settings.suggestFunctions = $0 }))
+                    Toggle("Keywords", isOn: Binding(get: { settings.suggestKeywords }, set: { settings.suggestKeywords = $0 }))
+                    Divider()
+                    Toggle("Automatically add a whitespace", isOn: Binding(get: { settings.spaceAfterSuggestion }, set: { settings.spaceAfterSuggestion = $0 }))
+                    Divider()
+                    Toggle("Disable all suggestions", isOn: Binding(get: { settings.suggestsNothing }, set: { settings.setSuggestions(off: $0) }))
+                }
                 Picker("Font Size", selection: Binding(get: { settings.fontSize }, set: { settings.fontSize = $0 })) {
                     ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
                 }

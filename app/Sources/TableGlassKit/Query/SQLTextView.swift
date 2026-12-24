@@ -14,15 +14,26 @@ struct SQLTextView: NSViewRepresentable {
     var editRevision = 0
     var fontSize: Double = 13
     var wrapLines = true
+    var catalog: () -> CompletionCatalog = { CompletionCatalog() }
+    var completion = CompletionOptions()
+    var spaceAfterSuggestion = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        let view = EditorTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.minSize = .zero
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        scroll.documentView = view
+        view.coordinator = context.coordinator
         view.delegate = context.coordinator
         view.isRichText = false
         view.allowsUndo = true
@@ -127,12 +138,82 @@ struct SQLTextView: NSViewRepresentable {
             guard let view else { return }
             parent.text = view.string
             colour()
+            suggestWhileTyping()
+        }
+
+        // MARK: Suggestions
+
+        let popup = SuggestionPopup()
+        /// The character of the key press being handled; `nil` when the text changes for another reason.
+        var typedKey: String?
+        /// The list was opened by hand (Esc), so it also shows with nothing typed.
+        private var forcedList = false
+
+        func suggestions(forced: Bool) -> SQLCompleter.Suggestions? {
+            guard let view, view.selectedRange().length == 0 else { return nil }
+            return SQLCompleter.suggestions(
+                text: view.string, caret: view.selectedRange().location, catalog: parent.catalog(), options: parent.completion,
+                backslashEscapes: parent.backslashEscapes, forced: forced
+            )
+        }
+
+        /// Shows the list for the caret, or hides it when there is nothing to suggest. Returns whether it shows.
+        @discardableResult
+        func showSuggestions(forced: Bool) -> Bool {
+            guard let view, let window = view.window, let found = suggestions(forced: forced) else {
+                hideSuggestions()
+                return false
+            }
+            forcedList = forced
+            // Where the word being typed is on the screen.
+            let anchor = view.firstRect(forCharacterRange: found.range, actualRange: nil)
+            popup.onPick = { [weak self] item in self?.accept(item) }
+            popup.show(found.items, under: anchor, in: window, font: parent.font)
+            return true
+        }
+
+        func hideSuggestions() {
+            popup.hide()
+            forcedList = false
+        }
+
+        /// Puts a suggestion in place of the word typed so far; ⌘Z takes it back.
+        func accept(_ item: String) {
+            guard let view, let storage = view.textStorage, let found = suggestions(forced: true) else {
+                hideSuggestions()
+                return
+            }
+            let text = item + (parent.spaceAfterSuggestion ? " " : "")
+            hideSuggestions()
+            guard view.shouldChangeText(in: found.range, replacementString: text) else { return }
+            storage.replaceCharacters(in: found.range, with: text)
+            view.didChangeText()
+            view.setSelectedRange(NSRange(location: found.range.location + (text as NSString).length, length: 0))
+        }
+
+        /// The key being handled writes part of a name: a letter, a digit, an underscore or a dot.
+        private var typedWordKey: Bool {
+            guard let typed = typedKey?.unicodeScalars.first else { return false }
+            return CharacterSet.alphanumerics.contains(typed) || typed == "_" || typed == "."
+        }
+
+        /// After a typed letter, digit, underscore or dot the list opens; while it is open it follows the caret.
+        private func suggestWhileTyping() {
+            if typedWordKey {
+                showSuggestions(forced: false)
+            } else if popup.isVisible {
+                // Deleting keeps the list for what is left of the word; anything else closes it.
+                if typedKey == "\u{7F}" { showSuggestions(forced: forcedList) } else { hideSuggestions() }
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view else { return }
             let range = view.selectedRange()
             if range != parent.selection { parent.selection = range }
+            // The caret was moved by hand (a click, an arrow key): the list is for another place now.
+            // A typed letter or a deletion moves it too, but then the list follows (see `suggestWhileTyping`).
+            if popup.isVisible, !typedWordKey, typedKey != "\u{7F}" { hideSuggestions() }
         }
 
         /// Colours keywords, strings, numbers and comments. Only colours change, so undo and the caret stay as they are.
@@ -161,5 +242,62 @@ struct SQLTextView: NSViewRepresentable {
             storage.endEditing()
             view.typingAttributes = [.font: parent.font, .foregroundColor: NSColor(style.foreground.color)]
         }
+    }
+}
+
+/// The editor's text view. While the list of suggestions is open, the arrow keys, Return, Tab and Esc go to the list.
+final class EditorTextView: NSTextView {
+    weak var coordinator: SQLTextView.Coordinator?
+
+    override func keyDown(with event: NSEvent) {
+        guard let coordinator else { return super.keyDown(with: event) }
+        let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if coordinator.popup.isVisible {
+            switch (event.keyCode, keys) {
+            case (125, []), (45, .control):  // ↓, ⌃N
+                coordinator.popup.move(by: 1)
+                return
+            case (126, []), (35, .control):  // ↑, ⌃P
+                coordinator.popup.move(by: -1)
+                return
+            case (36, []), (76, []), (48, []):  // Return, Enter, Tab
+                if let item = coordinator.popup.selected {
+                    coordinator.accept(item)
+                    return
+                }
+            case (53, []):  // Esc
+                coordinator.hideSuggestions()
+                return
+            default:
+                break
+            }
+        } else if event.keyCode == 53, keys.isEmpty {
+            // Esc opens the list by hand; with nothing to suggest it does nothing.
+            coordinator.showSuggestions(forced: true)
+            return
+        }
+        coordinator.typedKey = keys.intersection([.command, .control]).isEmpty ? event.characters : ""
+        super.keyDown(with: event)
+        coordinator.typedKey = nil
+    }
+
+    /// The system's own completion (F5, Edit > Complete) shows the same list.
+    override func complete(_ sender: Any?) {
+        coordinator?.showSuggestions(forced: true)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        coordinator?.hideSuggestions()
+        return super.resignFirstResponder()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { coordinator?.hideSuggestions() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        coordinator?.hideSuggestions()
+        super.scrollWheel(with: event)
     }
 }
