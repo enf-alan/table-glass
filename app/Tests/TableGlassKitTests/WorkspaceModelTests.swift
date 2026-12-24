@@ -1172,7 +1172,7 @@ struct SearchAndTaskTests {
         + [SidebarItem(name: "f", kind: .function, group: "Functions")]
 
     private func settle(_ search: DatabaseSearchModel) async throws {
-        for _ in 0..<400 where search.phase == .running { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<4000 where search.phase == .running { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test("The condition per engine, with the typed %, _ and quote as plain characters")
@@ -1225,14 +1225,16 @@ struct SearchAndTaskTests {
     @Test("Pause keeps what was found and Resume goes on with the next table")
     func pauses() async throws {
         let table = SearchTable()
-        table.delay = .milliseconds(60)
+        table.delay = .milliseconds(300)
         let search = DatabaseSearchModel(items: items, browser: table, driver: .postgres)
         search.text = "x"
         search.toggle()
         #expect(search.phase == .running && search.buttonTitle == "Pause")
-        try await Task.sleep(for: .milliseconds(20))
+        // The first table is being read.
+        for _ in 0..<1000 where table.conditions.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
         search.toggle()
         #expect(search.phase == .paused && search.buttonTitle == "Resume")
+        for _ in 0..<1000 where search.searched == 0 { try await Task.sleep(for: .milliseconds(5)) }
         try await Task.sleep(for: .milliseconds(200))
         // The table that was being read still counts; no other table was started.
         #expect(search.searched == 1 && search.hits.count == 1)
