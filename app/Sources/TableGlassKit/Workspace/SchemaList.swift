@@ -143,10 +143,15 @@ extension WorkspaceModel {
 
     /// The list changes a moment later, so that its rows do not move between the two clicks of a double-click.
     func noteOpened(_ item: SidebarItem) {
-        let place = localListsPlace
-        Task {
+        // One timer for all that wait, so they are added in the order they were opened.
+        waitingRecent.append((localListsPlace, item))
+        recentTask?.cancel()
+        recentTask = Task {
             try? await Task.sleep(for: .seconds(recentDelay))
-            if place == localListsPlace { addRecent(item) }
+            guard !Task.isCancelled else { return }
+            let opened = waitingRecent
+            waitingRecent = []
+            for (place, item) in opened where place == localListsPlace { addRecent(item) }
         }
     }
 

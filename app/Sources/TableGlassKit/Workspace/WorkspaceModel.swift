@@ -229,6 +229,8 @@ public final class WorkspaceModel {
     var tableColumns: [String: [GridColumnInfo]] = [:]
     var recentIDs: [String] = []
     @ObservationIgnored var recentDelay = NSEvent.doubleClickInterval
+    @ObservationIgnored var waitingRecent: [(place: String, item: SidebarItem)] = []
+    @ObservationIgnored var recentTask: Task<Void, Never>?
 
     /// Counts up each time the sidebar's search field should take the keyboard.
     public private(set) var sidebarSearchFocus = 0

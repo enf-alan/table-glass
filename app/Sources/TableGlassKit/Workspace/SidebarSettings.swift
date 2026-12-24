@@ -62,9 +62,9 @@ struct SidebarFooter: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(maxWidth: 170, alignment: .leading)
                 .help("The schema the list shows. Names without a schema mean this one.")
                 .uiID("sidebar.schema", text: shown)
+                .frame(maxWidth: 170, alignment: .leading)
             }
             Spacer()
             Menu {
