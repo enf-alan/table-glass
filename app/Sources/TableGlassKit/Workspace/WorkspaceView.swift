@@ -33,9 +33,9 @@ struct WorkspaceView: View {
             }
             .layoutPriority(1)
             if model.showsDetail {
-                RowDetailSidebar(model: model, style: style)
+                RightSidebar(model: model, style: style)
                     .background(style[.sidebarBackground])
-                    .frame(minWidth: 200, idealWidth: 260, maxWidth: 480)
+                    .frame(minWidth: 240, idealWidth: 280, maxWidth: 640)
             }
         }
         .foregroundStyle(style.foreground.color)

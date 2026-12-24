@@ -446,6 +446,10 @@ struct DiagramView: View {
                 .foregroundStyle(style.secondary)
                 .lineLimit(1)
                 .layoutPriority(-1)
+            if ChatSettings.shared.isOn {
+                Button { workspace.showAssistant() } label: { Image(systemName: "sparkles") }
+                    .help("Ask the Assistant").accessibilityLabel("Assistant").uiID("diagram.assistant")
+            }
             Button("Reset layout") { model.resetLayout() }
                 .help("Put every table back where the app would place it")
                 .uiID("diagram.reset")

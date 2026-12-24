@@ -274,7 +274,7 @@ struct MCPPane: View {
     }
 }
 
-private extension MCPCenter.State { var isRunning: Bool { if case .running = self { true } else { false } } }
+extension MCPCenter.State { var isRunning: Bool { if case .running = self { true } else { false } } }
 
 struct TokenForm: View {
     @Bindable var form: TokenFormModel

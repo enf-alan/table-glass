@@ -32,7 +32,10 @@ public final class MetricsWindowController: NSWindowController, NSWindowDelegate
 
     /// The workspace is disconnected or closed: its board has no connection any longer.
     static func workspaceClosed(_ workspace: WorkspaceModel) {
-        if let shared, shared.model.origin === workspace { shared.close() }
+        if let shared, shared.model.origin === workspace {
+            shared.model.stopAssistants()
+            shared.close()
+        }
     }
 
     private init(_ model: MetricsBoardModel, _ appearanceStore: AppearanceStore) {

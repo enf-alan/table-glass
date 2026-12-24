@@ -774,6 +774,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         mcp = center
         // An app started for its tasks quits again; the server is for one that stays.
         if !startedForTasks { center.start() }
+        ChatModel.folder = DataFolders().standard(.others).appendingPathComponent("chats", isDirectory: true)
+        ChatSettings.openPane = { [weak self] in
+            self?.showPreferences(nil)
+            self?.settingsWindow?.model.search = ""
+            self?.settingsWindow?.model.pane = .ai
+        }
         prepareBoards(DataFolders.running[.others] ?? QueryLibrary.standardFolder())
     }
 
@@ -808,6 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(appearanceStore: appearanceStore, lock: lock)
             settingsWindow?.model.connections = welcomeModel
+            settingsWindow?.model.ai = AIPaneModel()
             if let mcp {
                 let pane = MCPPaneModel(center: mcp)
                 pane.showActivity = { [weak self] in self?.showMCPActivity(nil) }
