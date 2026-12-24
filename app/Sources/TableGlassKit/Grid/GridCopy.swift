@@ -50,7 +50,7 @@ public enum GridCopy {
 
     private static func jsonValue(_ value: GridValue?) -> String {
         switch value {
-        case nil, .null?: return "null"
+        case nil, .null?, .absent?: return "null"
         case .bool(let flag)?: return flag ? "true" : "false"
         case .number(let text)?: return isJSONNumber(text) ? text : quoted(text)
         case .json(let text)?:

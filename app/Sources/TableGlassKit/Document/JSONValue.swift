@@ -106,7 +106,8 @@ struct JSONReader {
 
     private func failure(_ what: String) -> ConnectionFailure {
         let near = String(characters[min(index, characters.count)...].prefix(12)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return ConnectionFailure(near.isEmpty ? "\(what), but the text ends." : "\(what) at \"\(near)\".")
+        let line = characters[..<min(index, characters.count)].count { $0.isNewline } + 1
+        return ConnectionFailure(near.isEmpty ? "\(what), but the text ends." : line > 1 ? "\(what) in line \(line), at \"\(near)\"." : "\(what) at \"\(near)\".")
     }
 
     private var current: Character? { index < characters.count ? characters[index] : nil }

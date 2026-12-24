@@ -10,11 +10,14 @@ public enum GridValue: Equatable, Hashable, Sendable {
     case json(String)
     /// A date, time or timestamp, as the server wrote it.
     case moment(String)
+    /// A field its document does not have. Only a change holds it: Commit takes the field away.
+    case absent
 
     /// What the cell shows. NULL and empty text show a placeholder word.
     public var display: String {
         switch self {
         case .null: "NULL"
+        case .absent: "NO FIELD"
         case .text(let text): text.isEmpty ? "EMPTY" : text
         case .number(let text), .json(let text), .moment(let text): text
         case .bool(let value): value ? "TRUE" : "FALSE"
@@ -26,7 +29,7 @@ public enum GridValue: Equatable, Hashable, Sendable {
     /// True when `display` is a placeholder word and not the value itself.
     public var isPlaceholder: Bool {
         switch self {
-        case .null: true
+        case .null, .absent: true
         case .text(let text): text.isEmpty
         case .binary(let data): data.isEmpty
         default: false
@@ -37,6 +40,7 @@ public enum GridValue: Equatable, Hashable, Sendable {
     public var copyText: String {
         switch self {
         case .null: "NULL"
+        case .absent: ""
         case .text(let text): text
         case .binary(let data): data.isEmpty ? "" : "0x" + data.map { String(format: "%02X", $0) }.joined()
         default: display
@@ -57,10 +61,13 @@ public struct GridColumn: Equatable, Sendable {
 public struct GridPage: Equatable, Sendable {
     public var columns: [GridColumn]
     public var rows: [[GridValue]]
+    /// The rows as documents, from a database that has them.
+    public var documents: [JSONValue]
 
-    public init(columns: [GridColumn], rows: [[GridValue]]) {
+    public init(columns: [GridColumn], rows: [[GridValue]], documents: [JSONValue] = []) {
         self.columns = columns
         self.rows = rows
+        self.documents = documents
     }
 }
 

@@ -1433,6 +1433,7 @@ extension Value {
         case .binary(let data): self = .bytes(value: data)
         case .json(let text): self = .json(value: text)
         case .moment(let text): self = .text(value: text)
+        case .absent: self = .null
         }
     }
 }

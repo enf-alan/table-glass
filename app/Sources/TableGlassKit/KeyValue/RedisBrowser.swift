@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shows the keys of a Redis or Valkey database as rows: key, value, type, ttl.
-public final class RedisBrowser: TableBrowsing, @unchecked Sendable {
+public final class RedisBrowser: DocumentBrowsing, @unchecked Sendable {
     /// A scan stops after this many keys.
     public static let cap = 100_000
 
@@ -54,6 +54,28 @@ public final class RedisBrowser: TableBrowsing, @unchecked Sendable {
         try await scan(RedisText.query(table: RedisText.allKeys, filters: [])).map(\.name)
     }
 
+    public var fieldsAreOpen: Bool { false }
+
+    public func jsonValue(of cell: GridValue, table: String, column: String) throws -> JSONValue {
+        switch cell {
+        case .null, .absent: .null
+        case .bool(let flag): .bool(flag)
+        case .number(let text): JSONTree.isNumber(text) ? .number(text) : .string(text)
+        case .json(let text): try JSONValue(parsing: text)
+        case .text, .moment, .binary: .string(cell.copyText)
+        }
+    }
+
+    public func cell(of value: JSONValue) -> GridValue {
+        switch value {
+        case .null: .null
+        case .bool(let flag): .bool(flag)
+        case .number(let text): .number(text)
+        case .string(let text): .text(text)
+        case .array, .object: .json(value.text)
+        }
+    }
+
     public func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
         [
             GridColumnInfo(name: "key", isPrimaryKey: true, isNullable: false),
@@ -82,7 +104,9 @@ public final class RedisBrowser: TableBrowsing, @unchecked Sendable {
             rows.append([.text(key.name), value, .text(key.type), .number(String(key.ttl ?? -1))])
         }
         let types = ["key": "string", "value": "", "type": "string", "ttl": "seconds"]
-        return GridPage(columns: RedisText.columns.map { GridColumn(name: $0, typeName: types[$0] ?? "") }, rows: rows)
+        return GridPage(columns: RedisText.columns.map { GridColumn(name: $0, typeName: types[$0] ?? "") }, rows: rows, documents: try rows.map { row in
+            .object(try zip(RedisText.columns, row).map { JSONField($0, try jsonValue(of: $1, table: table, column: $0)) })
+        })
     }
 
     public func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {

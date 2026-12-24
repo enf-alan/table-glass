@@ -12,6 +12,23 @@ public final class TableGridModel {
 
     public private(set) var columns: [GridColumn] = []
     public private(set) var rows: [[GridValue]] = []
+    /// The rows of the page as documents, where the database has them.
+    public private(set) var documents: [JSONValue] = []
+    /// Columns that a change of a document added; they go again with the changes.
+    @ObservationIgnored private var addedColumns = 0
+    /// The Json and Tree views; `nil` for a database without documents.
+    @ObservationIgnored public private(set) lazy var documentView: DocumentViewModel? = documentSource == nil || isQueryResult ? nil : DocumentViewModel(grid: self)
+    var documentSource: DocumentBrowsing? { browser as? DocumentBrowsing }
+
+    /// A field that no document of the page had until now.
+    func addColumn(_ name: String) -> Int {
+        columns.append(GridColumn(name: name, typeName: ""))
+        for index in rows.indices { rows[index].append(.null) }
+        for index in insertedRows.indices { insertedRows[index].append(nil) }
+        addedColumns += 1
+        revision += 1
+        return columns.count - 1
+    }
     public private(set) var sorts: [GridSort] = []
     public private(set) var limit = TableGridModel.standardLimit
     public private(set) var offset = 0
@@ -189,9 +206,12 @@ public final class TableGridModel {
         do {
             let page = try await browser.fetchPage(table: table, schema: schema, filters: appliedFilters, sorts: effectiveSorts, limit: limit, offset: offset)
             guard mine == attempt else { return }
+            clearEdits()
             columns = page.columns
             rows = page.rows
-            clearEdits()
+            let same = page.documents.map { $0.fields?.first?.value } == documents.map { $0.fields?.first?.value }
+            documents = page.documents
+            documentView?.rowsWereRead(same: same)
             hiddenColumns.formIntersection(Set(page.columns.map(\.name)))
             selectedRows = IndexSet()
             revision += 1
@@ -391,11 +411,15 @@ public final class TableGridModel {
     /// Rows of the page plus the new rows under them.
     public var displayRowCount: Int { rows.count + insertedRows.count }
 
-    public var hasChanges: Bool { !changedCells.isEmpty || !deletedRows.isEmpty || !insertedRows.isEmpty }
+    public var hasChanges: Bool { !changedCells.isEmpty || !deletedRows.isEmpty || !insertedRows.isEmpty || documentView?.hasDrafts == true }
+
+    /// A document is being typed; its row changes a moment later.
+    func draftsChanged() { onPendingChanged?(hasChanges) }
 
     /// How many rows Commit will touch.
     public var changeCount: Int {
-        Set(changedCells.keys).union(deletedRows).count + insertedRows.count
+        let drafts = documentView?.draftRows.filter { $0 < rows.count } ?? []
+        return Set(changedCells.keys).union(deletedRows).union(drafts).count + insertedRows.count
     }
 
     public func rowState(_ row: Int) -> RowState {
@@ -427,7 +451,10 @@ public final class TableGridModel {
     public func setValue(_ value: GridValue?, row: Int, column: Int) {
         guard !refusedAsReadOnly(), row < displayRowCount, column < columns.count, rowState(row) != .deleted else { return }
         if row >= rows.count {
-            insertedRows[row - rows.count][column] = value
+            let new = row - rows.count
+            // A step to undo can be from before a column was added.
+            while insertedRows[new].count <= column { insertedRows[new].append(nil) }
+            insertedRows[new][column] = value
         } else {
             // An existing row has no "default" to go back to.
             guard let value else { return }
@@ -572,14 +599,14 @@ public final class TableGridModel {
             default: return .text(text)
             }
         case .text, .binary: return .text(text)
-        case .null:
+        case .null, .absent:
             // Nothing to go by in the cell: the other rows of the column say what it holds.
             for other in rows {
                 switch other[column] {
                 case .number: return .number(text)
                 case .json: return .json(text)
                 case .moment: return .moment(text)
-                case .null: continue
+                case .null, .absent: continue
                 default: return .text(text)
                 }
             }
@@ -604,7 +631,11 @@ public final class TableGridModel {
         guard !refusedAsReadOnly() else { return }
         let keys = Set(columnInfo.filter(\.isPrimaryKey).map(\.name))
         let copies = selectedRows.filter { $0 < displayRowCount && rowState($0) != .deleted }.map { row in
-            columns.indices.map { keys.contains(columns[$0].name) ? nil : displayValue(row: row, column: $0) }
+            columns.indices.map { index -> GridValue? in
+                // A field the document does not have is not in its copy either.
+                if keys.contains(columns[index].name) || (row < documents.count && document(row: row)?[columns[index].name] == nil) { return nil }
+                return displayValue(row: row, column: index)
+            }
         }
         guard !copies.isEmpty else { return }
         insertedRows.append(contentsOf: copies)
@@ -658,7 +689,7 @@ public final class TableGridModel {
 
     /// Shows the statements Commit would run.
     public func previewChanges() {
-        guard hasChanges else { return }
+        guard hasChanges, finishDrafts(), hasChanges else { return }
         do {
             preview = try browser.previewEdits(table: table, schema: schema, edits: editSet())
             editProblem = nil
@@ -672,7 +703,7 @@ public final class TableGridModel {
     @ObservationIgnored public var confirm: (([String]) async -> Bool)?
 
     public func commitChanges() async {
-        guard hasChanges, !isCommitting else { return }
+        guard hasChanges, !isCommitting, finishDrafts(), hasChanges else { return }
         isCommitting = true
         defer { isCommitting = false }
         if let confirm {
@@ -717,6 +748,13 @@ public final class TableGridModel {
             + deletedRows.map { line("deleted", $0, Array(columns.indices)) }
     }
 
+    /// Takes over the documents still being typed; `false` when one of them is not valid.
+    private func finishDrafts() -> Bool {
+        guard let documentView, let problem = documentView.finishDrafts() else { return true }
+        editProblem = problem
+        return false
+    }
+
     private func blockedByChanges() -> Bool {
         guard hasChanges else { return false }
         editProblem = "Commit or discard the changes first."
@@ -733,6 +771,13 @@ public final class TableGridModel {
 
     private func clearEdits() {
         let had = hasChanges
+        documentView?.forgetDrafts()
+        if addedColumns > 0 {
+            columns.removeLast(addedColumns)
+            for index in rows.indices { rows[index].removeLast(addedColumns) }
+            addedColumns = 0
+            revision += 1
+        }
         changedCells = [:]
         deletedRows = IndexSet()
         insertedRows = []

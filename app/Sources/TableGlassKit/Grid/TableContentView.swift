@@ -32,7 +32,7 @@ struct TableContentView: View {
                 FilterBarView(model: model, style: style)
                 Divider()
             }
-            if model.find.isShown {
+            if model.find.isShown, model.shownRows == .data {
                 GridSearchBar(model: model.find, columns: model.visibleColumns.map(\.column.name), style: style)
                 Divider()
             }
@@ -64,6 +64,9 @@ struct TableContentView: View {
             failure(error)
         } else {
             ZStack(alignment: .top) {
+                if let documents = model.documentView, documents.shown != .data {
+                    DocumentsView(model: documents, style: style)
+                } else {
                 TableGridView(
                     model: model, style: style, revision: model.revision, editRevision: model.editRevision, columnRequestRevision: model.columnRequestRevision, sorts: model.sorts,
                     run: { action in Task { await action(model) } },
@@ -72,6 +75,7 @@ struct TableContentView: View {
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                 )
+                }
                 if model.displayRowCount == 0, model.error == nil, !model.isLoading {
                     Text(model.isQueryResult ? "The query returned no rows" : model.offset > 0 ? "No rows on this page" : model.appliedFilters.isEmpty ? "This table has no rows" : "No rows match the filter")
                         .font(.callout)
@@ -79,7 +83,7 @@ struct TableContentView: View {
                         .padding(.top, 70)
                         .uiID("grid.empty")
                 }
-                if model.showsJumpBar {
+                if model.showsJumpBar, model.shownRows == .data {
                     JumpBar(model: model, style: style)
                         .padding(.top, 34)
                 }
@@ -161,7 +165,7 @@ struct TableContentView: View {
             }
             // The order of the reference app: the views, add a row, the row count in the middle, then filters, columns and pages.
             if !model.isQueryResult {
-            Button { model.addRow() } label: {
+            Button { model.addRowInView() } label: {
                 Label("Row", systemImage: "plus")
             }
             .disabled(!model.isEditable)
@@ -173,6 +177,7 @@ struct TableContentView: View {
                 Text(model.changeCount == 1 ? "1 row changed · ⌘S commits" : "\(model.changeCount) rows changed · ⌘S commits")
                     .font(.callout)
                     .foregroundStyle(.orange)
+                    .lineLimit(1)
                     .uiID("grid.pending", text: "\(model.changeCount)")
             }
             Spacer(minLength: 0)
@@ -218,7 +223,7 @@ struct TableContentView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .disabled(model.columns.isEmpty)
+            .disabled(model.columns.isEmpty || model.shownRows != .data)
             .help("Choose the columns to show, or jump to one")
             .uiID("grid.columns")
             .popover(isPresented: $model.showsColumnChooser, arrowEdge: .top) {

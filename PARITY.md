@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 983 built, 65 partly, 133 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1002 built, 65 partly, 114 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -116,6 +116,9 @@ Compared so far:
   spacing for the editor, the data table and the sidebar. The key names in a theme file are TableGlass's own, so a TablePlus
   theme file does not load. Chosen here: which colour is in which tab, the ranges of sizes and paddings, and that a connection
   can be always light or always dark. The chart and map colours wait for the charts and the map.
+- 2026-12-24, Json and Tree views: a MongoDB collection and a Redis key tab can be shown as Json or as a tree, and changed
+  there. Chosen here: + Row, Delete and the tree's Delete also work on Redis keys; the fields key, value, type and ttl of a
+  Redis row are fixed; Structure and Index are not shown for Redis. How TablePlus does these on Redis is still to be compared.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1469,9 +1472,9 @@ Redis and Valkey. The connection form is in CONN. Most rows here carry a questio
 | REDIS-11 | Read a hash key with its fields | Grid ? | Redis | open, built |
 | REDIS-12 | Read a stream key with its entries | Grid ? | Redis | open, built |
 | REDIS-13 | Read a JSON key (RedisJSON type) | Grid ? | Redis | open, built |
-| REDIS-14 | Switch a table tab between the views Data, Json and Tree | Bottom bar: "Json" and "Tree" next to "Data" | Redis | open, not built: The bottom bar has only Data Structure and Index; there are no Json and Tree views of a tab |
-| REDIS-15 | Json and Tree views of a key (see the Json and Tree rows in MONGO) | Bottom bar "Json", "Tree" | Redis | open, not built: There are no Json and Tree views of a key (only Quick Look shows one cell as a tree) |
-| REDIS-16 | Structure and Index views of a Redis table tab (shown at all ?) | ? | Redis | open, not built: Redis has no structure reader so the Structure and Index segments show but are disabled |
+| REDIS-14 | Switch a table tab between the views Data, Json and Tree | Bottom bar: "Json" and "Tree" next to "Data" | Redis | open, built |
+| REDIS-15 | Json and Tree views of a key (see the Json and Tree rows in MONGO) | Bottom bar "Json", "Tree" | Redis | open, built |
+| REDIS-16 | Structure and Index views of a Redis table tab (shown at all ?) | ? | Redis | open, built |
 | REDIS-17 | Change the value of a string key (steps ?) | ? | Redis | open, built |
 | REDIS-18 | Change or add fields of a hash (steps ?) | ? | Redis | open, built |
 | REDIS-19 | Change an element of a list; add elements at the head, at the tail or next to another element (steps ?) | ? | Redis | open, built |
@@ -1497,7 +1500,7 @@ The connection form is in CONN. The Json and Tree views are documented; the rest
 | MONGO-01 | List the collections of the database in the item list (sections and other objects ?) | Left sidebar > "Items" ? | Mongo | open, built |
 | MONGO-02 | List and switch databases ? | ⌘K ? | Mongo | open, built |
 | MONGO-03 | Show documents in a grid, one column per top level field (how nested values and missing fields look ?) | Bottom bar "Data" ? | Mongo | open, built |
-| MONGO-04 | Switch a collection tab between the views Data, Json and Tree | Bottom bar: "Json" and "Tree" next to "Data" | Mongo | open, not built: The bottom bar has no Json and Tree views |
+| MONGO-04 | Switch a collection tab between the views Data, Json and Tree | Bottom bar: "Json" and "Tree" next to "Data" | Mongo | open, built |
 | MONGO-05 | Filter documents (which operators ?) | Filter bar ? | Mongo | open, built |
 | MONGO-06 | Create, rename and drop a collection (steps ?) | Item list ? | Mongo | open, partly: Collections are created renamed and dropped only by shell statements in the editor; the item list has no such commands for MongoDB |
 | MONGO-07 | Create and drop a database ? | ⌘K ? | Mongo | open, partly: db.dropDatabase() runs in the editor; the database picker cannot create or drop a MongoDB database |
@@ -1511,20 +1514,20 @@ The docs describe these two views for MongoDB and Redis together (and for two en
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| MONGO-11 | Json view: one numbered box per document or row, with its content as JSON text | Bottom bar "Json" | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-12 | Json view: fold and unfold parts of the text | Json view | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-13 | Json view: edit the text; the row is updated about a second after typing stops and then waits for commit | Type in a box; ⌘S commits | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-14 | Json view: mark a box whose text is not valid JSON by a red number, and do not keep the change until it is fixed | Json view | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-15 | Json view: add an empty document and put the caret in it (on Redis ?) | Bottom bar "+ Row" | Mongo; Redis ? | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-16 | Json view: delete the selected documents (on Redis ?) | Delete key; right-click > "Delete" | Mongo; Redis ? | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-17 | Json view: copy the selected documents as a JSON array | ⌘C | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-18 | Tree view: show each document or row as a tree that opens and closes | Bottom bar "Tree" | Mongo, Redis | open, not built: There is no Tree view of a collection or key tab |
-| MONGO-19 | Tree view: edit the selected value in the right sidebar | Select a value, edit in the sidebar | Mongo, Redis | open, not built: There is no Tree view of a collection or key tab |
-| MONGO-20 | Tree view: open or close all nodes | Button left of the search field: "Expand All" / "Collapse All" | Mongo, Redis | open, not built: There is no Tree view of a collection or key tab |
-| MONGO-21 | Tree view: delete a node (on Redis ?) | Delete key; right-click > "Delete" | Mongo; Redis ? | open, not built: There is no Tree view of a collection or key tab |
-| MONGO-22 | Json and Tree views: find a key or a value; the Tree view opens the nodes that match | Field "Search for key or value..."; ⌘F | Mongo, Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-23 | Json and Tree views: add and remove keys of a document | Edit the text or the tree | Mongo | open, not built: There is no Json view and no Tree view of a collection or key tab |
-| MONGO-24 | Json and Tree views: refuse adding or removing a key, with a message | Edit the text or the tree | Redis | open, not built: There is no Json view and no Tree view of a collection or key tab |
+| MONGO-11 | Json view: one numbered box per document or row, with its content as JSON text | Bottom bar "Json" | Mongo, Redis | open, built |
+| MONGO-12 | Json view: fold and unfold parts of the text | Json view | Mongo, Redis | open, built |
+| MONGO-13 | Json view: edit the text; the row is updated about a second after typing stops and then waits for commit | Type in a box; ⌘S commits | Mongo, Redis | open, built |
+| MONGO-14 | Json view: mark a box whose text is not valid JSON by a red number, and do not keep the change until it is fixed | Json view | Mongo, Redis | open, built |
+| MONGO-15 | Json view: add an empty document and put the caret in it (on Redis ?) | Bottom bar "+ Row" | Mongo; Redis ? | open, built |
+| MONGO-16 | Json view: delete the selected documents (on Redis ?) | Delete key; right-click > "Delete" | Mongo; Redis ? | open, built |
+| MONGO-17 | Json view: copy the selected documents as a JSON array | ⌘C | Mongo, Redis | open, built |
+| MONGO-18 | Tree view: show each document or row as a tree that opens and closes | Bottom bar "Tree" | Mongo, Redis | open, built |
+| MONGO-19 | Tree view: edit the selected value in the right sidebar | Select a value, edit in the sidebar | Mongo, Redis | open, built |
+| MONGO-20 | Tree view: open or close all nodes | Button left of the search field: "Expand All" / "Collapse All" | Mongo, Redis | open, built |
+| MONGO-21 | Tree view: delete a node (on Redis ?) | Delete key; right-click > "Delete" | Mongo; Redis ? | open, built |
+| MONGO-22 | Json and Tree views: find a key or a value; the Tree view opens the nodes that match | Field "Search for key or value..."; ⌘F | Mongo, Redis | open, built |
+| MONGO-23 | Json and Tree views: add and remove keys of a document | Edit the text or the tree | Mongo | open, built |
+| MONGO-24 | Json and Tree views: refuse adding or removing a key, with a message | Edit the text or the tree | Redis | open, built |
 
 ### Editor
 
@@ -1858,7 +1861,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-86 | Clear the selection; close Quick Look | Esc | Data grid | docs | open, built |
 | KEY-87 | Refresh | ⌥⌘R | Data grid | nib (context menu) | open, built |
 | KEY-88 | Choose the columns to show | ⌥⌘F | Data grid | docs (in the menu nib the same key is Find and Replace) | open, partly: The Columns button opens the column chooser, but Option-Cmd-F does nothing on a grid |
-| KEY-89 | Find in the Json and Tree views | ⌘F | Json and Tree views | nib (tooltip), docs | open, not built: Quick Look has no find in its Json and Tree views |
+| KEY-89 | Find in the Json and Tree views | ⌘F | Json and Tree views | nib (tooltip), docs | open, built |
 | KEY-90 | Add a row in the JSON editor of Quick Look | ⌘I | JSON editor | nib (tooltip) | open, built |
 
 ### Filter bar

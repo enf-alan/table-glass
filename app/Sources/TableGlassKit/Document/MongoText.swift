@@ -189,9 +189,17 @@ public enum MongoText {
         }
     }
 
-    private static func value(_ cell: GridValue, as kind: MongoKind, field: String) throws -> JSONValue {
+    static func value(_ cell: GridValue, as kind: MongoKind, field: String) throws -> JSONValue {
         if case .null = cell { return .null }
         if case .bool(let flag) = cell { return .bool(flag) }
+        // JSON says itself what kind of value it is.
+        if case .json(let text) = cell {
+            do {
+                return try JSONValue(parsing: text)
+            } catch {
+                throw ConnectionFailure("\"\(field)\" is not valid JSON. \(error.localizedDescription)")
+            }
+        }
         return try value(cell.copyText, as: kind, field: field)
     }
 
@@ -291,8 +299,9 @@ public enum MongoText {
                     throw ConnectionFailure("The _id of a document cannot be changed. Add a new document and delete this one.")
                 }
                 let query = JSONValue.object(["_id": try id(key)])
-                let set = JSONValue.object(try changes.map { JSONField($0.column, try value($0.value, as: kinds[$0.column] ?? .unknown, field: $0.column)) })
-                let update = JSONValue.object(["$set": set])
+                let set = try changes.filter { $0.value != .absent }.map { JSONField($0.column, try value($0.value, as: kinds[$0.column] ?? .unknown, field: $0.column)) }
+                let unset = changes.filter { $0.value == .absent }.map { JSONField($0.column, .string("")) }
+                let update = JSONValue.object((set.isEmpty ? [] : [JSONField("$set", .object(set))]) + (unset.isEmpty ? [] : [JSONField("$unset", .object(unset))]))
                 return MongoWrite(
                     command: JSONValue.object(["update": name, "updates": .array([.object(["q": query, "u": update])])]).text,
                     shell: "\(reference(collection)).updateOne(\(query.text), \(update.text))", needsMatch: true
@@ -300,7 +309,7 @@ public enum MongoText {
             case .insert(let values):
                 let fields = try values.compactMap { cell -> JSONField? in
                     // An empty _id is left to the server.
-                    if cell.column == "_id", cell.value.isPlaceholder { return nil }
+                    if cell.value == .absent || (cell.column == "_id" && cell.value.isPlaceholder) { return nil }
                     return JSONField(cell.column, try value(cell.value, as: kinds[cell.column] ?? .unknown, field: cell.column))
                 }
                 let document = JSONValue.object(fields)

@@ -59,7 +59,7 @@ final class EditorGutter: NSView {
     /// The lines on the screen: number, where it starts in the text, and its place in the gutter.
     private func visibleLines() -> [(number: Int, start: Int, rect: NSRect)] {
         guard let view, let layout = view.layoutManager, let container = view.textContainer else { return [] }
-        let offset = view.textContainerOrigin.y - view.visibleRect.minY
+        let offset = view.textContainerOrigin.y - (view.enclosingScrollView?.contentView.bounds.minY ?? 0)
         let length = (view.string as NSString).length
         let shown = layout.characterRange(forGlyphRange: layout.glyphRange(forBoundingRect: view.visibleRect, in: container), actualGlyphRange: nil)
         var result: [(Int, Int, NSRect)] = []
