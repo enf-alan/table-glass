@@ -1008,3 +1008,54 @@ struct GridFileTests {
         #expect(model.editProblem == "\"tg-none.bin\" could not be read.")
     }
 }
+
+@MainActor
+@Suite("Jump bar and word selection")
+struct JumpTests {
+    @Test("A number is a row of the page or of the table; text finds columns, prefix first")
+    func targets() async {
+        let model = TableGridModel(table: "t", schema: nil, browser: FakeTable(total: 1000), limit: 100)
+        await model.reload()
+        model.openJumpBar()
+        #expect(model.showsJumpBar && model.jumpTargets == [.column("id"), .column("label"), .column("note")])
+        model.jumpText = "L"
+        #expect(model.jumpTargets == [.column("label")])
+        model.jumpText = "e"
+        #expect(model.jumpTargets == [.column("label"), .column("note")])
+        model.moveJumpChoice(by: 1)
+        #expect(model.jumpChoice == 1)
+        model.moveJumpChoice(by: 1)
+        #expect(model.jumpChoice == 0)
+        model.moveJumpChoice(by: -1)
+        #expect(model.jumpChoice == 1)
+        model.jumpText = "zz"
+        #expect(model.jumpTargets.isEmpty && model.jumpChoice == 0)
+        await model.acceptJump()
+        #expect(model.showsJumpBar)
+        // On the first page a row of the page is the same row of the table: one suggestion.
+        model.jumpText = "7"
+        #expect(model.jumpTargets == [.pageRow(7)])
+        model.jumpText = "250"
+        #expect(model.jumpTargets == [.tableRow(250)])
+        await model.acceptJump()
+        #expect(!model.showsJumpBar && model.offset == 200 && model.selectedRows == IndexSet(integer: 49))
+        #expect(model.columnRequest == .row(49))
+        model.openJumpBar()
+        model.jumpText = "7"
+        #expect(model.jumpTargets == [.pageRow(7), .tableRow(7)])
+        await model.jump(to: .pageRow(7))
+        #expect(model.offset == 200 && model.selectedRows == IndexSet(integer: 6))
+        model.jumpText = "5000"
+        #expect(model.jumpTargets.isEmpty)
+        #expect(TableGridModel.JumpTarget.tableRow(3).title == "Row 3 of the table")
+    }
+
+    @Test("Select all Words finds whole words only")
+    func words() {
+        func found(_ word: String, _ text: String) -> [Int] { EditorTextView.occurrences(of: word, in: text).map(\.location) }
+        #expect(found("id", "select id, idx, user_id, id from t where id=1") == [7, 25, 41])
+        #expect(found("ID", "id ID") == [3])
+        #expect(found("a", "a") == [0] && found("", "abc").isEmpty && found("x", "abc").isEmpty)
+        #expect(found("é", "é e é") == [0, 4])
+    }
+}

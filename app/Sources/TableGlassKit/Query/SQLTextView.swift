@@ -253,6 +253,109 @@ struct SQLTextView: NSViewRepresentable {
 final class EditorTextView: NSTextView {
     weak var coordinator: SQLTextView.Coordinator?
 
+    /// The word the caret is in or next to; the selection itself when there is one.
+    private var currentWord: NSRange {
+        let selected = selectedRange()
+        if selected.length > 0 { return selected }
+        let text = string as NSString
+        func isWord(_ index: Int) -> Bool {
+            guard index >= 0, index < text.length, let scalar = Unicode.Scalar(text.character(at: index)) else { return index >= 0 && index < text.length }
+            return CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
+        }
+        var start = selected.location, end = selected.location
+        while isWord(start - 1) { start -= 1 }
+        while isWord(end) { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// "Edit > Select Word".
+    @objc func selectCurrentWord(_ sender: Any?) {
+        let word = currentWord
+        guard word.length > 0 else { return }
+        setSelectedRange(word)
+        scrollRangeToVisible(word)
+    }
+
+    /// "Edit > Select all Words" (⌃⌘G): every place the current word stands as a whole word.
+    /// What is typed next goes into all of them.
+    @objc func selectAllWords(_ sender: Any?) {
+        let word = currentWord
+        guard word.length > 0 else { return }
+        let ranges = Self.occurrences(of: (string as NSString).substring(with: word), in: string)
+        guard !ranges.isEmpty else { return }
+        setSelectedRanges(ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+        linked = ranges
+    }
+
+    /// The places "Select all Words" chose. Typing and Backspace go to all of them, until the
+    /// selection is moved by anything else.
+    private var linked: [NSRange]?
+    private var applyingLinked = false
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        if !applyingLinked { linked = nil }
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    /// Changes every linked place at once. False when there are none, so the usual editing goes on.
+    private func changeLinked(_ change: (NSRange) -> (NSRange, String)) -> Bool {
+        guard let places = linked, places.count > 1, let storage = textStorage else { return false }
+        let edits = places.map(change)
+        guard shouldChangeText(inRanges: edits.map { NSValue(range: $0.0) }, replacementStrings: edits.map(\.1)) else { return true }
+        applyingLinked = true
+        defer { applyingLinked = false }
+        storage.beginEditing()
+        var carets: [NSRange] = []
+        var shift = 0
+        for (range, text) in edits {
+            let at = NSRange(location: range.location + shift, length: range.length)
+            storage.replaceCharacters(in: at, with: text)
+            let length = (text as NSString).length
+            carets.append(NSRange(location: at.location + length, length: 0))
+            shift += length - range.length
+        }
+        storage.endEditing()
+        didChangeText()
+        linked = carets
+        if let last = carets.last {
+            super.setSelectedRanges([NSValue(range: last)], affinity: .downstream, stillSelecting: false)
+        }
+        return true
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        if changeLinked({ ($0, text) }) { return }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let done = changeLinked { place in
+            if place.length > 0 { return (place, "") }
+            return place.location > 0 ? (NSRange(location: place.location - 1, length: 1), "") : (place, "")
+        }
+        if !done { super.deleteBackward(sender) }
+    }
+
+    /// Where `word` stands in `text` with no letter, digit or underscore right before or after it.
+    static func occurrences(of word: String, in text: String) -> [NSRange] {
+        let whole = text as NSString
+        guard !word.isEmpty else { return [] }
+        func isWord(_ index: Int) -> Bool {
+            guard index >= 0, index < whole.length, let scalar = Unicode.Scalar(whole.character(at: index)) else { return false }
+            return CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
+        }
+        var found: [NSRange] = []
+        var from = 0
+        while from < whole.length {
+            let range = whole.range(of: word, options: [], range: NSRange(location: from, length: whole.length - from))
+            if range.location == NSNotFound { break }
+            if !isWord(range.location - 1), !isWord(range.location + range.length) { found.append(range) }
+            from = range.location + max(range.length, 1)
+        }
+        return found
+    }
+
     override func keyDown(with event: NSEvent) {
         guard let coordinator else { return super.keyDown(with: event) }
         let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])

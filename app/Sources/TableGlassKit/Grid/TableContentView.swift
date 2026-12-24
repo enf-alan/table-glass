@@ -63,6 +63,10 @@ struct TableContentView: View {
                         .padding(.top, 70)
                         .uiID("grid.empty")
                 }
+                if model.showsJumpBar {
+                    JumpBar(model: model, style: style)
+                        .padding(.top, 34)
+                }
                 if let problem = model.editProblem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
@@ -388,5 +392,83 @@ struct ColumnListPopover: View {
             model.columnSearch = ""
             searching = true
         }
+    }
+}
+
+/// The bar that ⌘L opens over the grid: type a row number or part of a column's name.
+private struct JumpBar: View {
+    @Bindable var model: TableGridModel
+    let style: AppStyle
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let targets = model.jumpTargets
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.turn.down.right")
+                    .foregroundStyle(style.secondary)
+                TextField("", text: $model.jumpText, prompt: Text("Row number or column name"))
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit { Task { await model.acceptJump() } }
+                    .onExitCommand { model.closeJumpBar() }
+                    .onKeyPress(.downArrow) { model.moveJumpChoice(by: 1); return .handled }
+                    .onKeyPress(.upArrow) { model.moveJumpChoice(by: -1); return .handled }
+                    .onKeyPress(keys: ["n", "p"]) { press in
+                        guard press.modifiers == .control else { return .ignored }
+                        model.moveJumpChoice(by: press.key == "n" ? 1 : -1)
+                        return .handled
+                    }
+                    .uiID("jump.text")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            Divider()
+            if targets.isEmpty {
+                Text("No row and no column matches")
+                    .font(.callout)
+                    .foregroundStyle(style.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .uiID("jump.none")
+            }
+            ForEach(Array(targets.enumerated()), id: \.offset) { index, target in
+                Button {
+                    Task { await model.jump(to: target) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: icon(target))
+                            .frame(width: 16)
+                            .foregroundStyle(style.secondary)
+                        Text(target.title)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(index == model.jumpChoice ? style.accent.color.opacity(0.26) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .uiID("jump.target.\(index)", text: (index == model.jumpChoice ? "> " : "") + target.title)
+            }
+            Text("Return goes there · ⌃N and ⌃P move · Esc closes")
+                .font(.caption)
+                .foregroundStyle(style.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
+        }
+        .frame(width: 360)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .onAppear { focused = true }
+        .uiID("jump.bar")
+    }
+
+    private func icon(_ target: TableGridModel.JumpTarget) -> String {
+        if case .column = target { return "tablecells" }
+        return "number"
     }
 }

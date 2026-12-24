@@ -209,6 +209,8 @@ public final class WorkspaceModel {
     public private(set) var grids: [UUID: TableGridModel] = [:]
     /// The item each item tab shows, to open its grid again after a reconnect.
     @ObservationIgnored private var tabItems: [UUID: SidebarItem] = [:]
+    /// For each tab, the items it showed before the present one and those gone back from.
+    @ObservationIgnored private var tabHistory: [UUID: (back: [SidebarItem], forward: [SidebarItem])] = [:]
 
     /// The grid of the tab in front, if that tab shows rows.
     public var currentGrid: TableGridModel? {
@@ -803,6 +805,7 @@ public final class WorkspaceModel {
         grids = grids.filter { itemTabs.contains($0.key) }
 
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
+        tabHistory = tabHistory.filter { itemTabs.contains($0.key) }
         let drawing = Set(tabs.filter { $0.kind == .diagram }.map(\.id))
         diagrams = diagrams.filter { drawing.contains($0.key) }
         let defining = Set(tabs.filter { if case .definition = $0.kind { true } else { false } }.map(\.id))
@@ -966,6 +969,52 @@ public final class WorkspaceModel {
         pinnedItemIDs = Set(all[pinsPlace] ?? [])
     }
 
+    private func show(_ item: SidebarItem, inTabAt index: Int) {
+        newTables[tabs[index].id] = nil
+        tabs[index].kind = .item(name: item.name)
+        tabs[index].customName = nil
+        attachGrid(to: tabs[index].id, item)
+    }
+
+    /// The front tab, when it shows an item and has nothing waiting for Commit.
+    private var steppableTab: Int? {
+        guard let index = selectedIndex, !tabs[index].hasPendingChanges, case .item = tabs[index].kind else { return nil }
+        return index
+    }
+
+    /// "Navigate > Go Back" has an item to go to.
+    public var canGoBackInTab: Bool { steppableTab.map { !(tabHistory[tabs[$0].id]?.back.isEmpty ?? true) } ?? false }
+    public var canGoForwardInTab: Bool { steppableTab.map { !(tabHistory[tabs[$0].id]?.forward.isEmpty ?? true) } ?? false }
+
+    /// "Navigate > Go Back" (⌃⌘←): the item this tab showed before.
+    public func goBackInTab() {
+        step(back: true)
+    }
+
+    /// "Navigate > Go Forward" (⌃⌘→).
+    public func goForwardInTab() {
+        step(back: false)
+    }
+
+    private func step(back: Bool) {
+        guard let index = steppableTab else { return }
+        let id = tabs[index].id
+        guard var history = tabHistory[id], let shown = tabItems[id] else { return }
+        // An item that was deleted since is passed over.
+        var target: SidebarItem?
+        while target == nil, let next = back ? history.back.popLast() : history.forward.popLast() {
+            if sections.contains(where: { $0.items.contains(next) }) { target = next }
+        }
+        guard let target else {
+            tabHistory[id] = history
+            return
+        }
+        if back { history.forward.append(shown) } else { history.back.append(shown) }
+        tabHistory[id] = history
+        selectedItemID = target.id
+        show(target, inTabAt: index)
+    }
+
     /// Shows an item. A plain click reuses the current tab when that is an empty
     /// tab or an item tab without pending changes; `inNewTab` always opens one.
     public func openItem(_ item: SidebarItem, inNewTab: Bool = false) {
@@ -977,10 +1026,12 @@ public final class WorkspaceModel {
         if !inNewTab, let index = selectedIndex, !tabs[index].hasPendingChanges {
             switch tabs[index].kind {
             case .empty, .item, .newTable:
-                newTables[tabs[index].id] = nil
-                tabs[index].kind = .item(name: item.name)
-                tabs[index].customName = nil
-                attachGrid(to: tabs[index].id, item)
+                // The item this tab showed can be gone back to.
+                if case .item = tabs[index].kind, let shown = tabItems[tabs[index].id], shown.id != item.id {
+                    tabHistory[tabs[index].id, default: ([], [])].back.append(shown)
+                    tabHistory[tabs[index].id]?.forward = []
+                }
+                show(item, inTabAt: index)
                 return
             case .query, .definition, .overview, .diagram:
                 break

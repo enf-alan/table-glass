@@ -210,6 +210,9 @@ public final class QueryTabModel {
         }
     }
 
+    /// The pane under the editor with the bar and the results; "Toggle Query Results Pane" hides it.
+    public var showsResults = true
+
     public func perform(_ action: EditorAction) {
         if action == .beautify || action == .uglify, !isSQL { return }
         do {
