@@ -1434,3 +1434,44 @@ pub async fn check_structure(f: &Flavor) {
     conn.apply_item_operations(vec![drop(&copy)]).await.unwrap();
     conn.disconnect().await;
 }
+
+/// The definitions of the seeded items: each must hold the words given.
+pub async fn check_definitions(f: &Flavor, wanted: &[(&str, ObjectKind, &str)]) {
+    let conn = f.connect().await;
+    let objects = conn.list_objects(None).await.unwrap();
+    for (name, kind, words) in wanted {
+        let object = objects
+            .iter()
+            .find(|o| o.name == *name && o.kind == *kind)
+            .unwrap_or_else(|| panic!("{name} is not in the item list"));
+        let item = TableRef {
+            schema: object.schema.clone(),
+            name: object.name.clone(),
+        };
+        let text = match conn.object_definition(item, *kind).await {
+            Ok(text) => text,
+            // MySQL hides the body of a routine from a user who did not make it.
+            Err(error) if error.message().contains("SHOW_ROUTINE") => continue,
+            Err(error) => panic!("{name}: {error:?}"),
+        };
+        assert!(
+            text.to_lowercase().contains(&words.to_lowercase()),
+            "{name}: {text}"
+        );
+        assert!(text.to_uppercase().starts_with("CREATE"), "{name}: {text}");
+        assert!(
+            text.ends_with(';') && !text.ends_with(";;"),
+            "{name}: {text}"
+        );
+    }
+    let missing = TableRef {
+        schema: objects.first().and_then(|o| o.schema.clone()),
+        name: "tg_no_such_view".into(),
+    };
+    assert!(
+        conn.object_definition(missing, ObjectKind::View)
+            .await
+            .is_err()
+    );
+    conn.disconnect().await;
+}

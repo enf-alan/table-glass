@@ -286,6 +286,23 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn definitions() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_definitions(
+                    &f,
+                    &[
+                        ("active_customers", ObjectKind::View, "customers"),
+                        ("customer_order_count", ObjectKind::Function, "returns"),
+                        ("orders_for_customer", ObjectKind::Procedure, "procedure"),
+                        ("orders", ObjectKind::Table, "create table"),
+                    ],
+                )
+                .await;
+            }
+
+            #[tokio::test]
             async fn every_type() {
                 let Some(f) = ready($engine).await else {
                     return;

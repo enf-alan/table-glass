@@ -594,3 +594,16 @@ async fn structure_changes() {
     let Some(f) = ready() else { return };
     check_structure(&f).await;
 }
+
+#[tokio::test]
+async fn definitions() {
+    let Some(f) = ready() else { return };
+    check_definitions(
+        &f,
+        &[
+            ("active_customers", ObjectKind::View, "from customers"),
+            ("orders", ObjectKind::Table, "create table"),
+        ],
+    )
+    .await;
+}
