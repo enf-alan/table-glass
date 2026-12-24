@@ -120,11 +120,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $model.showsProcesses) {
             ProcessListView(model: model)
         }
-        .sheet(isPresented: Binding(get: { model.tablesExport != nil }, set: { if !$0 { model.tablesExport = nil } })) {
-            if let export = model.tablesExport {
-                TablesExportSheet(model: export) { model.tablesExport = nil }
-            }
-        }
+        .modifier(TransferSheets(model: model))
         .sheet(isPresented: $model.showsUsers) {
             if let users = model.users {
                 UsersView(model: users, connectionName: model.connection.name) { model.showsUsers = false }
@@ -758,7 +754,14 @@ struct ItemMenu: View {
                 .disabled(!(item.kind == .table || item.kind == .view))
         }
         Menu("Import") {
-            later("From CSV...")
+            Button("From CSV...") {
+                Task {
+                    if let file = await ImportPanel.choose(types: ["csv", "tsv", "txt"], message: "Choose the CSV file to import") {
+                        model.importCSV(file: file, into: item)
+                    }
+                }
+            }
+            .disabled(!model.canImportRows)
             later("From JSON...")
             Divider()
             later("From SQL Dump...")
@@ -790,5 +793,32 @@ struct ItemMenu: View {
     static func newOrder(_ groups: [String]) -> [String] {
         let order = ["Views", "Functions", "Procedures", "Materialized Views"]
         return groups.sorted { (order.firstIndex(of: $0) ?? order.count) < (order.firstIndex(of: $1) ?? order.count) }
+    }
+}
+
+/// The export and import windows of a workspace, apart from the main view so the compiler can check each in time.
+private struct TransferSheets: ViewModifier {
+    @Bindable var model: WorkspaceModel
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: showsExport) {
+                if let export = model.tablesExport {
+                    TablesExportSheet(model: export) { model.tablesExport = nil }
+                }
+            }
+            .sheet(isPresented: showsImport) {
+                if let wizard = model.csvImport {
+                    CSVImportSheet(model: wizard) { model.csvImport = nil }
+                }
+            }
+    }
+
+    private var showsExport: Binding<Bool> {
+        Binding(get: { model.tablesExport != nil }, set: { if !$0 { model.tablesExport = nil } })
+    }
+
+    private var showsImport: Binding<Bool> {
+        Binding(get: { model.csvImport != nil }, set: { if !$0 { model.csvImport = nil } })
     }
 }

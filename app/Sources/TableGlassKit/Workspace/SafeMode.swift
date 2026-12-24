@@ -189,6 +189,21 @@ extension WorkspaceModel {
         return await ask(prompt)
     }
 
+    /// The same question, asked for a window that covers this one (an import wizard): that window steps
+    /// aside while the question is up, since the question shows on the window under it.
+    func confirmSending(_ statements: [String], hide: () -> Void, show: () -> Void) async -> Bool {
+        let language = queryLanguage
+        let asks = SafeGate.asks(connection.safeMode, for: statements, language: language)
+            || (settings?.warnsWithoutWhere == true && statements.contains { SafeGate.sweeps($0, language: language) })
+        guard asks else { return true }
+        hide()
+        try? await Task.sleep(for: .milliseconds(500))
+        let answer = await confirmSending(statements)
+        try? await Task.sleep(for: .milliseconds(500))
+        show()
+        return answer
+    }
+
     /// The toolbar's level menu: lowering the level from a safe mode wants the password first.
     public func requestSafeMode(_ mode: SafeMode) async {
         guard mode != connection.safeMode else { return }

@@ -391,3 +391,62 @@ struct ExportWriterTests {
         #expect(text == "-- Table: t\n-- Exported\n\nINSERT 1;\nINSERT 2;\n")
     }
 }
+
+@Suite("CSV import: reading the file and matching its columns")
+struct CSVImportTests {
+    private func all(_ text: String, delimiter: Character = ",", quote: Character? = "\"") -> (rows: [[CSVField]], cut: Bool) {
+        var reader = CSVReader(text, delimiter: delimiter, quote: quote)
+        let rows = reader.rows(limit: 1000)
+        return (rows, reader.endedInsideQuote)
+    }
+
+    @Test("Quoted values keep delimiters, line breaks and doubled quotes; a quoted empty value is not NULL")
+    func quoted() {
+        let read = all("id,name,note\r\n1,\"Ada \"\"the first\"\"\",NULL\r\n2,\"two\nlines, one comma\",\"\"\n3,plain,\n")
+        #expect(read.rows.count == 4)
+        #expect(read.rows[1] == [CSVField("1"), CSVField("Ada \"the first\"", quoted: true), CSVField("NULL")])
+        #expect(read.rows[2] == [CSVField("2"), CSVField("two\nlines, one comma", quoted: true), CSVField("", quoted: true)])
+        #expect(read.rows[3] == [CSVField("3"), CSVField("plain"), CSVField("")])
+        #expect(!read.cut)
+        #expect(CSVImportModel.value(read.rows[1][2]) == .null)
+        #expect(CSVImportModel.value(read.rows[2][2]) == .text(""))
+        #expect(CSVImportModel.value(read.rows[3][2]) == .null)
+        #expect(CSVImportModel.value(CSVField("NULL", quoted: true)) == .text("NULL"))
+        #expect(CSVImportModel.value(nil) == .null)
+    }
+
+    @Test("Other delimiters and quotes, old Mac line ends, empty lines, a byte order mark, no line end at the end")
+    func shapes() {
+        #expect(all("\u{FEFF}a;'x;y';c\r\rd;e;f", delimiter: ";", quote: "'").rows == [
+            [CSVField("a"), CSVField("x;y", quoted: true), CSVField("c")],
+            [CSVField("d"), CSVField("e"), CSVField("f")],
+        ])
+        #expect(all("a\tb\n\n\nc\td\n", delimiter: "\t").rows.map { $0.map(\.text) } == [["a", "b"], ["c", "d"]])
+        // A quote in the middle of a bare value is part of the value.
+        #expect(all("5\" disk,x").rows == [[CSVField("5\" disk"), CSVField("x")]])
+        #expect(all("").rows.isEmpty)
+    }
+
+    @Test("A file that ends inside a quoted value says so")
+    func cutOff() {
+        let read = all("id,name\n1,\"never closed\n2,x\n")
+        #expect(read.cut)
+        #expect(read.rows.count == 2)
+    }
+
+    @Test("The five ways to match file columns to table columns")
+    func matching() {
+        let table = ["id", "name", "price", "note"]
+        let file = ["ID", "price", "extra", "note"]
+        #expect(CSVMatching.name.targets(file: file, table: table) == [nil, "price", nil, "note"])
+        #expect(CSVMatching.nameAnyCase.targets(file: file, table: table) == ["id", "price", nil, "note"])
+        #expect(CSVMatching.order.targets(file: file, table: table) == ["id", "name", "price", "note"])
+        // By name first; what is left goes to the column at the same place if nothing took it.
+        #expect(CSVMatching.nameAndOrder.targets(file: file, table: table) == ["id", "price", nil, "note"])
+        #expect(CSVMatching.nameAndOrder.targets(file: ["a", "b"], table: table) == ["id", "name"])
+        #expect(CSVMatching.nameAndOrderAnyCase.targets(file: ["NOTE", "x"], table: table) == ["note", "name"])
+        // More file columns than table columns: the rest is not imported. No table column is used twice.
+        #expect(CSVMatching.order.targets(file: ["1", "2", "3", "4", "5"], table: table) == ["id", "name", "price", "note", nil])
+        #expect(CSVMatching.nameAnyCase.targets(file: ["id", "ID"], table: table) == ["id", nil])
+    }
+}
