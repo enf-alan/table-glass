@@ -287,3 +287,29 @@ struct WorkspaceLinkTests {
         #expect(model.selectedTab?.title == "active_customers")
     }
 }
+
+@Suite("Quick Filter of a cell")
+struct QuickFilterTests {
+    @Test("A value gives TablePlus's five groups, in its order and wording")
+    func value() {
+        let groups = QuickFilter.choices(column: "name", value: .text("Ada"))
+        #expect(groups.map { $0.map(\.title) } == [
+            ["name = 'Ada'", "name <> 'Ada'", "name < 'Ada'", "name > 'Ada'", "name <= 'Ada'", "name >= 'Ada'"],
+            ["name Contains 'Ada'", "name Not contains 'Ada'"],
+            ["name Has prefix 'Ada'", "name Has suffix 'Ada'"],
+            ["name IN (Ada)", "name NOT IN (Ada)"],
+            ["name IS NULL", "name IS NOT NULL"],
+        ])
+        #expect(groups[0][0].op == .equal)
+        #expect(groups[0][0].value == "Ada")
+        #expect(groups[3][1].op == .notInList)
+    }
+
+    @Test("NULL, empty text and binary offer only the NULL tests")
+    func noValue() {
+        for value in [GridValue.null, .text(""), .binary(Data([1]))] {
+            #expect(QuickFilter.choices(column: "notes", value: value).map { $0.map(\.title) } == [["notes IS NULL", "notes IS NOT NULL"]])
+        }
+        #expect(QuickFilter.choices(column: "notes", value: nil).count == 1)
+    }
+}

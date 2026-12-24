@@ -15,6 +15,7 @@
 #   scripts/dev/drive.sh slide <target> <0..1>       click a slider's track at that part of its length
 #   scripts/dev/drive.sh scroll <target> [lines]     turn the scroll wheel over it; negative scrolls up
 #   scripts/dev/drive.sh value <target>             print a field's value
+#   scripts/dev/drive.sh pasteboard                 print what the app last copied (its own clipboard, not yours)
 #   scripts/dev/drive.sh menu <title> <title>...    run a menu bar item
 #   scripts/dev/drive.sh grid [rows]                the data grid: columns, selection, first rows
 #   scripts/dev/drive.sh cell <row> <col> [cmd|shift]  click a cell; "cell <row> <col> menu <item>..." for its menu
@@ -126,6 +127,7 @@ case "$OP" in
     slide) [ $# -ge 2 ] || usage; send "$(json op=slide target="$1" value="$2")" ;;
     scroll) [ $# -ge 1 ] || usage; send "$(json op=scroll target="$1" count="${2:-5}")" ;;
     value) [ $# -ge 1 ] || usage; send "$(json op=value target="$1")" ;;
+    pasteboard) send "$(json op=pasteboard)" ;;
     menu) [ $# -ge 1 ] || usage; send "$(json op=menu path="$(list "$@")")" ;;
     grid) send "$(json op=grid count="${1:-5}")" ;;
     cell)

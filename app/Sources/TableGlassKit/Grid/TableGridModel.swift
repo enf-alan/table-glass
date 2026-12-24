@@ -588,6 +588,24 @@ public final class TableGridModel {
         }
     }
 
+    /// "Quick Filter" of a cell's menu: a new line for that column, applied alone, with the bar open to show it.
+    public func quickFilter(column: String, _ op: GridFilterOperator, value: String) async {
+        var line = FilterLine(column: column)
+        line.op = op
+        line.value = value
+        if let same = filterLines.first(where: { $0.column == column && $0.op == op && $0.value == value }) {
+            // Asked for again: the line that is already there, not a second copy of it.
+            line = same
+            line.isOn = true
+        } else if filterLines.count == 1, filterLines[0].value.isEmpty, appliedLineIDs.isEmpty, filterLines[0].op.fieldCount > 0 {
+            filterLines[0] = line
+        } else {
+            filterLines.append(line)
+        }
+        showsFilterBar = true
+        await apply(lines: [line])
+    }
+
     /// "Apply" on one line: that line alone filters the table.
     public func applyFilter(_ id: UUID) async {
         guard let line = filterLines.first(where: { $0.id == id }) else { return }
@@ -786,5 +804,40 @@ public final class TableGridModel {
     public var detailRow: [(column: GridColumn, value: GridValue)]? {
         guard let first = selectedRows.first, first < displayRowCount else { return nil }
         return columns.enumerated().map { (column: $1, value: displayValue(row: first, column: $0) ?? .text("DEFAULT")) }
+    }
+}
+
+/// What "Quick Filter" offers for a cell, in TablePlus's order and groups.
+public enum QuickFilter {
+    public struct Choice: Equatable, Sendable {
+        public let title: String
+        public let op: GridFilterOperator
+        public let value: String
+    }
+
+    /// `value` is the cell's; `nil` or NULL leaves only the two NULL tests.
+    public static func choices(column: String, value: GridValue?) -> [[Choice]] {
+        let nulls = [GridFilterOperator.isNull, .isNotNull].map { Choice(title: "\(column) \($0.rawValue)", op: $0, value: "") }
+        guard let value, value != .null, case let text = value.display, !isPlaceholder(value) else { return [nulls] }
+        func quoted(_ ops: [GridFilterOperator]) -> [Choice] {
+            ops.map { Choice(title: "\(column) \($0.rawValue) '\(text)'", op: $0, value: text) }
+        }
+        let lists = [GridFilterOperator.inList, .notInList].map { Choice(title: "\(column) \($0.rawValue) (\(text))", op: $0, value: text) }
+        return [
+            quoted([.equal, .notEqual, .less, .greater, .lessOrEqual, .greaterOrEqual]),
+            quoted([.contains, .notContains]),
+            quoted([.hasPrefix, .hasSuffix]),
+            lists,
+            nulls,
+        ]
+    }
+
+    /// Empty text and binary show a word in the grid that is not their value.
+    private static func isPlaceholder(_ value: GridValue) -> Bool {
+        switch value {
+        case .text(let text): text.isEmpty
+        case .binary: true
+        default: false
+        }
     }
 }

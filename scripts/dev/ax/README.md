@@ -10,3 +10,5 @@ Build one with `swiftc -O menudump.swift -o /tmp/menudump`.
 - `axdo <app name> <window title prefix> select-row <text>` or `press <text>`: acts inside the one window whose title starts with the prefix, and refuses when no window or several match. Use it only on a window of a test database.
 
 To compare the menu bars: open the same test table in both apps, then `diff <(menudump TablePlus | cut -f1,2) <(menudump TableGlass | cut -f1,2)` after replacing the app names.
+
+- `axmenu <app> <window title prefix> <text> [nth]`: opens the right-click menu of the element showing that text inside the one matching window, prints it (path, shortcut, on or off) and closes it without choosing. The menu shows on screen for a moment.
