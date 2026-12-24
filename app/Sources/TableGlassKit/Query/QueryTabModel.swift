@@ -9,7 +9,7 @@ public final class QueryTabModel {
         case current = "Run Current"
         case all = "Run All"
 
-        public var keys: String { self == .current ? "⌘↩" : "⇧⌘↩" }
+        public var keys: String { self == .current ? "⌘↵" : "⇧⌘↵" }
     }
 
     /// What one statement did.

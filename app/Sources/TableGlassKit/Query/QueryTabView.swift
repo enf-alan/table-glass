@@ -42,7 +42,76 @@ struct QueryTabView: View {
     // MARK: The bar under the editor
 
     private var bar: some View {
+        // In the reference app's order: settings and the caret on the left; row limit, Beautify and Run on the right.
         HStack(spacing: 10) {
+            Menu {
+                Toggle("Return on Error", isOn: $model.returnOnError)
+                Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
+                Menu("Autocomplete options") {
+                    Toggle("Tables", isOn: Binding(get: { settings.suggestTables }, set: { settings.suggestTables = $0 }))
+                    Toggle("Functions", isOn: Binding(get: { settings.suggestFunctions }, set: { settings.suggestFunctions = $0 }))
+                    Toggle("Keywords", isOn: Binding(get: { settings.suggestKeywords }, set: { settings.suggestKeywords = $0 }))
+                    Divider()
+                    Toggle("Automatically add a whitespace", isOn: Binding(get: { settings.spaceAfterSuggestion }, set: { settings.spaceAfterSuggestion = $0 }))
+                    Divider()
+                    Toggle("Disable all suggestions", isOn: Binding(get: { settings.suggestsNothing }, set: { settings.setSuggestions(off: $0) }))
+                }
+                Picker("Font Size", selection: Binding(get: { settings.fontSize }, set: { settings.fontSize = $0 })) {
+                    ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
+                }
+            } label: {
+                Label("Editor settings", systemImage: "gearshape").labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Editor settings")
+            .accessibilityLabel("Editor settings")
+            .uiID("query.settings")
+            Text(model.caretText)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(style.secondary)
+                .fixedSize()
+                .help("Line, column and offset of the caret")
+                .uiID("query.caret", text: model.caretText)
+            Text(model.status)
+                .font(.callout)
+                .foregroundStyle(model.statusIsError ? Color.red : style.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(model.status)
+                .uiID("query.status", text: model.status)
+            Spacer()
+            Menu {
+                Picker("Row limit", selection: $model.rowLimit) {
+                    ForEach(QueryTabModel.rowLimits, id: \.self) { Text(QueryTabModel.label(for: $0)).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(QueryTabModel.label(for: model.rowLimit))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("How many rows of each statement to keep")
+            .uiID("query.limit", text: QueryTabModel.label(for: model.rowLimit))
+            Button("Beautify ⌘I") { model.perform(.beautify) }
+                .disabled(!model.isSQL)
+                .help(model.isSQL ? "Lay the SQL out over lines (⌘I). With a selection, only the selection." : "Beautify lays out SQL. This connection has no SQL.")
+                .uiID("query.beautify")
+            Menu {
+                Button("Beautify  ⌘I") { model.perform(.beautify) }
+                Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
+            } label: {
+                Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(!model.isSQL)
+            .help("Beautify or Uglify")
+            .accessibilityLabel("Beautify options")
+            .uiID("query.beautifyMenu")
             if model.isRunning {
                 Button {
                     Task { await model.cancel() }
@@ -85,74 +154,6 @@ struct QueryTabView: View {
                 .accessibilityLabel("Run options")
                 .uiID("query.runMenu")
             }
-            Menu {
-                Picker("Row limit", selection: $model.rowLimit) {
-                    ForEach(QueryTabModel.rowLimits, id: \.self) { Text(QueryTabModel.label(for: $0)).tag($0) }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Text(QueryTabModel.label(for: model.rowLimit))
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("How many rows of each statement to keep")
-            .uiID("query.limit", text: QueryTabModel.label(for: model.rowLimit))
-            Button("Beautify") { model.perform(.beautify) }
-                .disabled(!model.isSQL)
-                .help(model.isSQL ? "Lay the SQL out over lines (⌘I). With a selection, only the selection." : "Beautify lays out SQL. This connection has no SQL.")
-                .uiID("query.beautify")
-            Menu {
-                Button("Beautify  ⌘I") { model.perform(.beautify) }
-                Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
-            } label: {
-                Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(!model.isSQL)
-            .help("Beautify or Uglify")
-            .accessibilityLabel("Beautify options")
-            .uiID("query.beautifyMenu")
-            Menu {
-                Toggle("Return on Error", isOn: $model.returnOnError)
-                Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
-                Menu("Autocomplete options") {
-                    Toggle("Tables", isOn: Binding(get: { settings.suggestTables }, set: { settings.suggestTables = $0 }))
-                    Toggle("Functions", isOn: Binding(get: { settings.suggestFunctions }, set: { settings.suggestFunctions = $0 }))
-                    Toggle("Keywords", isOn: Binding(get: { settings.suggestKeywords }, set: { settings.suggestKeywords = $0 }))
-                    Divider()
-                    Toggle("Automatically add a whitespace", isOn: Binding(get: { settings.spaceAfterSuggestion }, set: { settings.spaceAfterSuggestion = $0 }))
-                    Divider()
-                    Toggle("Disable all suggestions", isOn: Binding(get: { settings.suggestsNothing }, set: { settings.setSuggestions(off: $0) }))
-                }
-                Picker("Font Size", selection: Binding(get: { settings.fontSize }, set: { settings.fontSize = $0 })) {
-                    ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
-                }
-            } label: {
-                Label("Editor settings", systemImage: "gearshape").labelStyle(.iconOnly)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Editor settings")
-            .accessibilityLabel("Editor settings")
-            .uiID("query.settings")
-            Spacer()
-            Text(model.status)
-                .font(.callout)
-                .foregroundStyle(model.statusIsError ? Color.red : style.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(model.status)
-                .uiID("query.status", text: model.status)
-            Text(model.caretText)
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(style.secondary)
-                .fixedSize()
-                .help("Line, column and offset of the caret")
-                .uiID("query.caret", text: model.caretText)
         }
         .controlSize(.small)
         .padding(.horizontal, 10)

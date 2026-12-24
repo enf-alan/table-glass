@@ -94,7 +94,7 @@ public enum SQLEditing {
         }
     }
 
-    /// "Ln 3, Col 14, Pos 126", and how much is selected.
+    /// "line 3, column 14, location 126", and how much is selected.
     public static func position(in text: String, selection: NSRange) -> String {
         let whole = text as NSString
         let caret = min(selection.location, whole.length)
@@ -108,7 +108,7 @@ public enum SQLEditing {
             }
             index += 1
         }
-        let base = "Ln \(line), Col \(caret - lineStart + 1), Pos \(caret)"
+        let base = "line \(line), column \(caret - lineStart + 1), location \(caret)"
         return selection.length > 0 ? "\(base) (\(selection.length) selected)" : base
     }
 }
