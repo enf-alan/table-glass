@@ -82,7 +82,8 @@ enum MainMenu {
         let menu = NSMenu(title: "File")
         add(menu, "Open...", #selector(AppCommands.openFile(_:)), "o")
         let recent = NSMenu(title: "Open Recent")
-        add(recent, "Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)))
+        recent.delegate = RecentFilesMenu.shared
+        RecentFilesMenu.shared.menuNeedsUpdate(recent)
         menu.addItem(submenu(recent))
         menu.addItem(.separator())
         add(menu, "Save As...", #selector(AppCommands.saveAs(_:)), "s", [.command, .shift])
@@ -356,5 +357,24 @@ final class EncodingList: NSObject, NSMenuDelegate {
         let window = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.windowController is WorkspaceWindowController }
         let front = (window?.windowController as? WorkspaceWindowController)?.model.connection.driver
         Self.fill(menu, for: front)
+    }
+}
+
+/// Fills File > Open Recent each time it is opened.
+@MainActor
+final class RecentFilesMenu: NSObject, NSMenuDelegate {
+    static let shared = RecentFilesMenu()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for url in RecentFiles.shared.urls {
+            let item = NSMenuItem(title: url.lastPathComponent, action: #selector(AppCommands.openRecentFile(_:)), keyEquivalent: "")
+            item.representedObject = url
+            item.toolTip = url.path
+            menu.addItem(item)
+        }
+        if !RecentFiles.shared.urls.isEmpty { menu.addItem(.separator()) }
+        let clear = NSMenuItem(title: "Clear Menu", action: #selector(AppCommands.clearRecentFiles(_:)), keyEquivalent: "")
+        menu.addItem(clear)
     }
 }

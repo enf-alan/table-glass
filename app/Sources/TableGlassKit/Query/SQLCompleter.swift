@@ -1,12 +1,24 @@
 import Foundation
 
 /// The names the editor can suggest: what the database has.
+/// A saved query that a keyword brings up.
+public struct QuerySnippet: Equatable, Sendable {
+    public var word: String
+    public var name: String
+    public var file: URL
+}
+
 public struct CompletionCatalog: Equatable, Sendable {
     /// Tables and views.
     public var tables: [String]
     public var functions: [String]
     /// The columns of each table, by the table's name in small letters.
     public var columns: [String: [String]]
+    /// The other schemas.
+    public var schemas: [String] = []
+    /// Written before a suggested table, when the setting asks for it.
+    public var prefix: String?
+    public var snippets: [QuerySnippet] = []
 
     public init(tables: [String] = [], functions: [String] = [], columns: [String: [String]] = [:]) {
         self.tables = tables
@@ -36,6 +48,8 @@ public enum SQLCompleter {
         /// The part of the word typed so far; a suggestion replaces it.
         public var range: NSRange
         public var items: [String]
+        /// The suggestions that stand for a saved query.
+        public var snippets: [String: URL] = [:]
     }
 
     static let commonFunctions = [
@@ -99,9 +113,16 @@ public enum SQLCompleter {
         while wordStart > 0, isWord(whole.character(at: wordStart - 1)) { wordStart -= 1 }
         let previous = whole.substring(with: NSRange(location: wordStart, length: before - wordStart)).lowercased()
 
-        var items: [String] = []
+        // By the table's own name, also when the schema is put before it.
+        let tables = matching(catalog.tables).map { name in catalog.prefix.map { "\($0).\(name)" } ?? name } + matching(catalog.schemas)
+        var snippets: [String: URL] = [:]
+        for snippet in catalog.snippets where !needle.isEmpty && snippet.word.lowercased().hasPrefix(needle) {
+            snippets["\(snippet.word) (\(snippet.name))"] = snippet.file
+        }
+
+        var items: [String] = snippets.keys.sorted()
         if tableWords.contains(previous) {
-            if options.tables { items += matching(catalog.tables) }
+            if options.tables { items += tables }
         } else {
             if options.tables {
                 // Columns of the tables this statement names come first.
@@ -110,7 +131,7 @@ public enum SQLCompleter {
                     items += matching(catalog.columns[table] ?? [])
                 }
                 items += matching(aliases.keys.filter { aliases[$0] != $0 }.sorted())
-                items += matching(catalog.tables)
+                items += tables
             }
             if options.functions {
                 items += matching(catalog.functions)
@@ -126,7 +147,7 @@ public enum SQLCompleter {
         items = items.filter { seen.insert($0.lowercased()).inserted }
         // The word is already complete and nothing else starts with it.
         if items.count == 1, items[0].lowercased() == needle { return nil }
-        return items.isEmpty ? nil : Suggestions(range: range, items: Array(items.prefix(limit)))
+        return items.isEmpty ? nil : Suggestions(range: range, items: Array(items.prefix(limit)), snippets: snippets)
     }
 
     private static func isOpen(_ token: String) -> Bool {

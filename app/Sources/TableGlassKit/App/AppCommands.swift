@@ -11,6 +11,8 @@ import AppKit
     // File
     func openFile(_ sender: Any?)
     func saveAs(_ sender: Any?)
+    func openRecentFile(_ sender: Any?)
+    func clearRecentFiles(_ sender: Any?)
     func newWorkspace(_ sender: Any?)
     func newSQLViewer(_ sender: Any?)
     func exportTables(_ sender: Any?)

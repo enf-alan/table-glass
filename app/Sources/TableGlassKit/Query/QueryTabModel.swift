@@ -59,6 +59,10 @@ public final class QueryTabModel {
             if text != oldValue {
                 noteFileState()
                 onTextChanged?()
+                if savesNextChange {
+                    savesNextChange = false
+                    onAutoSave?()
+                }
             }
         }
     }
@@ -67,6 +71,9 @@ public final class QueryTabModel {
     /// The text as it is in the file.
     @ObservationIgnored private var savedText = ""
     @ObservationIgnored private var toldUnsaved = false
+    /// The text is about to be laid out; the file is written after that, when files are saved by themselves.
+    @ObservationIgnored private var savesNextChange = false
+    @ObservationIgnored public var onAutoSave: (() -> Void)?
     /// Told when the file, or whether it has unsaved changes, changes.
     @ObservationIgnored public var onFileStateChanged: (() -> Void)?
     /// Counts up when the text was set from outside the editor, so the editor takes over the selection too.
@@ -137,6 +144,25 @@ public final class QueryTabModel {
             selection = NSRange(location: 0, length: 0)
             textRevision += 1
         }
+        toldUnsaved = false
+        onFileStateChanged?()
+    }
+
+    public enum OnDisk: Equatable { case same, changed(String), missing }
+
+    /// The file as it is now, against the text last read from or written to it.
+    public var fileOnDisk: OnDisk {
+        guard let fileURL else { return .same }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .missing }
+        // A file that cannot be read now is not a changed one.
+        guard let now = try? QueryLibrary.text(of: fileURL) else { return .same }
+        return now == savedText ? .same : .changed(now)
+    }
+
+    /// Goes on without a file.
+    public func detach() {
+        fileURL = nil
+        savedText = ""
         toldUnsaved = false
         onFileStateChanged?()
     }
@@ -360,6 +386,7 @@ public final class QueryTabModel {
         if action == .beautify || action == .uglify, !isSQL { return }
         do {
             guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false, indent: settings.indent) else { return }
+            savesNextChange = action == .beautify || action == .uglify
             editRequest = edit
             editRevision += 1
             if statusIsError { status = "" }
@@ -410,6 +437,7 @@ public final class QueryTabModel {
                 return
             }
         }
+        onAutoSave?()
         isRunning = true
         cancelRequested = false
         entries = []

@@ -133,6 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }
             ?? QueryLibrary.standardFolder()
         model.library = QueryLibrary(folder: libraryFolder, connectionID: connection.id)
+        RecentFiles.shared = recentFiles ?? RecentFiles(folder: libraryFolder)
+        recentFiles = RecentFiles.shared
+        model.onFileOpened = { RecentFiles.shared.add($0) }
         await model.connect()
         if case .failed(let reason) = model.link {
             // Cancelled by the user: back to the list, without an alert.
@@ -156,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.welcomeModel.edit(id)
         }
         workspaces.append(controller)
+        model.checkHistory()
+        for file in waitingFiles { model.openFile(file) }
+        waitingFiles = []
         show(controller.window)
         followConnections()
         welcomeWindow?.close()
@@ -186,9 +192,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return await panel.begin() == .OK ? panel.url : nil
     }
 
+    @objc func clearRecentFiles(_ sender: Any?) { RecentFiles.shared.clear() }
+
+    /// SQL files that were opened while there was no workspace.
+    private var waitingFiles: [URL] = []
+    private var recentFiles: RecentFiles?
+
     func application(_ application: NSApplication, open urls: [URL]) {
-        // A connection file opened from the Finder.
+        // From the Finder: a SQL file, for an editor of the workspace in front, or a connection file.
         for url in urls where url.isFileURL {
+            if url.pathExtension.lowercased() == "sql" {
+                if let front = NSApp.orderedWindows.lazy.compactMap({ $0.windowController as? WorkspaceWindowController }).first {
+                    front.model.openFile(url)
+                    show(front.window)
+                } else {
+                    // It is shown in the workspace that is opened next.
+                    waitingFiles.append(url)
+                    showWelcomeWindow()
+                }
+                continue
+            }
             showWelcomeWindow()
             welcomeModel.importFile(at: url)
         }

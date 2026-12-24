@@ -289,6 +289,7 @@ public final class WorkspaceModel {
                 self.tabs[index].hasPendingChanges = grid.hasChanges || grid.structure?.hasChanges == true
             }
             grid.onPendingChanged = pendingChanged
+            grid.onCommitted = { [weak self] statements, originals in self?.recordCommit(statements, originals: originals) }
             grid.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             if let editor = backend as? StructureEditing {
                 let structure = StructureModel(
@@ -666,6 +667,9 @@ public final class WorkspaceModel {
                 self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
                 self?.library?.record(sql)
             }
+            made.onAutoSave = { [weak self, weak made] in
+                if let made { self?.autoSave(made) }
+            }
             made.catalog = { [weak self] in self?.completionCatalog ?? CompletionCatalog() }
             made.onFileStateChanged = { [weak self, weak made] in
                 guard let self, let made, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
@@ -707,7 +711,10 @@ public final class WorkspaceModel {
 
     /// Before the window closes: what was typed in the last moment is kept too.
     public func keepAllTexts() {
-        for query in queries.values { keepText(of: query) }
+        for query in queries.values {
+            keepText(of: query)
+            autoSave(query)
+        }
     }
 
     public var currentQuery: QueryTabModel? {
@@ -724,12 +731,16 @@ public final class WorkspaceModel {
 
     public var completionCatalog: CompletionCatalog {
         let items = sections.flatMap(\.items)
-        return CompletionCatalog(
-            tables: items.filter { $0.kind == .table || $0.kind == .view }.map(\.name) + otherSchemas.keys.sorted(),
+        var catalog = CompletionCatalog(
+            tables: items.filter { $0.kind == .table || $0.kind == .view }.map(\.name),
             functions: items.filter { $0.kind == .function }.map(\.name),
             // Behind the name of another schema its tables are suggested.
             columns: columnNames.merging(otherSchemas.map { ($0.key.lowercased(), $0.value.flatMap(\.items).filter(\.hasRows).map(\.name)) }, uniquingKeysWith: { mine, _ in mine })
         )
+        catalog.schemas = otherSchemas.keys.sorted()
+        catalog.prefix = EditorSettings.shared.prefixesSchemas && hasSchemas ? currentSchema : nil
+        catalog.snippets = library?.snippets ?? []
+        return catalog
     }
 
     /// Reads the column names of every table, one after the other, without holding anything up.
@@ -770,13 +781,19 @@ public final class WorkspaceModel {
             case addCurrent
             case addText(String)
             case rename(SavedQuery)
+            case newQueryIn(QueryFolder)
+            /// In that folder; `nil` is the top of the list.
+            case newFolder(QueryFolder?)
+            case renameFolder(QueryFolder)
         }
 
         public var purpose: Purpose
 
         public var title: String {
             switch purpose {
-            case .newQuery: "New Query"
+            case .newQuery, .newQueryIn: "New Query"
+            case .newFolder: "New Folder"
+            case .renameFolder: "Rename Folder"
             case .addCurrent, .addText: "Add to Queries"
             case .rename: "Rename Query"
             }
@@ -790,6 +807,18 @@ public final class WorkspaceModel {
     /// The saved query whose delete waits for the user's word.
     public var deleteToConfirm: SavedQuery?
     public var clearHistoryToConfirm = false
+
+    // MARK: Folders, files and the age of the history (see QueryCommands.swift)
+
+    public var queryEditor: QueryEditorModel?
+    public var openQueryFolders: Set<String> = []
+    public var folderToDelete: QueryFolder?
+    public var keepToConfirm: HistoryPrune?
+    public var asksLargeHistory = false
+    public var fileQuestion: FileQuestion?
+    public var showsAutoSaveNotice = false
+    /// The File menu's list of recent files.
+    @ObservationIgnored public var onFileOpened: ((URL) -> Void)?
 
     /// A new editor tab with this text.
     @discardableResult
@@ -819,6 +848,7 @@ public final class WorkspaceModel {
                 query = queries[newTab(.query)]
             }
             query?.attach(url, text: text)
+            onFileOpened?(url)
         } catch {
             libraryProblem = error.localizedDescription
         }
@@ -855,6 +885,9 @@ public final class WorkspaceModel {
     /// Saves the editor's text: to its file, or `false` when it has none yet (the caller then asks where).
     public func saveCurrentQuery() -> Bool {
         guard let query = currentQuery, query.fileURL != nil else { return false }
+        // Changed by another program: that is asked about, not written over.
+        checkFile()
+        guard fileQuestion == nil else { return true }
         save(query, to: nil)
         return true
     }
@@ -862,6 +895,7 @@ public final class WorkspaceModel {
     public func save(_ query: QueryTabModel, to url: URL?) {
         do {
             try query.save(to: url)
+            if let url { onFileOpened?(url) }
             library?.reloadSaved()
         } catch {
             libraryProblem = error.localizedDescription
@@ -869,7 +903,11 @@ public final class WorkspaceModel {
     }
 
     public func askName(_ purpose: NamePrompt.Purpose) {
-        if case .rename(let query) = purpose { namePromptText = query.name } else { namePromptText = "" }
+        namePromptText = switch purpose {
+        case .rename(let query): query.name
+        case .renameFolder(let folder): folder.name
+        default: ""
+        }
         namePrompt = NamePrompt(purpose: purpose)
     }
 
@@ -882,6 +920,18 @@ public final class WorkspaceModel {
                 let made = try library.save(name: namePromptText, text: "")
                 namePrompt = nil
                 open(made)
+            case .newQueryIn(let folder):
+                let made = try library.save(name: namePromptText, text: "", in: folder.url)
+                namePrompt = nil
+                openQueryFolders.insert(folder.id)
+                open(made)
+            case .newFolder(let parent):
+                try library.makeFolder(named: namePromptText, in: parent?.url)
+                namePrompt = nil
+                if let parent { openQueryFolders.insert(parent.id) }
+            case .renameFolder(let folder):
+                try rename(folder, to: namePromptText)
+                namePrompt = nil
             case .addCurrent:
                 guard let query = currentQuery else { break }
                 let made = try library.save(name: namePromptText, text: query.text)
@@ -1297,6 +1347,7 @@ public final class WorkspaceModel {
 
     /// Closes a tab; one with changes that are not committed asks first (`closeToConfirm`).
     public func closeTab(_ id: UUID, discardingChanges: Bool = false) {
+        if !discardingChanges, let query = queries[id] { autoSave(query) }
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[index].hasPendingChanges, !discardingChanges {
             selectedTabID = id

@@ -84,7 +84,7 @@ struct WorkspaceView: View {
             Button("Save") { model.finishNamePrompt() }
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text("Saved queries are .sql files in the queries folder and are listed under Queries for every connection.")
+            Text("Saved queries are .sql files, and their folders are folders, in the queries folder. They are listed for every connection.")
         }
         .alert("The query or file could not be used", isPresented: Binding(
             get: { model.libraryProblem != nil },
@@ -103,7 +103,7 @@ struct WorkspaceView: View {
                 if let query = model.deleteToConfirm { model.delete(query) }
             }
         } message: {
-            Text("The file of this saved query is moved to the Trash.")
+            Text((model.deleteToConfirm?.url.path ?? "") + "\nThe file is moved to the Trash.")
         }
         .alert("Clear all history of this connection?", isPresented: $model.clearHistoryToConfirm) {
             Button("Cancel", role: .cancel) {}
@@ -121,6 +121,8 @@ struct WorkspaceView: View {
             ProcessListView(model: model)
         }
         .modifier(TransferSheets(model: model))
+        .modifier(LibraryDialogs(model: model, style: style))
+        .onChange(of: model.selectedTabID) { model.checkFile() }
         .sheet(isPresented: $model.showsNewSchema) { NewSchemaSheet(model: model) }
         .sheet(isPresented: $model.showsUsers) {
             if let users = model.users {

@@ -74,6 +74,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         fatalError("WorkspaceWindowController is created in code")
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        model.checkFile()
+        // Queries may have been added to the folder with another program.
+        model.library?.reloadSaved()
+    }
+
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
         let model = model
@@ -538,6 +544,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 model.openFile(url)
             }
         }
+    }
+
+    @objc func openRecentFile(_ sender: Any?) {
+        if let url = (sender as? NSMenuItem)?.representedObject as? URL { model.openFile(url) }
     }
 
     @objc func saveAs(_ sender: Any?) {
