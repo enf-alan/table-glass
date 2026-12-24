@@ -188,6 +188,8 @@ struct WorkspaceView: View {
                     DefinitionView(model: definition, workspace: model, style: style)
                         .id(ObjectIdentifier(definition))
                 }
+            case .overview:
+                ItemOverviewView(model: model, style: style)
             case .item(let name):
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
@@ -573,6 +575,7 @@ private struct TabButton: View {
         case .item: "tablecells"
         case .newTable: "tablecells.badge.ellipsis"
         case .definition: "curlybraces"
+        case .overview: "list.bullet.rectangle"
         }
     }
 }
@@ -748,7 +751,7 @@ struct ItemMenu: View {
             Button("Edit Definition") { model.openDefinition(of: item) }
         }
         Divider()
-        later("Item overview")
+        Button("Item overview") { model.openItemOverview() }.disabled(!model.hasItemOverview)
         later("Show Diagram")
         Divider()
         Button("Copy name") {

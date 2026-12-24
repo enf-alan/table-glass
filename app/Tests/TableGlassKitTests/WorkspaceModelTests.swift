@@ -704,3 +704,27 @@ struct QuickLookTests {
         #expect(model.size == "10 bytes")
     }
 }
+
+@Suite("Item overview")
+struct ItemOverviewTests {
+    @Test("SQL engines have a statement that lists name and kind first; the others have none")
+    func statements() {
+        for driver in [Driver.postgres, .mysql, .mariadb, .sqlite] {
+            let sql = ItemOverview.sql(for: driver) ?? ""
+            #expect(sql.contains("AS name") && sql.contains("AS kind"), "\(driver)")
+        }
+        for driver in [Driver.redis, .valkey, .mongodb] {
+            #expect(ItemOverview.sql(for: driver) == nil)
+        }
+    }
+
+    @Test("The overview tab has its title, and is off while nothing is connected")
+    @MainActor
+    func tab() {
+        #expect(WorkspaceTab(kind: .overview).title == "Item overview")
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres))
+        #expect(!model.hasItemOverview)
+        model.openItemOverview()
+        #expect(!model.tabs.contains { $0.kind == .overview })
+    }
+}
