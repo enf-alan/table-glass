@@ -81,10 +81,18 @@ struct WelcomeView: View {
     private var identity: some View {
         VStack(spacing: 10) {
             Spacer()
-            Image(systemName: "tablecells")
-                .font(.system(size: 64, weight: .light))
-                .foregroundStyle(style.accent.color)
-                .accessibilityHidden(true)
+            // The app's own icon; a build without one (a bare `swift run`) shows a symbol in its place.
+            if Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 128, height: 128)
+                    .accessibilityLabel("TableGlass icon")
+            } else {
+                Image(systemName: "tablecells")
+                    .font(.system(size: 64, weight: .light))
+                    .foregroundStyle(style.accent.color)
+                    .accessibilityHidden(true)
+            }
             Text("TableGlass")
                 .font(.largeTitle.weight(.semibold))
             VStack(spacing: 2) {
