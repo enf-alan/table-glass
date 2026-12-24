@@ -119,7 +119,7 @@ struct WorkspaceView: View {
             }
         }
         .sheet(isPresented: $model.showsProcesses) {
-            ProcessListView(model: model)
+            ProcessListView(model: model, style: style)
         }
         .modifier(TransferSheets(model: model))
         .modifier(LibraryDialogs(model: model, style: style))

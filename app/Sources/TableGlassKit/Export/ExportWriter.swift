@@ -6,8 +6,9 @@ public struct ExportOptions: Equatable, Sendable {
         case csv = "CSV"
         case json = "JSON"
         case sql = "SQL"
+        case excel = "EXCEL"
 
-        public var fileExtension: String { rawValue.lowercased() }
+        public var fileExtension: String { self == .excel ? "xlsx" : rawValue.lowercased() }
     }
 
     public enum Delimiter: String, CaseIterable, Sendable {
@@ -20,6 +21,7 @@ public struct ExportOptions: Equatable, Sendable {
     public enum Quote: String, CaseIterable, Sendable {
         case double = "\""
         case single = "'"
+        case space = "Space"
         case whenNeeded = "Quote if needed"
     }
 
@@ -51,8 +53,15 @@ public struct ExportOptions: Equatable, Sendable {
     public var nullAsEmpty = false
     public var lineBreakToSpace = false
     public var header = true
+    /// What a SQL export of one table holds.
+    public var includesDrop = false
+    public var includesStructure = false
+    public var includesContent = true
+    public var gzip = false
 
     public init() {}
+
+    public var fileExtension: String { format == .sql && gzip ? "sql.gz" : format.fileExtension }
 
     /// What an export window starts with: the CSV settings of the preferences.
     @MainActor public static var standard: ExportOptions {
@@ -95,6 +104,8 @@ public enum ExportWriter {
             "[\n"
         case .sql:
             comment.isEmpty ? "" : comment.split(separator: "\n", omittingEmptySubsequences: false).map { "-- " + $0 }.joined(separator: "\n") + "\n\n"
+        case .excel:
+            ""
         }
     }
 
@@ -111,6 +122,9 @@ public enum ExportWriter {
             return (first ? "" : ",\n") + inner
         case .sql:
             return statements.map { $0.hasSuffix(";") ? $0 : $0 + ";" }.joined(separator: "\n") + "\n"
+        case .excel:
+            // A workbook is no text: ExcelFile writes it.
+            return ""
         }
     }
 
@@ -142,6 +156,7 @@ public enum ExportWriter {
         switch options.quote {
         case .double: mark = "\""
         case .single: mark = "'"
+        case .space: mark = " "
         case .whenNeeded:
             let needs = text.contains(options.separator) || text.contains("\"") || text.contains("\n") || text.contains("\r")
                 || text.hasPrefix(" ") || text.hasSuffix(" ") || text == "NULL"

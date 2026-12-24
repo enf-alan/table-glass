@@ -107,6 +107,16 @@ struct FileImportSheet: View {
                     .help("Make a table from the file's columns and put the rows in it")
                     .uiID("import.create", text: model.createsTable ? "on" : "off")
             }
+            if model.createsTable {
+                GridRow {
+                    Text("Types")
+                    Picker("Types", selection: $model.newTypes) {
+                        ForEach(FileImportModel.NewTypes.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .uiID("import.newTypes", text: model.newTypes.rawValue)
+                }
+            }
             if model.kind == .csv {
             GridRow {
                 Text("Delimiter")

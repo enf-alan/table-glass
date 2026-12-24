@@ -23,7 +23,7 @@ struct RowExportSheet: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 fields
-                ExportFormatView(options: $model.options, formats: model.formats)
+                ExportFormatView(options: $model.options, formats: model.formats, sqlParts: model.offersStructure ? .all : .contentOnly)
                 .frame(width: 300)
             }
             if let problem = model.problem {
@@ -45,8 +45,7 @@ struct RowExportSheet: View {
                     Text("\(model.written.formatted()) rows").font(.callout).monospacedDigit().foregroundStyle(.secondary)
                     Button("Stop") { model.cancel() }.uiID("export.stop")
                 } else {
-                    Text("File name: \(model.fileName)").font(.callout).foregroundStyle(.secondary)
-                        .uiID("export.fileName", text: model.fileName)
+                    FileNameLine(name: model.fileName, id: "export") { model.customizeName() }
                 }
                 Spacer()
                 if model.result != nil {
@@ -67,7 +66,8 @@ struct RowExportSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 600)
+        .frame(width: 640)
+        .sheet(item: $model.nameEditor) { editor in FileNameSheet(model: editor) { model.finishName($0) } }
     }
 
     private var fields: some View {
@@ -111,10 +111,26 @@ struct RowExportSheet: View {
         #endif
         let panel = NSSavePanel()
         panel.nameFieldStringValue = model.fileName
-        if let type = UTType(filenameExtension: model.options.format.fileExtension) {
+        if let ending = model.options.fileExtension.split(separator: ".").last, let type = UTType(filenameExtension: String(ending)) {
             panel.allowedContentTypes = [type]
         }
         return await panel.begin() == .OK ? panel.url : nil
+    }
+}
+
+/// "File name:" with the name the pattern gives, and "Customize".
+struct FileNameLine: View {
+    let name: String
+    let id: String
+    let customize: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("File name: \(name)").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                .help(name)
+                .uiID("\(id).fileName", text: name)
+            Button("Customize", action: customize).controlSize(.small).uiID("\(id).customize")
+        }
     }
 }
 
@@ -122,6 +138,9 @@ struct RowExportSheet: View {
 struct ExportFormatView: View {
     @Binding var options: ExportOptions
     let formats: [ExportOptions.Format]
+    /// What the SQL tab lets one choose; a list of tables has its own columns for it.
+    enum SQLParts { case all, contentOnly, none }
+    var sqlParts = SQLParts.none
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -138,7 +157,17 @@ struct ExportFormatView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .sql:
+                if sqlParts == .all {
+                    Toggle("Drop table if exists", isOn: $options.includesDrop).uiID("export.drop", text: options.includesDrop ? "on" : "off")
+                    Toggle("Include table structure", isOn: $options.includesStructure).uiID("export.structure", text: options.includesStructure ? "on" : "off")
+                    Toggle("Include table content", isOn: $options.includesContent).uiID("export.content", text: options.includesContent ? "on" : "off")
+                }
+                Toggle("Compress the file using Gzip", isOn: $options.gzip).uiID("export.gzip", text: options.gzip ? "on" : "off")
                 Text("One INSERT statement per row. A SQL export does not cover every feature of a database; use Backup for a full copy.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .excel:
+                Text("An Excel workbook (.xlsx) with the field names in the first row. Each table is a sheet; NULL is an empty cell. Dates and very long numbers are written as text, so that Excel does not change them.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

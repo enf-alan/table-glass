@@ -123,9 +123,13 @@ public final class SQLDumpImportModel {
             problem = "This is a dump in pg_dump's own format, not SQL text. Restore it with Tools > Restore database (Legacy)..."
             return nil
         }
+        var data = data
         if data.starts(with: [0x1F, 0x8B]) {
-            problem = "The file is compressed with gzip. Unpack it first."
-            return nil
+            guard let plain = GzipFile.unpacked(data) else {
+                problem = "The file is packed with gzip, but it is damaged or not whole."
+                return nil
+            }
+            data = plain
         }
         guard let text = String(data: data, encoding: encoding.value) else {
             problem = "The file cannot be read as \(encoding.rawValue). Choose another encoding. A dump in a tool's own format is not SQL text: restore it with Tools > Restore database (Legacy)..."

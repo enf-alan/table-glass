@@ -562,6 +562,11 @@ struct TableGridView: NSViewRepresentable {
             table.scrollColumnToVisible(tableColumn)
             open(popover, under: tableColumn, row: row)
             quickPopover = popover
+            model.closePopover = { [weak popover] in
+                guard let popover, popover.isShown else { return false }
+                popover.close()
+                return true
+            }
         }
 
         // MARK: Clipboard
@@ -952,6 +957,12 @@ struct TableGridView: NSViewRepresentable {
             submenu("Import", imports, enabled: model.onImport != nil)
             add("Export current page...", enabled: table.numberOfRows > 0) { self.model.startExport(.page) }
             menu.addItem(.separator())
+            for action in model.rowActions {
+                add(action.title, enabled: hasRows) {
+                    self.selectClickedRow()
+                    action.run()
+                }
+            }
             add("Delete", enabled: editable && hasRows) {
                 self.selectClickedRow()
                 self.model.deleteSelectedRows()

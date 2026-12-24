@@ -117,6 +117,14 @@ public final class TableGridModel {
     public private(set) var pageError: String?
 
     @ObservationIgnored private var browser: TableBrowsing
+    /// The item of the list these rows belong to, for a SQL export of it.
+    @ObservationIgnored var item: SidebarItem?
+    /// What the parts of an export's file name stand for.
+    @ObservationIgnored var exportPlace: () -> FileNamePattern.Place = { .init() }
+    /// Menu entries of its own that a list puts above the row menu's Delete.
+    @ObservationIgnored var rowActions: [(title: String, run: @MainActor () -> Void)] = []
+    /// Closes Quick Look under a cell; false when it is not open.
+    @ObservationIgnored var closePopover: () -> Bool = { false }
     /// Goes on over a new connection; the rows and the changes that wait stay.
     func use(_ browser: TableBrowsing) { self.browser = browser }
     @ObservationIgnored private var attempt = 0
@@ -1397,12 +1405,18 @@ public final class TableGridModel {
         try await browser.fetchPage(table: table, schema: schema, filters: [], sorts: [], limit: limit, offset: offset)
     }
 
+    /// The statements around this table's rows, where the database can write them.
+    var exportScript: ExportScript? {
+        guard let item, ExportScript.isOffered(browser) else { return nil }
+        return ExportScript(item: item, browser: browser)
+    }
+
     /// INSERT statements for these rows, written by the core in the connection's dialect.
     func insertStatements(columns names: [String], rows: [[GridValue?]]) throws -> [String] {
         let edits = rows.map { row in
             GridEdit.insert(values: zip(names, row).compactMap { name, value in value.map { GridCell(name, $0) } })
         }
-        return try browser.previewEdits(table: table, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: edits))
+        return try browser.previewEdits(table: table, schema: ExportScript.schema(schema, browser), edits: GridEditSet(keyIsPrimary: true, edits: edits))
     }
 
     /// Every value of one column on this page, one a line ("Copy All Column Values").

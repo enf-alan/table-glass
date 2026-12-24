@@ -61,6 +61,9 @@ public final class BackupModel {
     public var gzip = false { didSet { remember() } }
     public var pattern = DumpPlan.defaultPattern { didSet { remember() } }
 
+    /// The window "Customize file name", while it is open.
+    public var nameEditor: FileNameEditor?
+
     /// The dump file picked for a restore that waits for its "are you sure".
     public var pendingRestore: URL?
     public private(set) var phase: Phase = .idle
@@ -116,10 +119,23 @@ public final class BackupModel {
         return gzip ? "pg_dump has its own packed format: the option --format=custom makes a smaller file that pg_restore can read in parts." : nil
     }
 
+    private var place: FileNamePattern.Place {
+        FileNamePattern.Place(connection: connection?.title ?? "connection", database: database ?? "database", tag: connection?.tag ?? "")
+    }
+
+    public func customizeName() {
+        nameEditor = FileNameEditor(pattern: pattern, standard: DumpPlan.defaultPattern, place: place, hasTable: false, folders: false)
+    }
+
+    public func finishName(_ new: String?) {
+        nameEditor = nil
+        if let new { pattern = new }
+    }
+
     /// The name the backup file gets.
     public var fileName: String {
         DumpPlan.fileName(
-            pattern: pattern, connection: connection?.title ?? "connection", database: database ?? "database", date: now(),
+            pattern: pattern, place: place, date: now(),
             family: family ?? .postgres, options: optionWords, gzip: gzip
         )
     }

@@ -11,7 +11,7 @@ public enum ImportKind: String, Sendable {
         switch self {
         case .csv: ["csv", "tsv", "txt"]
         case .json: ["json", "ndjson", "jsonl"]
-        case .sqlDump: ["sql"]
+        case .sqlDump: ["sql", "gz"]
         }
     }
 
@@ -131,6 +131,19 @@ public final class FileImportModel {
             problem = nil
             if createsTable { guessTypes() }
             match()
+        }
+    }
+    /// How a new table's columns get their types.
+    public enum NewTypes: String, CaseIterable, Sendable {
+        case detected = "Detect types"
+        case text = "All text"
+    }
+
+    public var newTypes = NewTypes.detected {
+        didSet {
+            guard newTypes != oldValue, createsTable else { return }
+            problem = nil
+            guessTypes()
         }
     }
     public var newTableName = "" { didSet { if newTableName != oldValue { problem = nil } } }
@@ -328,6 +341,10 @@ public final class FileImportModel {
             newColumnKinds = []
             return
         }
+        if newTypes == .text {
+            newColumnKinds = rows.columns.map { _ in .text }
+            return
+        }
         var kinds = [NewColumnKind?](repeating: nil, count: rows.columns.count)
         while let row = rows.next() {
             for (index, value) in row.enumerated() where index < kinds.count {
@@ -397,7 +414,7 @@ public final class FileImportModel {
     public var matchText: String {
         if fileColumns.isEmpty { return "No column found in the file." }
         if createsTable {
-            return "A new table with \(fileColumns.count) column\(fileColumns.count == 1 ? "" : "s"), named as in the file. Each type is read from all the rows."
+            return "A new table with \(fileColumns.count) column\(fileColumns.count == 1 ? "" : "s"), named as in the file. \(newTypes == .text ? "Each one takes text." : "Each type is read from all the rows.")"
         }
         if tableColumns.isEmpty { return table.isEmpty ? "Choose a table." : "Reading the columns of \(table)..." }
         let matched = targets.compactMap { $0 }.count
