@@ -325,6 +325,9 @@ enum MainMenu {
         add(menu, "Changelogs", #selector(AppCommands.openChangelogs(_:)))
         menu.addItem(.separator())
         add(menu, "Report bug & feedback", #selector(AppCommands.reportBug(_:)), "?")
+        menu.addItem(.separator())
+        add(menu, "Enable SSH & Bash Script Log", #selector(AppCommands.toggleSetupLog(_:)))
+        add(menu, "Show SSH & Bash Script Log", #selector(AppCommands.showSetupLog(_:)))
         return menu
     }
 }
@@ -350,7 +353,7 @@ final class QuietSpace: NSObject, NSMenuDelegate {
 }
 
 /// The encodings of "Connection > View Using Encoding": the lists the reference app shows, in its order,
-/// for MySQL and for PostgreSQL. They have no action yet, so they are dimmed; the first one carries the check mark.
+/// for MySQL and for PostgreSQL. The first one is the normal way.
 @MainActor
 final class EncodingList: NSObject, NSMenuDelegate {
     static let shared = EncodingList()
@@ -385,15 +388,16 @@ final class EncodingList: NSObject, NSMenuDelegate {
         driver == .postgres ? postgres : mysql
     }
 
-    static func fill(_ menu: NSMenu, for driver: Driver?) {
+    static func fill(_ menu: NSMenu, for driver: Driver?, chosen: String? = nil, isEnabled: Bool = false) {
         menu.removeAllItems()
         menu.autoenablesItems = false
         for (index, group) in groups(for: driver).enumerated() {
             if index > 0 { menu.addItem(.separator()) }
             for name in group {
-                let item = menu.addItem(withTitle: name, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                item.state = index == 0 && name == group[0] ? .on : .off
+                let item = menu.addItem(withTitle: name, action: #selector(AppCommands.viewUsingEncoding(_:)), keyEquivalent: "")
+                item.representedObject = Self.name(of: name, for: driver)
+                item.isEnabled = isEnabled && isReadable(name, for: driver)
+                item.state = Self.name(of: name, for: driver) == chosen ? .on : .off
             }
         }
     }
@@ -401,8 +405,8 @@ final class EncodingList: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         // In the background the app has no main window: the front workspace is then the first in window order.
         let window = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.windowController is WorkspaceWindowController }
-        let front = (window?.windowController as? WorkspaceWindowController)?.model.connection.driver
-        Self.fill(menu, for: front)
+        let front = (window?.windowController as? WorkspaceWindowController)?.model
+        Self.fill(menu, for: front?.connection.driver, chosen: front?.viewEncoding, isEnabled: front?.viewsEncodings == true)
     }
 }
 

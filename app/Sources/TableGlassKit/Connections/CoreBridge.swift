@@ -7,18 +7,21 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     private let asking: ConnectionAsking?
     private let knownHosts: KnownSSHHosts
     private let allowed: AllowedCommands
+    private let log: SetupLog
     /// Passwords of "Ask every time", kept in memory while the connection is in use, so that
     /// a reconnect or another database of the same workspace does not ask again.
     private let lock = NSLock()
     private var asked: [String: String] = [:]
 
     public init(
-        secrets: SecretStore, asking: ConnectionAsking? = nil, knownHosts: KnownSSHHosts = .shared, allowed: AllowedCommands = .shared
+        secrets: SecretStore, asking: ConnectionAsking? = nil, knownHosts: KnownSSHHosts = .shared, allowed: AllowedCommands = .shared,
+        log: SetupLog = .shared
     ) {
         self.secrets = secrets
         self.asking = asking
         self.knownHosts = knownHosts
         self.allowed = allowed
+        self.log = log
     }
 
     public func forgetAsked(_ connection: UUID) {
@@ -61,26 +64,41 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         do {
             try await checkCommand(connection.bootstrapScript, "a script", of: connection)
             if connection.passwordMode == .commandLine { try await checkCommand(connection.passwordCommand, "a command", of: connection) }
-            try await Self.runBootstrapScript(connection)
+            try await Self.runBootstrapScript(connection, log: log)
             var password = password
             if connection.passwordMode == .askEveryTime, !connection.driver.passwordModes.isEmpty, password.isEmpty {
                 password = try await ask("password", for: connection, title: "Password for \(connection.title)", message: "\(connection.driver.displayName) user: \(connection.user.isEmpty ? "(none)" : connection.user)")
             }
             var config = try await Self.config(for: connection, password: password, sshPassword: sshPassword, sshKeyPassphrase: nil)
+            if let ssh = config.ssh { log.write(connection.title, "SSH: looking for the server \(ssh.host):\(ssh.port)") }
             try await finishSSH(&config, of: connection)
             do {
-                return try await connect(config)
+                return try await logged(connection, config, connect)
             } catch let error as CoreError {
                 guard case .Ssh = error, let changed = try await acceptedNewHostKey(config, of: connection) else { throw error }
                 config.ssh?.hostKeyFingerprint = changed
-                return try await connect(config)
+                return try await logged(connection, config, connect)
             }
         } catch {
             // A wrong password must be asked for again, not used again.
             forgetAsked(connection.id)
+            if connection.ssh.isEnabled, connection.driver.supportsSSH {
+                log.write(connection.title, "SSH: not connected: \((error as? CoreError)?.text ?? error.localizedDescription)")
+            }
             if let error = error as? CoreError { throw ConnectionFailure(error.text) }
             throw error
         }
+    }
+
+    /// Connects, and tells the log how it went when it goes through an SSH server.
+    private func logged<T>(_ connection: SavedConnection, _ config: ConnectionConfig, _ connect: (ConnectionConfig) async throws -> T) async throws -> T {
+        guard let ssh = config.ssh, log.isOn else { return try await connect(config) }
+        let auth = if case .privateKey(let path, _) = ssh.auth { "the key \(path)" } else { "a password" }
+        log.write(connection.title, "SSH: connecting to \(ssh.user)@\(ssh.host):\(ssh.port) with \(auth), then to \(config.host):\(config.port.map(String.init) ?? "the usual port")")
+        let start = Date()
+        let opened = try await connect(config)
+        log.write(connection.title, "SSH: connected after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        return opened
     }
 
     private func ask(_ kind: String, for connection: SavedConnection, title: String, message: String) async throws -> String {
@@ -146,6 +164,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         } else {
             let shown = try await sshHostKey(host: ssh.host, port: ssh.port)
             knownHosts.remember(shown, host: ssh.host, port: ssh.port)
+            log.write(connection.title, "SSH: \(ssh.host):\(ssh.port) is new. Its key \(shown) is remembered.")
             ssh.hostKeyFingerprint = shown
         }
         config.ssh = ssh
@@ -156,6 +175,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         guard let ssh = config.ssh, let known = ssh.hostKeyFingerprint, let asking else { return nil }
         let shown = try await sshHostKey(host: ssh.host, port: ssh.port)
         guard shown != known else { return nil }
+        log.write(connection.title, "SSH: \(ssh.host):\(ssh.port) shows the key \(shown) instead of \(known)")
         guard await asking.confirm(
             title: "The key of the SSH server has changed",
             message: "\(ssh.host) shows another key than before. The server may have been set up again, or someone may be listening in between. Go on only when you know why it changed.",
@@ -169,15 +189,20 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
 
     // MARK: Bootstrap commands
 
-    static func runBootstrapScript(_ connection: SavedConnection) async throws {
+    static func runBootstrapScript(_ connection: SavedConnection, log: SetupLog = .shared) async throws {
         let script = connection.bootstrapScript
         guard connection.driver.supportsBootstrap, !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         do {
+            log.write(connection.title, "Bash script: started (\(script.split(whereSeparator: \.isNewline).count) lines)")
+            let start = Date()
             let result = try await LocalCommand.run("/bin/bash", ["-c", script], timeout: 60)
+            let printed = [("output", result.output), ("errors", result.errors)].filter { !$1.isEmpty }.map { "\n\($0): \($1)" }.joined()
+            log.write(connection.title, "Bash script: status \(result.status) after \(Int(Date().timeIntervalSince(start) * 1000)) ms\(printed)")
             guard result.status == 0 else {
                 throw ConnectionFailure("it ended with status \(result.status). \(result.errors.prefix(300))")
             }
         } catch {
+            log.write(connection.title, "Bash script: failed: \(error.localizedDescription)")
             throw ConnectionFailure("Not connected. The bash script of this connection failed: \(error.localizedDescription)")
         }
     }
@@ -476,6 +501,10 @@ extension ItemOperation {
         }
         self.init(item: TableRef(schema: request.item.schema, name: request.item.name), arguments: request.item.arguments, change: change)
     }
+}
+
+extension SQLBackend: EncodingViewing {
+    func viewUsing(encoding: String?) async throws { try await translating { try await link.viewUsingEncoding(encoding: encoding) } }
 }
 
 extension SQLBackend: DefinitionReading {

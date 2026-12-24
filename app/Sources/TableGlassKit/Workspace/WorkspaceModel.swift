@@ -578,6 +578,8 @@ public final class WorkspaceModel {
     /// The database this workspace moved to with the switcher; `nil` is the connection's own.
     /// It is not saved: the connection in the list keeps its database.
     public var openedDatabase: String?
+    /// "View Using Encoding"; `nil` is the normal way.
+    public internal(set) var viewEncoding: String?
     public var showsDatabases = false
     public var databases: [DatabaseEntry] = []
     public var databaseSearch = ""
@@ -1172,6 +1174,7 @@ public final class WorkspaceModel {
                 await opened.disconnect()
                 return
             }
+            await restoreEncoding(on: opened)
             backend = opened
             networkStats = NetworkStats()
             listen(to: opened)

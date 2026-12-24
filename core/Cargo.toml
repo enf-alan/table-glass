@@ -17,6 +17,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 uniffi = { version = "0.33", features = ["tokio"] }
 async-trait = "0.1"
 bytes = "1"
+encoding_rs = "0.8"
 fallible-iterator = "0.3"
 futures-util = "0.3"
 # No "dns-resolver": it is only for mongodb+srv addresses and needs the

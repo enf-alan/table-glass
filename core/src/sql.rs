@@ -28,6 +28,13 @@ pub(crate) trait SqlDriver: Send + Sync {
     /// Where the statements are told.
     fn log(&self) -> &Log;
 
+    /// Reads text as this encoding instead of what the server converts to. SQLite has only UTF-8.
+    async fn view_using(&self, _encoding: Option<&str>) -> Result<()> {
+        Err(CoreError::not_supported(
+            "The encoding cannot be chosen for this database.",
+        ))
+    }
+
     /// A short line such as "PostgreSQL 18.1".
     async fn server_version(&self) -> Result<String>;
 
@@ -195,6 +202,12 @@ impl SqlConnection {
             rows: result.rows,
             elapsed_ms: millis(started),
         })
+    }
+
+    /// Shows text as if it was kept in the given encoding (a name of MySQL or PostgreSQL), until
+    /// `None` goes back to normal. The server then sends the bytes as they are stored.
+    pub async fn view_using_encoding(&self, encoding: Option<String>) -> Result<()> {
+        self.driver.view_using(encoding.as_deref()).await
     }
 
     /// How many rows of a table pass the filters.

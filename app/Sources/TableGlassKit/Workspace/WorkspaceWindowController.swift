@@ -968,6 +968,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         Task { await model.connect() }
     }
 
+    @objc func viewUsingEncoding(_ sender: Any?) {
+        let model = model, encoding = (sender as? NSMenuItem)?.representedObject as? String
+        Task { await model.view(using: encoding) }
+    }
+
     @objc func disconnect(_ sender: Any?) {
         infoPopover?.close()
         close(model, title: "Disconnect and lose the changes?", button: "Disconnect and Discard")

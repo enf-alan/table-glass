@@ -1106,3 +1106,108 @@ async fn tells_every_statement() {
     let Some(f) = ready().await else { return };
     check_statement_log(&f).await;
 }
+
+#[tokio::test]
+async fn text_in_another_encoding() {
+    let Some(f) = ready().await else { return };
+    let conn = f.connect().await;
+    let name = "tg_sql_ascii";
+    run_ok(&conn, &format!("DROP DATABASE IF EXISTS {name}")).await;
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE DATABASE {name} ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0"
+        ),
+    )
+    .await;
+    let mut config = f.config.clone();
+    config.database = name.into();
+    let ascii = connect_sql(config).await.unwrap();
+    run_ok(
+        &ascii,
+        r"CREATE TABLE t (id int PRIMARY KEY, name text); INSERT INTO t VALUES (1, E'Zo\xEB')",
+    )
+    .await;
+    let table = TableRef {
+        schema: None,
+        name: "t".into(),
+    };
+    let request = page_of(table, vec![], vec![sort("id", false)], 10, 0);
+    // The server does not send bytes that are not UTF-8 …
+    let refused = ascii.run_query("SELECT name FROM t".into(), None).await;
+    assert!(refused.failure.unwrap().message.contains("0xeb"));
+    ascii
+        .view_using_encoding(Some("LATIN1".into()))
+        .await
+        .unwrap();
+    assert_eq!(scalar(&ascii, "SELECT name FROM t").await, text("Zoë"));
+    let page = ascii.fetch_page(request).await.unwrap();
+    assert_eq!(page.rows[0][1], text("Zoë"));
+    run_ok(&ascii, "INSERT INTO t VALUES (2, 'Мир')").await;
+    ascii.view_using_encoding(None).await.unwrap();
+    assert_eq!(
+        scalar(&ascii, "SELECT name FROM t WHERE id = 2").await,
+        text("Мир")
+    );
+    assert!(
+        ascii
+            .view_using_encoding(Some("EUC_TW".into()))
+            .await
+            .is_err()
+    );
+    ascii.disconnect().await;
+    run_ok(&conn, &format!("DROP DATABASE {name} WITH (FORCE)")).await;
+}
+
+#[tokio::test]
+async fn an_encoding_never_changes_what_is_written() {
+    let Some(f) = ready().await else { return };
+    let conn = f.connect().await;
+    let name = "tg_latin1";
+    run_ok(&conn, &format!("DROP DATABASE IF EXISTS {name}")).await;
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE DATABASE {name} ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0"
+        ),
+    )
+    .await;
+    let mut config = f.config.clone();
+    config.database = name.into();
+    let latin = connect_sql(config).await.unwrap();
+    run_ok(
+        &latin,
+        "CREATE TABLE t (id int PRIMARY KEY, name text); INSERT INTO t VALUES (1, 'Zoë')",
+    )
+    .await;
+    latin
+        .view_using_encoding(Some("LATIN1".into()))
+        .await
+        .unwrap();
+    let read = "SELECT name FROM t WHERE id = 1";
+    assert_eq!(scalar(&latin, read).await, text("Zoë"));
+    let refused = latin
+        .run_query("INSERT INTO t VALUES (2, 'ë')".into(), None)
+        .await;
+    assert!(refused.failure.unwrap().message.contains("ASCII"));
+    let table = TableRef {
+        schema: None,
+        name: "t".into(),
+    };
+    latin
+        .apply_edits(EditSet {
+            table,
+            key_is_primary: true,
+            edits: vec![RowEdit::Update {
+                key: vec![cell("id", int(1))],
+                changes: vec![cell("name", text("Chloë"))],
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(scalar(&latin, read).await, text("Chloë"));
+    latin.view_using_encoding(None).await.unwrap();
+    assert_eq!(scalar(&latin, read).await, text("Chloë"));
+    latin.disconnect().await;
+    run_ok(&conn, &format!("DROP DATABASE {name} WITH (FORCE)")).await;
+}

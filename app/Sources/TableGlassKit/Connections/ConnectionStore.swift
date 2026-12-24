@@ -67,13 +67,17 @@ public final class ConnectionStore {
 
     @ObservationIgnored public let fileURL: URL
 
-    public init(fileURL: URL) {
+    /// The folder was chosen by the user, so it is not made when it is missing.
+    @ObservationIgnored private let needsFolder: Bool
+
+    public init(fileURL: URL, needsFolder: Bool = false) {
         self.fileURL = fileURL
+        self.needsFolder = needsFolder
         load()
     }
 
     /// `~/Library/Application Support/TableGlass/connections.json`
-    public static func standardFileURL() -> URL {
+    public nonisolated static func standardFileURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("TableGlass/connections.json")
@@ -86,7 +90,9 @@ public final class ConnectionStore {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             items = []
             tags = ConnectionTag.defaults
-            loadError = nil
+            let folder = fileURL.deletingLastPathComponent()
+            // A chosen folder may be on a disk that is not there now: not the same as an empty list.
+            loadError = needsFolder && !FileManager.default.fileExists(atPath: folder.path) ? "The folder \(folder.path) is not available." : nil
             return
         }
         do {
