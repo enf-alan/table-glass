@@ -272,10 +272,13 @@ async fn password_login_reaches_the_database() {
 
 #[tokio::test]
 async fn stop_works_through_the_tunnel() {
+    let mut config = postgres();
+    if !available("PostgreSQL", &config).await {
+        return;
+    }
     let Some(f) = start("cancel").await else {
         return;
     };
-    let mut config = postgres();
     config.ssh = Some(f.password());
     check_late_cancel(connect_sql(config).await.unwrap(), 40).await;
 }
