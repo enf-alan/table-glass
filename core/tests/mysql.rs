@@ -286,6 +286,14 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn definition_saving() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_definition_saving(&f).await;
+            }
+
+            #[tokio::test]
             async fn definitions() {
                 let Some(f) = ready($engine).await else {
                     return;

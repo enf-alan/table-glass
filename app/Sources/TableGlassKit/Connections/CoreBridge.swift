@@ -282,6 +282,50 @@ extension SQLBackend: DefinitionReading {
         let kind = objectKind(item)
         return try await translating { try await link.objectDefinition(object: TableRef(schema: item.schema, name: item.name), kind: kind) }
     }
+
+    func previewDefinition(of item: SidebarItem, text: String, isNew: Bool) throws -> [String] {
+        do {
+            return try link.previewDefinition(object: TableRef(schema: item.schema, name: item.name), kind: objectKind(item), text: text, isNew: isNew)
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func saveDefinition(of item: SidebarItem, text: String, isNew: Bool) async throws {
+        let kind = objectKind(item)
+        try await translating {
+            try await link.saveDefinition(object: TableRef(schema: item.schema, name: item.name), kind: kind, text: text, isNew: isNew)
+        }
+    }
+
+    var newItemGroups: [String] {
+        switch link.engine() {
+        case .postgres: ["Views", "Materialized Views", "Functions", "Procedures"]
+        case .sqlite: ["Views"]
+        default: ["Views", "Functions", "Procedures"]
+        }
+    }
+
+    func newItemTemplate(_ group: String) -> String? {
+        guard newItemGroups.contains(group) else { return nil }
+        let postgres = link.engine() == .postgres
+        switch group {
+        case "Views":
+            return "CREATE VIEW new_view AS\nSELECT\n  *\nFROM\n  table_name;"
+        case "Materialized Views":
+            return "CREATE MATERIALIZED VIEW new_materialized_view AS\nSELECT\n  *\nFROM\n  table_name;"
+        case "Functions":
+            return postgres
+                ? "CREATE FUNCTION new_function(a integer, b integer)\nRETURNS integer\nLANGUAGE sql\nAS $$\n  SELECT a + b;\n$$;"
+                : "CREATE FUNCTION new_function(a INT, b INT)\nRETURNS INT\nDETERMINISTIC\nRETURN a + b;"
+        case "Procedures":
+            return postgres
+                ? "CREATE PROCEDURE new_procedure()\nLANGUAGE sql\nAS $$\n  SELECT 1;\n$$;"
+                : "CREATE PROCEDURE new_procedure()\nBEGIN\n  SELECT 1;\nEND;"
+        default:
+            return nil
+        }
+    }
 }
 
 extension SQLBackend: DatabaseSwitching {

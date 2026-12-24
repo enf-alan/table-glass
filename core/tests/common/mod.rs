@@ -1540,6 +1540,189 @@ pub async fn check_structure(f: &Flavor) {
     conn.disconnect().await;
 }
 
+/// Saving definitions: a view and (where there are any) a function are made,
+/// changed, and keep their old definition when the new one fails.
+pub async fn check_definition_saving(f: &Flavor) {
+    let conn = f.connect().await;
+    let is_sqlite = f.name == "SQLite";
+    let is_postgres = f.name == "PostgreSQL";
+    let number = |value: Value| format!("{value:?}");
+    let view = f.table(&format!("tg_def_{}", std::process::id()));
+    let _ = conn
+        .run_query(format!("DROP VIEW IF EXISTS {}", view.name), None)
+        .await;
+    let text = |n: u8| format!("CREATE VIEW {} AS SELECT {n} AS a;", view.name);
+    conn.save_definition(view.clone(), ObjectKind::View, text(1), true)
+        .await
+        .unwrap();
+    let read = format!("SELECT a FROM {}", view.name);
+    assert!(
+        number(scalar(&conn, &read).await).contains('1'),
+        "{}",
+        f.name
+    );
+    // The same name a second time is refused as a new item, and replaced as an old one.
+    assert!(
+        conn.save_definition(view.clone(), ObjectKind::View, text(2), true)
+            .await
+            .is_err()
+    );
+    conn.save_definition(view.clone(), ObjectKind::View, text(2), false)
+        .await
+        .unwrap();
+    assert!(
+        number(scalar(&conn, &read).await).contains('2'),
+        "{}",
+        f.name
+    );
+    // What the database gives back can be saved again as it is.
+    let given = conn
+        .object_definition(view.clone(), ObjectKind::View)
+        .await
+        .unwrap();
+    conn.save_definition(view.clone(), ObjectKind::View, given, false)
+        .await
+        .unwrap();
+    assert!(
+        number(scalar(&conn, &read).await).contains('2'),
+        "{}",
+        f.name
+    );
+    // More columns, then fewer: PostgreSQL has to drop the view for the second.
+    let wide = format!("CREATE VIEW {} AS SELECT 2 AS a, 3 AS b", view.name);
+    conn.save_definition(view.clone(), ObjectKind::View, wide, false)
+        .await
+        .unwrap();
+    let both = format!("SELECT b FROM {}", view.name);
+    assert!(
+        number(scalar(&conn, &both).await).contains('3'),
+        "{}",
+        f.name
+    );
+    conn.save_definition(view.clone(), ObjectKind::View, text(2), false)
+        .await
+        .unwrap();
+    assert!(conn.run_query(both, None).await.failure.is_some());
+    assert!(
+        number(scalar(&conn, &read).await).contains('2'),
+        "{}",
+        f.name
+    );
+    // A definition that fails leaves the old view.
+    let broken = format!(
+        "CREATE VIEW {} AS SELECT nothing_here FROM tg_no_such_table",
+        view.name
+    );
+    assert!(
+        conn.save_definition(view.clone(), ObjectKind::View, broken, false)
+            .await
+            .is_err()
+    );
+    assert!(
+        number(scalar(&conn, &read).await).contains('2'),
+        "{}",
+        f.name
+    );
+    assert!(
+        conn.save_definition(view.clone(), ObjectKind::View, "DROP VIEW x".into(), false)
+            .await
+            .is_err()
+    );
+    run_ok(&conn, &format!("DROP VIEW {}", view.name)).await;
+    // A new view that cannot be read is not made either (SQLite would take it as it is).
+    let unreadable = format!(
+        "CREATE VIEW {} AS SELECT nothing_here FROM tg_no_such_table",
+        view.name
+    );
+    assert!(
+        conn.save_definition(view.clone(), ObjectKind::View, unreadable, true)
+            .await
+            .is_err()
+    );
+    let _ = conn
+        .run_query(format!("DROP VIEW IF EXISTS {}", view.name), None)
+        .await;
+    assert!(
+        conn.run_query(read.clone(), None).await.failure.is_some(),
+        "{}",
+        f.name
+    );
+
+    if !is_sqlite {
+        // A function on PostgreSQL; a procedure on MySQL and MariaDB, whose test
+        // user may not make functions while binary logging is on.
+        let routine = f.table(&format!("tg_fn_{}", std::process::id()));
+        let (kind, word) = if is_postgres {
+            (ObjectKind::Function, "FUNCTION")
+        } else {
+            (ObjectKind::Procedure, "PROCEDURE")
+        };
+        let _ = conn
+            .run_query(format!("DROP {word} IF EXISTS {}", routine.name), None)
+            .await;
+        let body = |n: u8| {
+            if is_postgres {
+                format!(
+                    "CREATE FUNCTION {}() RETURNS integer LANGUAGE sql AS $$ SELECT {n} $$",
+                    routine.name
+                )
+            } else {
+                format!("CREATE PROCEDURE {}() SELECT {n} AS a", routine.name)
+            }
+        };
+        let call = if is_postgres {
+            format!("SELECT {}()", routine.name)
+        } else {
+            format!("CALL {}()", routine.name)
+        };
+        // CALL answers with the rows and then a line of its own: the rows are wanted.
+        let answer = |sql: String| {
+            let conn = conn.clone();
+            async move {
+                let results = run_ok(&conn, &sql).await;
+                let cell = results
+                    .iter()
+                    .find_map(|r| r.rows.first())
+                    .and_then(|row| row.first())
+                    .cloned();
+                format!("{cell:?}")
+            }
+        };
+        conn.save_definition(routine.clone(), kind, body(1), true)
+            .await
+            .unwrap();
+        assert!(answer(call.clone()).await.contains('1'), "{}", f.name);
+        conn.save_definition(routine.clone(), kind, body(2), false)
+            .await
+            .unwrap();
+        assert!(answer(call.clone()).await.contains('2'), "{}", f.name);
+        let broken = if is_postgres {
+            format!(
+                "CREATE FUNCTION {}() RETURNS integer LANGUAGE sql AS $$ SELECT nothing_here FROM tg_no_such_table $$",
+                routine.name
+            )
+        } else {
+            format!("CREATE PROCEDURE {}() SELECT (", routine.name)
+        };
+        let refused = conn
+            .save_definition(routine.clone(), kind, broken, false)
+            .await
+            .unwrap_err();
+        if f.name == "MySQL" {
+            assert!(
+                refused
+                    .message()
+                    .contains("The old definition was put back."),
+                "{}",
+                refused.message()
+            );
+        }
+        assert!(answer(call.clone()).await.contains('2'), "{}", f.name);
+        run_ok(&conn, &format!("DROP {word} {}", routine.name)).await;
+    }
+    conn.disconnect().await;
+}
+
 /// The definitions of the seeded items: each must hold the words given.
 pub async fn check_definitions(f: &Flavor, wanted: &[(&str, ObjectKind, &str)]) {
     let conn = f.connect().await;

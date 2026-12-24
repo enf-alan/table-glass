@@ -596,6 +596,12 @@ async fn structure_changes() {
 }
 
 #[tokio::test]
+async fn definition_saving() {
+    let Some(f) = ready() else { return };
+    check_definition_saving(&f).await;
+}
+
+#[tokio::test]
 async fn definitions() {
     let Some(f) = ready() else { return };
     check_definitions(

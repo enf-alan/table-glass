@@ -12,6 +12,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case item(name: String)
         /// A table that is being made: its structure, empty at first.
         case newTable
+        /// The definition of a view, or of a view or routine that is being made.
+        case definition(title: String)
     }
 
     public let id: UUID
@@ -36,6 +38,7 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case .query: return fileName ?? "SQL Query"
         case .item(let name): return name
         case .newTable: return "New Table"
+        case .definition(let title): return title
         }
     }
 }
@@ -144,7 +147,7 @@ public final class WorkspaceModel {
     public private(set) var connection: SavedConnection
     public var link: WorkspaceLink = .notConnected
 
-    public private(set) var tabs: [WorkspaceTab] = [] {
+    public internal(set) var tabs: [WorkspaceTab] = [] {
         didSet {
             if tabs.map(\.id) != oldValue.map(\.id) { pruneGrids() }
             syncQueries()
@@ -225,7 +228,9 @@ public final class WorkspaceModel {
             grids[tab] = nil
             // A function or procedure shows how it is defined.
             if item.kind == .function, let reader = backend as? DefinitionReading, reader.hasDefinition(item) {
-                definitions[tab] = DefinitionModel(item: item, reader: reader)
+                let definition = DefinitionModel(item: item, reader: reader)
+                definitions[tab] = definition
+                wire(definition, tab: tab)
             } else {
                 definitions[tab] = nil
             }
@@ -647,7 +652,8 @@ public final class WorkspaceModel {
         grids = grids.filter { itemTabs.contains($0.key) }
 
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
-        definitions = definitions.filter { itemTabs.contains($0.key) }
+        let defining = Set(tabs.filter { if case .definition = $0.kind { true } else { false } }.map(\.id))
+        definitions = definitions.filter { itemTabs.contains($0.key) || defining.contains($0.key) }
         let making = Set(tabs.filter { $0.kind == .newTable }.map(\.id))
         newTables = newTables.filter { making.contains($0.key) }
     }
@@ -778,7 +784,7 @@ public final class WorkspaceModel {
                 tabs[index].customName = nil
                 attachGrid(to: tabs[index].id, item)
                 return
-            case .query:
+            case .query, .definition:
                 break
             }
         }

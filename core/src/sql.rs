@@ -258,6 +258,168 @@ impl SqlConnection {
         Ok(structure::definition_text(dialect, &object, kind, &answers))
     }
 
+    /// The statements that would save this definition. Nothing is run.
+    pub fn preview_definition(
+        &self,
+        object: TableRef,
+        kind: ObjectKind,
+        text: String,
+        is_new: bool,
+    ) -> Result<Vec<String>> {
+        let save = structure::definition_save(
+            self.driver.dialect(),
+            &object,
+            kind,
+            &text,
+            is_new,
+            self.engine == Engine::Mariadb,
+        )?;
+        Ok(save
+            .drop
+            .into_iter()
+            .chain(std::iter::once(save.create))
+            .map(|s| s + ";")
+            .collect())
+    }
+
+    /// Saves a definition: makes the item when `is_new`, else replaces it.
+    /// Where the old item has to be dropped first and the new definition then
+    /// fails, the old one is put back.
+    pub async fn save_definition(
+        &self,
+        object: TableRef,
+        kind: ObjectKind,
+        text: String,
+        is_new: bool,
+    ) -> Result<()> {
+        let save = structure::definition_save(
+            self.driver.dialect(),
+            &object,
+            kind,
+            &text,
+            is_new,
+            self.engine == Engine::Mariadb,
+        )?;
+        let Some(drop) = save.drop else {
+            if self.driver.dialect() == Dialect::Sqlite {
+                return self.save_sqlite_view(None, save.create, None).await;
+            }
+            let Err(first) = self.run_one(&save.create).await else {
+                return Ok(());
+            };
+            // PostgreSQL replaces a view in place only while its columns stay as they
+            // are. Then the view is dropped and made again, in one transaction, so a
+            // definition that still fails leaves the old view.
+            if self.engine == Engine::Postgres && kind == ObjectKind::View && !is_new {
+                let drop = format!(
+                    "DROP VIEW {}",
+                    sqlgen::quote_table(self.driver.dialect(), &object)
+                );
+                if self.run_all(&[drop, save.create]).await.is_ok() {
+                    return Ok(());
+                }
+            }
+            return Err(first);
+        };
+        if self.driver.dialect() == Dialect::Sqlite {
+            return self
+                .save_sqlite_view(Some(drop), save.create, Some(object.name))
+                .await;
+        }
+        if self.driver.dialect() != Dialect::Mysql {
+            // One transaction: a definition that fails leaves the old item as it was.
+            return self.run_all(&[drop, save.create]).await;
+        }
+        // MySQL cannot take a DROP back, so the old definition is kept to put it back by hand.
+        let old = self
+            .object_definition(object.clone(), kind)
+            .await
+            .map_err(|error| {
+                CoreError::database(format!(
+                    "\"{}\" was not changed: its present definition could not be read, so it could not be put back if the new one failed. {}",
+                    object.name,
+                    error.message()
+                ))
+            })?;
+        self.run_one(&drop).await?;
+        let Err(error) = self.run_one(&save.create).await else {
+            return Ok(());
+        };
+        let old = old.trim().trim_end_matches(';').trim_end();
+        Err(match self.run_one(old).await {
+            Ok(()) => CoreError::database(format!(
+                "{} The old definition was put back.",
+                error.message()
+            )),
+            Err(restore) => CoreError::database(format!(
+                "{} The old definition could NOT be put back ({}). \"{}\" is gone; its old definition was:\n{old}",
+                error.message(),
+                restore.message(),
+                object.name
+            )),
+        })
+    }
+
+    /// SQLite takes a view over a table or column that is not there, and such a view
+    /// then makes other changes to the file fail. So the views this save made are
+    /// read once inside the transaction, and the save is taken back when one cannot be.
+    async fn save_sqlite_view(
+        &self,
+        drop: Option<String>,
+        create: String,
+        own: Option<String>,
+    ) -> Result<()> {
+        self.run_one("BEGIN").await?;
+        let made = async {
+            let before = self.sqlite_view_names().await?;
+            if let Some(drop) = &drop {
+                self.run_one(drop).await?;
+            }
+            self.run_one(&create).await?;
+            for name in self.sqlite_view_names().await? {
+                // Only what this save made: the other views are not its business.
+                if before.contains(&name) && own.as_ref() != Some(&name) {
+                    continue;
+                }
+                let read = format!("SELECT * FROM \"{}\" LIMIT 0", name.replace('"', "\"\""));
+                let run = self.run_query(read, None).await;
+                if let Some(failure) = run.failure {
+                    return Err(CoreError::database(failure.message));
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match made {
+            Ok(()) => self.run_one("COMMIT").await,
+            Err(error) => {
+                let _ = self.run_one("ROLLBACK").await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn sqlite_view_names(&self) -> Result<Vec<String>> {
+        let run = self
+            .run_query(
+                "SELECT name FROM sqlite_master WHERE type = 'view'".to_string(),
+                None,
+            )
+            .await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        Ok(run
+            .results
+            .iter()
+            .flat_map(|result| result.rows.iter())
+            .filter_map(|row| match row.first() {
+                Some(Value::Text { value }) => Some(value.clone()),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// The statements that drop, empty or copy the items. Nothing is run.
     pub fn preview_item_operations(&self, operations: Vec<ItemOperation>) -> Result<Vec<String>> {
         Ok(
