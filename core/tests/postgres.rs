@@ -747,6 +747,28 @@ async fn structure_changes() {
 }
 
 #[tokio::test]
+async fn triggers() {
+    let Some(f) = ready().await else { return };
+    // The trigger's function takes the number as its argument.
+    let conn = f.connect().await;
+    run_ok(
+        &conn,
+        "CREATE OR REPLACE FUNCTION tg_trg_set_n() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.n := TG_ARGV[0]::int; RETURN NEW; END $$",
+    )
+    .await;
+    conn.disconnect().await;
+    check_triggers(&f, |table, name, n| {
+        format!(
+            "CREATE TRIGGER {name} BEFORE INSERT ON {table}\nFOR EACH ROW EXECUTE FUNCTION tg_trg_set_n({n})"
+        )
+    })
+    .await;
+    let conn = f.connect().await;
+    run_ok(&conn, "DROP FUNCTION tg_trg_set_n()").await;
+    conn.disconnect().await;
+}
+
+#[tokio::test]
 async fn definition_saving() {
     let Some(f) = ready().await else { return };
     check_definition_saving(&f).await;

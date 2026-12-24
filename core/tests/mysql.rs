@@ -286,6 +286,19 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn triggers() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_triggers(&f, |table, name, n| {
+                    format!(
+                        "CREATE TRIGGER {name} BEFORE INSERT ON {table}\nFOR EACH ROW\nSET NEW.n = {n}"
+                    )
+                })
+                .await;
+            }
+
+            #[tokio::test]
             async fn definition_saving() {
                 let Some(f) = ready($engine).await else {
                     return;

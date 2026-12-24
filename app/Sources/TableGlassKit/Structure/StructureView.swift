@@ -46,8 +46,14 @@ struct StructureView: View {
         .sheet(isPresented: Binding(get: { model.preview != nil }, set: { if !$0 { model.preview = nil } })) {
             previewSheet
         }
+        .sheet(isPresented: $model.showsTriggers) {
+            if let triggers = model.triggers {
+                TriggersView(model: triggers, style: style) { model.showsTriggers = false }
+            }
+        }
         .task(id: ObjectIdentifier(model)) {
             if model.isFirstLoad { await model.load() }
+            await model.triggers?.load()
         }
     }
 
@@ -208,6 +214,12 @@ struct StructureView: View {
             .disabled(!model.isEditable)
             .help(model.readOnlyReason ?? (model.section == .columns ? "Add a column (⌘I)" : "Add an index (⌘I)"))
             .uiID("structure.add")
+            if let triggers = model.triggers, !model.isFirstLoad, model.error == nil {
+                let title = triggers.triggers.isEmpty ? "Triggers" : "Triggers (\(triggers.triggers.count))"
+                Button(title) { model.showsTriggers = true }
+                    .help("See, add, change and delete the triggers of \(model.table)")
+                    .uiID("structure.triggers", text: title)
+            }
             if model.hasChanges {
                 let count = model.changeCount
                 Text(count == 1 ? "1 change · ⌘S commits" : "\(count) changes · ⌘S commits")

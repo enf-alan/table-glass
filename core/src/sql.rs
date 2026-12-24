@@ -360,6 +360,94 @@ impl SqlConnection {
         })
     }
 
+    /// The whole CREATE TRIGGER statement of one trigger of the table.
+    pub async fn trigger_definition(&self, table: TableRef, name: String) -> Result<String> {
+        let triggers = self.driver.table_structure(&table).await?.triggers;
+        let Some(trigger) = triggers.iter().find(|t| t.name == name) else {
+            return Err(CoreError::database(format!(
+                "\"{}\" has no trigger named \"{name}\".",
+                table.name
+            )));
+        };
+        Ok(structure::trigger_statement(
+            self.driver.dialect(),
+            &table,
+            trigger,
+        ))
+    }
+
+    /// The statements `save_trigger` would run, as text. Nothing is run.
+    pub fn preview_trigger(
+        &self,
+        table: TableRef,
+        old_name: Option<String>,
+        text: String,
+    ) -> Result<Vec<String>> {
+        let save =
+            structure::trigger_save(self.driver.dialect(), &table, old_name.as_deref(), &text)?;
+        Ok(save
+            .drop
+            .into_iter()
+            .chain([save.create])
+            .map(|s| s + ";")
+            .collect())
+    }
+
+    /// Makes a trigger from its text, in place of `old_name` when that is given.
+    /// A text the server refuses leaves the old trigger: PostgreSQL and SQLite
+    /// take the drop back, and on MySQL the old trigger is made again.
+    pub async fn save_trigger(
+        &self,
+        table: TableRef,
+        old_name: Option<String>,
+        text: String,
+    ) -> Result<()> {
+        let dialect = self.driver.dialect();
+        let save = structure::trigger_save(dialect, &table, old_name.as_deref(), &text)?;
+        let (Some(drop), Some(old_name)) = (save.drop, old_name) else {
+            return self.run_one(&save.create).await;
+        };
+        if dialect != Dialect::Mysql {
+            return self.run_all(&[drop, save.create]).await;
+        }
+        let old = self
+            .trigger_definition(table.clone(), old_name.clone())
+            .await
+            .map_err(|error| {
+                CoreError::database(format!(
+                    "\"{old_name}\" was not changed: its present text could not be read, so it could not be put back if the new one failed. {}",
+                    error.message()
+                ))
+            })?;
+        self.run_one(&drop).await?;
+        let Err(error) = self.run_one(&save.create).await else {
+            return Ok(());
+        };
+        Err(match self.run_one(&old).await {
+            Ok(()) => {
+                CoreError::database(format!("{} The old trigger was put back.", error.message()))
+            }
+            Err(restore) => CoreError::database(format!(
+                "{} The old trigger could NOT be put back ({}). \"{old_name}\" is gone; its text was:\n{old}",
+                error.message(),
+                restore.message()
+            )),
+        })
+    }
+
+    pub fn preview_trigger_drop(&self, table: TableRef, name: String) -> String {
+        structure::trigger_drop(self.driver.dialect(), &table, &name) + ";"
+    }
+
+    pub async fn drop_trigger(&self, table: TableRef, name: String) -> Result<()> {
+        self.run_one(&structure::trigger_drop(
+            self.driver.dialect(),
+            &table,
+            &name,
+        ))
+        .await
+    }
+
     /// SQLite takes a view over a table or column that is not there, and such a view
     /// then makes other changes to the file fail. So the views this save made are
     /// read once inside the transaction, and the save is taken back when one cannot be.

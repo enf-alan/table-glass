@@ -2,7 +2,7 @@
 
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{Dialect, quote_ident, quote_table};
-use crate::types::{ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef};
+use crate::types::{ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef, TriggerInfo};
 
 /// A column as the structure view edits it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -879,9 +879,133 @@ pub fn definition_save(
     })
 }
 
+/// The whole CREATE TRIGGER statement of a trigger. PostgreSQL and SQLite keep
+/// it; MySQL keeps only the body, so the head is written from its parts.
+pub fn trigger_statement(dialect: Dialect, table: &TableRef, trigger: &TriggerInfo) -> String {
+    let text = trigger.definition.trim().trim_end_matches(';').trim_end();
+    if dialect != Dialect::Mysql {
+        return text.to_string();
+    }
+    format!(
+        "CREATE TRIGGER {} {} {} ON {}\nFOR EACH ROW\n{text}",
+        quote_ident(dialect, &trigger.name),
+        trigger.timing,
+        trigger.event,
+        quote_ident(dialect, &table.name)
+    )
+}
+
+/// The statement that removes a trigger of `table`.
+pub fn trigger_drop(dialect: Dialect, table: &TableRef, name: &str) -> String {
+    let n = quote_ident(dialect, name);
+    match (dialect, &table.schema) {
+        (Dialect::Postgres, _) => format!("DROP TRIGGER {n} ON {}", quote_table(dialect, table)),
+        (_, Some(schema)) => format!("DROP TRIGGER {}.{n}", quote_ident(dialect, schema)),
+        (_, None) => format!("DROP TRIGGER {n}"),
+    }
+}
+
+/// The statements that save a trigger: the text as written, after the drop of
+/// the trigger it takes the place of (`old`), if any.
+pub fn trigger_save(
+    dialect: Dialect,
+    table: &TableRef,
+    old: Option<&str>,
+    text: &str,
+) -> Result<DefinitionSave> {
+    let text = text.trim().trim_end_matches(';').trim_end();
+    if text.is_empty() {
+        return Err(CoreError::invalid("Write the trigger first."));
+    }
+    // CREATE [OR REPLACE] [CONSTRAINT | TEMP | TEMPORARY | DEFINER = ...] TRIGGER
+    let mut words = text.split_whitespace().map(str::to_uppercase);
+    let starts = words.next().as_deref() == Some("CREATE");
+    if !starts || !words.take(6).any(|word| word == "TRIGGER") {
+        return Err(CoreError::invalid(
+            "A trigger starts with CREATE TRIGGER. To run other statements, use a SQL query tab.",
+        ));
+    }
+    Ok(DefinitionSave {
+        drop: old.map(|name| trigger_drop(dialect, table, name)),
+        create: text.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_trigger() {
+        let orders = TableRef::in_schema("public", "orders");
+        let plain = TableRef {
+            schema: None,
+            name: "orders".into(),
+        };
+        assert_eq!(
+            trigger_drop(Dialect::Postgres, &orders, "t"),
+            "DROP TRIGGER \"t\" ON \"public\".\"orders\""
+        );
+        assert_eq!(
+            trigger_drop(Dialect::Mysql, &plain, "t`x"),
+            "DROP TRIGGER `t``x`"
+        );
+        assert_eq!(
+            trigger_drop(Dialect::Sqlite, &TableRef::in_schema("main", "orders"), "t"),
+            "DROP TRIGGER \"main\".\"t\""
+        );
+        let made = trigger_save(
+            Dialect::Postgres,
+            &orders,
+            None,
+            " create trigger t BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION f(); ",
+        )
+        .unwrap();
+        assert_eq!(made.drop, None);
+        assert_eq!(
+            made.create,
+            "create trigger t BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION f()"
+        );
+        let changed = trigger_save(
+            Dialect::Mysql,
+            &plain,
+            Some("t"),
+            "CREATE DEFINER=`a`@`%` TRIGGER t BEFORE INSERT ON orders FOR EACH ROW SET NEW.a = 1",
+        )
+        .unwrap();
+        assert_eq!(changed.drop.as_deref(), Some("DROP TRIGGER `t`"));
+        for wrong in [
+            "",
+            " ; ",
+            "DROP TRIGGER t",
+            "CREATE TABLE trigger_log (id int)",
+            "CREATE VIEW v AS SELECT 1",
+        ] {
+            assert!(
+                trigger_save(Dialect::Postgres, &orders, None, wrong).is_err(),
+                "{wrong}"
+            );
+        }
+        // MySQL keeps the body only; the head is written out again.
+        let kept = TriggerInfo {
+            name: "trim".into(),
+            timing: "BEFORE".into(),
+            event: "INSERT".into(),
+            definition: "SET NEW.email = TRIM(NEW.email)".into(),
+        };
+        assert_eq!(
+            trigger_statement(Dialect::Mysql, &plain, &kept),
+            "CREATE TRIGGER `trim` BEFORE INSERT ON `orders`\nFOR EACH ROW\nSET NEW.email = TRIM(NEW.email)"
+        );
+        let whole = TriggerInfo {
+            definition: "CREATE TRIGGER t AFTER UPDATE ON orders BEGIN SELECT 1; END;".into(),
+            ..kept
+        };
+        assert_eq!(
+            trigger_statement(Dialect::Sqlite, &plain, &whole),
+            "CREATE TRIGGER t AFTER UPDATE ON orders BEGIN SELECT 1; END"
+        );
+    }
 
     #[test]
     fn saving_a_definition() {
