@@ -15,7 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var welcomeModel = makeWelcomeModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make()
+        let menu = MainMenu.make()
+        NSApp.mainMenu = menu
+        // The shortcuts the user changed (Preferences > Keymap) replace the menu's own.
+        let keymap = KeymapStore.shared
+        keymap.fixed = { MainMenu.fixedShortcuts(in: menu) }
+        keymap.onChange = { MainMenu.apply(keymap, to: menu) }
+        MainMenu.apply(keymap, to: menu)
         showWelcomeWindow()
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.

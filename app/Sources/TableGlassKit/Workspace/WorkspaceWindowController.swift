@@ -604,10 +604,18 @@ final class WorkspaceWindow: NSWindow {
             // ⇧⌘I: Uglify, in an editor.
             if NSApp.sendAction(#selector(AppCommands.uglifyQuery(_:)), to: nil, from: self) { return true }
         }
-        if event.keyCode == 36 || event.keyCode == 76, keys == .command || keys == [.command, .shift] {
-            // ⌘↩ and ⇧⌘↩: the menu cannot tell the two apart (it reads Return with and without Shift as one key).
-            let action = keys.contains(.shift) ? #selector(AppCommands.runAllQueries(_:)) : #selector(AppCommands.runCurrentQuery(_:))
-            if NSApp.sendAction(action, to: nil, from: self) { return true }
+        // Run Current Query and Run All Queries (⌘↩ and ⇧⌘↩ unless changed in Preferences > Keymap) are taken here:
+        // the menu cannot tell Return with Shift from Return without it.
+        if let pressed = Shortcut(event: event) {
+            for action in [KeyAction.runCurrentQuery, .runAllQueries] where KeymapStore.shared.shortcut(for: action) == pressed {
+                if NSApp.sendAction(action.selector, to: nil, from: self) { return true }
+            }
+            // Return with ⌘ that is no longer a run key is taken and does nothing, so the menu cannot guess the other one.
+            let runs = [KeyAction.runCurrentQuery, .runAllQueries].compactMap { KeymapStore.shared.shortcut(for: $0) }
+            if pressed.key == "\r", pressed.flags == .command || pressed.flags == [.command, .shift], !runs.contains(pressed),
+               runs.contains(where: { $0.key == "\r" }) || firstResponder is NSTextView {
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
