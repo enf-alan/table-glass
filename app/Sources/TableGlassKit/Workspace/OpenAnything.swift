@@ -60,6 +60,7 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
     public enum Target: Equatable, Sendable {
         case item(SidebarItem)
         case database(String)
+        case schema(String)
         case query(SavedQuery)
         case command(AnythingCommand)
     }
@@ -70,6 +71,7 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
         switch target {
         case .item(let item): "item/" + item.id
         case .database(let name): "database/" + name
+        case .schema(let name): "schema/" + name
         case .query(let query): "query/" + query.id
         case .command(let command): "command/" + command.title
         }
@@ -78,7 +80,7 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
     public var title: String {
         switch target {
         case .item(let item): item.name
-        case .database(let name): name
+        case .database(let name), .schema(let name): name
         case .query(let query): query.name
         case .command(let command): command.title
         }
@@ -99,6 +101,7 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
             default: item.group
             }
         case .database: "Database"
+        case .schema: "Schema"
         case .query: "Saved query"
         case .command(let command): command.shortcut.isEmpty ? "Command" : command.shortcut
         }
@@ -117,6 +120,7 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
             case .type: "textformat"
             }
         case .database: "cylinder"
+        case .schema: "square.stack.3d.up"
         case .query: "star"
         case .command: "command"
         }
@@ -143,6 +147,7 @@ extension WorkspaceModel {
     var anythingPool: [AnythingEntry] {
         var pool = sections.flatMap(\.items).map { AnythingEntry(target: .item($0)) }
         pool += databases.filter { !$0.isCurrent }.map { AnythingEntry(target: .database($0.name)) }
+        pool += schemas.filter { $0.name != currentSchema }.map { AnythingEntry(target: .schema($0.name)) }
         pool += (library?.saved ?? []).map { AnythingEntry(target: .query($0)) }
         pool += anythingCommands.map { AnythingEntry(target: .command($0)) }
         return pool
@@ -193,7 +198,13 @@ extension WorkspaceModel {
         case .item(let item):
             openItem(item, inNewTab: inNewTab)
             selectedItemID = item.id
+        case .schema(let name):
+            Task { await showSchema(name) }
         case .database(let name):
+            if inNewTab, openBeside != nil {
+                Task { await openDatabaseInNewTab(name) }
+                return
+            }
             Task {
                 await switchDatabase(to: name)
                 // A refusal (changes that wait) is shown in the database list.
@@ -220,7 +231,7 @@ struct OpenAnythingView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Open anything: a table, a view, a database, a saved query, a command", text: $model.anythingQuery)
+                TextField("Open anything: a table, a view, a schema, a database, a saved query, a command", text: $model.anythingQuery)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)

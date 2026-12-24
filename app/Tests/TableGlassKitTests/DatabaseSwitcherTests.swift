@@ -6,6 +6,7 @@ private final class Server: @unchecked Sendable {
     var names = ["app", "app_test", "logs"]
     var opened: [String] = []
     var failure: String?
+    var made: [String] = []
 }
 
 private struct SwitchBackend: WorkspaceBackend, DatabaseSwitching {
@@ -29,6 +30,19 @@ private struct SwitchBackend: WorkspaceBackend, DatabaseSwitching {
     func dropDatabase(named name: String) async throws {
         if let failure = server.failure { throw ConnectionFailure(failure) }
         server.names.removeAll { $0 == name }
+    }
+    func newDatabaseChoices() async throws -> NewDatabaseChoices? {
+        NewDatabaseChoices(encodings: [.init(name: "UTF8", collations: ["C", "en_US"]), .init(name: "LATIN1", collations: ["C"])], collations: ["C", "en_US"])
+    }
+    func createDatabase(named name: String, encoding: String?, collation: String?) async throws {
+        try await createDatabase(named: name)
+        server.made = [encoding ?? "-", collation ?? "-"]
+    }
+    var renamesDatabases: Bool { true }
+    func renameStatements(_ name: String, to new: String) async throws -> [String] { ["RENAME \(name) \(new)"] }
+    func renameDatabase(_ name: String, to new: String) async throws {
+        if let failure = server.failure { throw ConnectionFailure(failure) }
+        server.names = server.names.map { $0 == name ? new : $0 }
     }
 }
 
@@ -69,6 +83,62 @@ struct DatabaseSwitcherTests {
         #expect(model.selectedDatabase == "app")
         model.databaseSearch = "LOG"
         #expect(model.visibleDatabases.map(\.name) == ["logs"])
+    }
+
+    @Test("A new database takes the chosen encoding and collation, or leaves them to the server")
+    func encodings() async {
+        let (model, server) = await connected()
+        model.askNewDatabase()
+        for _ in 0..<50 where model.newDatabaseChoices == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.newDatabaseChoices?.collations(for: "LATIN1") == ["C"])
+        #expect(model.newDatabaseChoices?.collations(for: "") == ["C", "en_US"])
+        model.newDatabaseName = "plain"
+        await model.createDatabase()
+        #expect(server.made == ["-", "-"])
+        model.askNewDatabase()
+        model.newDatabaseName = "old"
+        model.newDatabaseEncoding = "LATIN1"
+        model.newDatabaseCollation = "C"
+        await model.createDatabase()
+        #expect(server.made == ["LATIN1", "C"])
+        #expect(model.newDatabaseName == nil && model.selectedDatabase == "old")
+    }
+
+    @Test("Rename refuses the open database, an empty name and a name in use")
+    func rename() async {
+        let (model, server) = await connected()
+        await model.loadDatabases()
+        model.askRename("app")
+        #expect(model.renameTarget == nil && model.databaseProblem != nil)
+        model.askRename("logs")
+        #expect(model.renameText == "logs" && model.databaseProblem == nil)
+        model.renameText = "  "
+        await model.renameDatabase()
+        #expect(model.databaseProblem == "The database needs a name.")
+        model.renameText = "app_test"
+        await model.renameDatabase()
+        #expect(model.databaseProblem == "There is already a database \"app_test\".")
+        server.failure = "in use"
+        model.renameText = "log2"
+        await model.renameDatabase()
+        #expect(model.databaseProblem == "in use" && model.renameTarget == "logs")
+        server.failure = nil
+        await model.renameDatabase()
+        #expect(server.names == ["app", "app_test", "log2"])
+        #expect(model.renameTarget == nil && model.selectedDatabase == "log2" && model.databaseProblem == nil)
+    }
+
+    @Test("Open in new Tab asks the window; a failure is shown in the list")
+    func newTab() async {
+        let (model, _) = await connected()
+        var asked: [String] = []
+        model.openBeside = { asked.append($0); return $0 == "logs" ? "no access" : nil }
+        model.showsDatabases = true
+        await model.openDatabaseInNewTab("app_test")
+        #expect(!model.showsDatabases && model.databaseProblem == nil)
+        await model.openDatabaseInNewTab("logs")
+        #expect(asked == ["app_test", "logs"])
+        #expect(model.showsDatabases && model.databaseProblem == "no access")
     }
 
     @Test("Open moves the workspace to the database without changing the saved connection")

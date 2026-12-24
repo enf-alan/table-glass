@@ -94,6 +94,7 @@ import AppKit
     func selectTabAtIndex(_ sender: Any?)
     func selectNextWorkspace(_ sender: Any?)
     func selectPreviousWorkspace(_ sender: Any?)
+    func showWorkspaces(_ sender: Any?)
     func splitPaneRight(_ sender: Any?)
 
     // Toolbar only

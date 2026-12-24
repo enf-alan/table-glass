@@ -547,7 +547,7 @@ final class DebugDriver: NSObject {
         ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19),
         ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("=", 24), ("9", 25), ("7", 26), ("-", 27), ("8", 28),
         ("0", 29), ("]", 30), ("o", 31), ("u", 32), ("[", 33), ("i", 34), ("p", 35), ("l", 37), ("j", 38),
-        ("k", 40), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("`", 50),
+        ("k", 40), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("`", 50), ("\\", 42),
     ].map { ($0.0, (code: UInt16($0.1), characters: $0.0)) })) { first, _ in first }
 
     nonisolated(unsafe) private static var keyTrace = ""
@@ -579,7 +579,7 @@ final class DebugDriver: NSObject {
         // A menu names the Delete key as backspace, and AppKit matches the two when the key comes from the keyboard.
         let plain = key.code == 51 && flags.contains(.command) ? "\u{8}" : key.characters
         // With Shift a sign key reports the sign above it (US layout): ⇧] is "}".
-        let signs = ["]": "}", "[": "{", ",": "<", ".": ">", "/": "?", "=": "+", "-": "_", "`": "~"]
+        let signs = ["]": "}", "[": "{", ",": "<", ".": ">", "/": "?", "=": "+", "-": "_", "`": "~", "\\": "|"]
         let shifted = flags.contains(.shift) ? (signs[plain] ?? plain.uppercased()) : plain
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(

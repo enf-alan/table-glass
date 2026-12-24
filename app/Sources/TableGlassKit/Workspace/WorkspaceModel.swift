@@ -322,6 +322,8 @@ public final class WorkspaceModel {
                 return limit
             }
             grid.onFailure = { [weak self] in Task { await self?.checkLink() } }
+            grid.timeLimit = { [weak self] in self?.settings?.queryTimeout ?? 0 }
+            grid.stop = { [weak self] in await self?.backend?.runner?.cancelQuery() }
             grid.onRead = { [weak self, weak grid] page in
                 guard let self, let grid, let sent = grid.readStatements else { return }
                 self.logStatement(page ? sent.page : sent.count, kind: .background)
@@ -566,6 +568,18 @@ public final class WorkspaceModel {
     public var isChangingDatabases = false
     /// The name typed in "New Database", while that form is shown.
     public var newDatabaseName: String?
+    public var newDatabaseChoices: NewDatabaseChoices?
+    /// Empty for the server's own.
+    public var newDatabaseEncoding = ""
+    public var newDatabaseCollation = ""
+    /// The database "Rename..." asks about, while that form is shown.
+    public var renameTarget: String?
+    public var renameText = ""
+    /// Opens a database of this connection in a workspace of its own; returns why it could not.
+    @ObservationIgnored public var openBeside: (@MainActor (String) async -> String?)?
+    /// ⇧⌘K: the sheet with the saved connections, while it is open.
+    public var connectionPicker: ConnectionPickerModel?
+
     /// The database "Drop..." asks about, while that form is shown.
     public var dropTarget: String?
     public var dropConfirmText = ""
@@ -1203,7 +1217,8 @@ public final class WorkspaceModel {
         schemas = []
         otherSchemas = [:]
         shownSchema = nil
-        connector?.forgetAsked(connection.id)
+        // Another workspace of the same connection still uses the password that was asked for.
+        if !otherWorkspaces().contains(where: { $0 !== self && $0.connection.id == connection.id }) { connector?.forgetAsked(connection.id) }
         let old = backend
         backend = nil
         pendingItemOperations = []

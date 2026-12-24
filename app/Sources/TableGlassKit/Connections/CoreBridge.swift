@@ -674,6 +674,110 @@ extension SQLBackend: DatabaseSwitching {
         try await runAlone("CREATE DATABASE \(quoted(name))")
     }
 
+    /// The rows of a small question, as text; a NULL is an empty text.
+    private func texts(_ sql: String) async throws -> [[String]] {
+        let run = await link.runQuery(sql: sql, maxRows: nil)
+        if let failure = run.failure { throw ConnectionFailure(failure.message) }
+        return (run.results.last?.rows ?? []).map { $0.map { $0 == .null ? "" : GridValue($0).copyText } }
+    }
+
+    private func literal(_ text: String) -> String {
+        let text = usesBackticks ? text.replacingOccurrences(of: "\\", with: "\\\\") : text
+        return "'" + text.replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    var newDatabaseNote: String { "What is left at \"Default\" is chosen by the server." }
+
+    func newDatabaseChoices() async throws -> NewDatabaseChoices? {
+        if usesBackticks {
+            let sets = try await texts("SHOW CHARACTER SET").compactMap(\.first).sorted()
+            var collations: [String: [String]] = [:]
+            for row in try await texts("SHOW COLLATION") where row.count > 1 { collations[row[1], default: []].append(row[0]) }
+            // Without an encoding, a collation brings its own.
+            return NewDatabaseChoices(
+                encodings: sets.map { .init(name: $0, collations: (collations[$0] ?? []).sorted()) },
+                collations: collations.filter { !$0.key.isEmpty }.values.flatMap { $0 }.sorted()
+            )
+        }
+        guard link.engine() == .postgres else { return nil }
+        // Encodings a database can be stored in; the numbers above 34 are for clients only.
+        let names = try await texts("SELECT pg_encoding_to_char(n) FROM generate_series(0, 34) AS n WHERE pg_encoding_to_char(n) <> '' ORDER BY n = 6 DESC, 1").compactMap(\.first)
+        let known = try await texts(
+            "SELECT DISTINCT collcollate, CASE WHEN collencoding < 0 THEN '' ELSE pg_encoding_to_char(collencoding) END"
+                + " FROM pg_collation WHERE collprovider = 'c' AND collcollate <> '' ORDER BY 1"
+        )
+        func collations(_ encoding: String?) -> [String] {
+            var seen = Set<String>()
+            return known.filter { $0.count > 1 && (encoding == nil || $0[1].isEmpty || $0[1] == encoding) }.map { $0[0] }.filter { seen.insert($0).inserted }
+        }
+        return NewDatabaseChoices(encodings: names.map { .init(name: $0, collations: collations($0)) }, collations: collations(nil))
+    }
+
+    func createStatement(_ name: String, encoding: String?, collation: String?) -> String {
+        var sql = "CREATE DATABASE \(quoted(name))"
+        if usesBackticks {
+            if let encoding { sql += " CHARACTER SET \(encoding)" }
+            if let collation { sql += " COLLATE \(collation)" }
+        } else if encoding != nil || collation != nil {
+            // Only the empty template can be copied into another encoding or collation.
+            sql += " TEMPLATE template0"
+            if let encoding { sql += " ENCODING \(literal(encoding))" }
+            if let collation { sql += " LC_COLLATE \(literal(collation)) LC_CTYPE \(literal(collation))" }
+        }
+        return sql
+    }
+
+    func createDatabase(named name: String, encoding: String?, collation: String?) async throws {
+        try await runAlone(createStatement(name, encoding: encoding, collation: collation))
+    }
+
+    var renamesDatabases: Bool { managesDatabases }
+
+    /// MySQL has no statement for it: a new database is made, the tables move over, and the old, empty one goes.
+    /// Views, triggers, functions and events cannot move that way, so a database with any of them is left alone.
+    func renameStatements(_ name: String, to new: String) async throws -> [String] {
+        guard usesBackticks else { return ["ALTER DATABASE \(quoted(name)) RENAME TO \(quoted(new))"] }
+        let schema = literal(name)
+        let fixed = try await texts("""
+            SELECT 'views', COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = \(schema)
+            UNION ALL SELECT 'triggers', COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = \(schema)
+            UNION ALL SELECT 'functions and procedures', COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = \(schema)
+            UNION ALL SELECT 'events', COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = \(schema)
+            """).filter { $0.count > 1 && $0[1] != "0" }
+        if !fixed.isEmpty {
+            throw ConnectionFailure("\(usesMariaDB ? "MariaDB" : "MySQL") cannot rename a database. TableGlass moves its tables to a new one instead, but this one also has \(fixed.map { "\($0[0]) (\($0[1]))" }.joined(separator: ", ")), which cannot be moved. Nothing was changed.")
+        }
+        let look = try await texts("SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = \(schema)").first
+        let tables = try await texts("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = \(schema) ORDER BY TABLE_NAME").compactMap(\.first)
+        var statements = [createStatement(new, encoding: look?.first, collation: look?.last)]
+        if !tables.isEmpty {
+            statements.append("RENAME TABLE " + tables.map { "\(quoted(name)).\(quoted($0)) TO \(quoted(new)).\(quoted($0))" }.joined(separator: ", "))
+        }
+        return statements + ["DROP DATABASE \(quoted(name))"]
+    }
+
+    private var usesMariaDB: Bool { link.engine() == .mariadb }
+
+    func renameDatabase(_ name: String, to new: String) async throws {
+        var statements = try await renameStatements(name, to: new)
+        guard usesBackticks else { return try await runAlone(statements[0]) }
+        let drop = statements.removeLast()
+        try await runAlone(statements.removeFirst())
+        do {
+            for sql in statements { try await runAlone(sql) }
+        } catch {
+            // The tables move all together or not at all, so the new database is empty here.
+            try? await runAlone("DROP DATABASE \(quoted(new))")
+            throw error
+        }
+        // Someone may have added a table in the meantime: then the old database stays.
+        let left = try await texts("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = \(literal(name))").first?.first
+        guard left == "0" else {
+            throw ConnectionFailure("The tables are in \"\(new)\" now, but \"\(name)\" got new ones meanwhile and was kept.")
+        }
+        try await runAlone(drop)
+    }
+
     func dropDatabase(named name: String) async throws {
         try await runAlone("DROP DATABASE \(quoted(name))")
     }

@@ -27,11 +27,50 @@ public protocol DatabaseSwitching: Sendable {
     func databaseStatement(creating: Bool, _ name: String) -> String
     /// What to know about a new database.
     var newDatabaseNote: String { get }
+    /// The encodings and collations a new database can have; `nil` where the engine has none.
+    func newDatabaseChoices() async throws -> NewDatabaseChoices?
+    func createStatement(_ name: String, encoding: String?, collation: String?) -> String
+    func createDatabase(named name: String, encoding: String?, collation: String?) async throws
+    var renamesDatabases: Bool { get }
+    /// What renaming sends. Throws the reason when the database cannot be renamed.
+    func renameStatements(_ name: String, to new: String) async throws -> [String]
+    func renameDatabase(_ name: String, to new: String) async throws
+}
+
+public struct NewDatabaseChoices: Equatable, Sendable {
+    public struct Encoding: Equatable, Sendable {
+        public let name: String
+        public let collations: [String]
+
+        public init(name: String, collations: [String]) {
+            self.name = name
+            self.collations = collations
+        }
+    }
+
+    public let encodings: [Encoding]
+    /// The collations offered while the encoding is left to the server.
+    public let collations: [String]
+
+    public init(encodings: [Encoding], collations: [String]) {
+        self.encodings = encodings
+        self.collations = collations
+    }
+
+    public func collations(for encoding: String) -> [String] {
+        encodings.first { $0.name == encoding }?.collations ?? collations
+    }
 }
 
 extension DatabaseSwitching {
     public func databaseStatement(creating: Bool, _ name: String) -> String { "\(creating ? "CREATE" : "DROP") DATABASE \(name)" }
     public var newDatabaseNote: String { "It is made with the server's own encoding and collation." }
+    public func newDatabaseChoices() async throws -> NewDatabaseChoices? { nil }
+    public func createStatement(_ name: String, encoding: String?, collation: String?) -> String { databaseStatement(creating: true, name) }
+    public func createDatabase(named name: String, encoding: String?, collation: String?) async throws { try await createDatabase(named: name) }
+    public var renamesDatabases: Bool { false }
+    public func renameStatements(_ name: String, to new: String) async throws -> [String] { [] }
+    public func renameDatabase(_ name: String, to new: String) async throws {}
 }
 
 extension WorkspaceModel {
@@ -40,6 +79,7 @@ extension WorkspaceModel {
     /// Whether this server has databases to choose from.
     public var switchesDatabases: Bool { link == .connected && switcher != nil }
     public var managesDatabases: Bool { switcher?.managesDatabases == true }
+    public var renamesDatabases: Bool { managesDatabases && switcher?.renamesDatabases == true }
 
     public var visibleDatabases: [DatabaseEntry] {
         let query = databaseSearch.trimmingCharacters(in: .whitespaces)
@@ -53,6 +93,7 @@ extension WorkspaceModel {
         databaseProblem = nil
         newDatabaseName = nil
         dropTarget = nil
+        renameTarget = nil
         showsDatabases = true
         Task { await loadDatabases() }
     }
@@ -106,6 +147,72 @@ extension WorkspaceModel {
         await connect()
     }
 
+    /// "Open in new Tab": the database in a workspace of its own, beside this one.
+    public func openDatabaseInNewTab(_ name: String) async {
+        guard let openBeside else { return }
+        showsDatabases = false
+        if let reason = await openBeside(name), !reason.isEmpty {
+            databaseProblem = reason
+            showsDatabases = true
+        }
+    }
+
+    /// Shows the form for a new database, and reads what the server offers for it.
+    public func askNewDatabase() {
+        databaseProblem = nil
+        newDatabaseName = ""
+        newDatabaseEncoding = ""
+        newDatabaseCollation = ""
+        guard let switcher else { return }
+        Task { newDatabaseChoices = (try? await switcher.newDatabaseChoices()) ?? nil }
+    }
+
+    public func askRename(_ name: String) {
+        guard renamesDatabases else { return }
+        if databases.first(where: { $0.name == name })?.isCurrent == true {
+            databaseProblem = "\"\(name)\" is the database this workspace is on. Open another one first, then rename it."
+            return
+        }
+        databaseProblem = nil
+        renameText = name
+        renameTarget = name
+    }
+
+    public func renameDatabase() async {
+        guard let switcher, let old = renameTarget, !isChangingDatabases else { return }
+        let new = renameText.trimmingCharacters(in: .whitespaces)
+        guard !new.isEmpty else {
+            databaseProblem = "The database needs a name."
+            return
+        }
+        guard new != old else {
+            renameTarget = nil
+            return
+        }
+        guard !databases.contains(where: { $0.name == new }) else {
+            databaseProblem = "There is already a database \"\(new)\"."
+            return
+        }
+        isChangingDatabases = true
+        defer { isChangingDatabases = false }
+        do {
+            let statements = try await switcher.renameStatements(old, to: new)
+            showsDatabases = false
+            let goOn = await confirmSending(statements)
+            showsDatabases = true
+            guard goOn else { return }
+            try await switcher.renameDatabase(old, to: new)
+        } catch {
+            databaseProblem = error.localizedDescription
+            return
+        }
+        log("-- Renamed the database \(old) to \(new)")
+        databaseProblem = nil
+        renameTarget = nil
+        await loadDatabases()
+        selectedDatabase = new
+    }
+
     public func createDatabase() async {
         guard let switcher, let typed = newDatabaseName else { return }
         let name = typed.trimmingCharacters(in: .whitespaces)
@@ -117,11 +224,13 @@ extension WorkspaceModel {
         isChangingDatabases = true
         defer { isChangingDatabases = false }
         showsDatabases = false
-        let goOn = await confirmSending([switcher.databaseStatement(creating: true, name)])
+        let encoding = newDatabaseEncoding.isEmpty ? nil : newDatabaseEncoding
+        let collation = newDatabaseCollation.isEmpty ? nil : newDatabaseCollation
+        let goOn = await confirmSending([switcher.createStatement(name, encoding: encoding, collation: collation)])
         showsDatabases = true
         guard goOn else { return }
         do {
-            try await switcher.createDatabase(named: name)
+            try await switcher.createDatabase(named: name, encoding: encoding, collation: collation)
         } catch {
             databaseProblem = error.localizedDescription
             return
@@ -176,6 +285,8 @@ struct DatabaseSwitcherView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let name = model.dropTarget {
                 dropForm(name)
+            } else if let name = model.renameTarget {
+                renameForm(name)
             } else if model.newDatabaseName != nil {
                 newForm
             } else {
@@ -239,14 +350,18 @@ struct DatabaseSwitcherView: View {
                         .onTapGesture(count: 2) { Task { await model.switchDatabase(to: database.name) } }
                         .simultaneousGesture(TapGesture().onEnded { model.selectedDatabase = database.name })
                         .contextMenu {
-                            Button("Open") { Task { await model.switchDatabase(to: database.name) } }
+                            Button("Open in current Tab") { Task { await model.switchDatabase(to: database.name) } }
+                            Button("Open in new Tab") { Task { await model.openDatabaseInNewTab(database.name) } }
+                                .disabled(model.openBeside == nil)
+                            Divider()
                             Button("Copy name") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(database.name, forType: .string)
                             }
                             if model.managesDatabases {
                                 Divider()
-                                Button("New...") { model.newDatabaseName = "" }
+                                Button("New...") { model.askNewDatabase() }
+                                if model.renamesDatabases { Button("Rename...") { model.askRename(database.name) } }
                                 Button("Drop...") { model.askDrop(database.name) }
                             }
                         }
@@ -274,10 +389,7 @@ struct DatabaseSwitcherView: View {
         problem
         HStack {
             if model.managesDatabases {
-                Button("New...") {
-                    model.databaseProblem = nil
-                    model.newDatabaseName = ""
-                }
+                Button("New...") { model.askNewDatabase() }
                 .uiID("databases.new")
             }
             Spacer()
@@ -301,6 +413,21 @@ struct DatabaseSwitcherView: View {
                 .onSubmit { Task { await model.createDatabase() } }
                 .uiID("databases.newName")
         }
+        if let choices = model.newDatabaseChoices {
+            Picker("Encoding", selection: Binding(get: { model.newDatabaseEncoding }, set: {
+                model.newDatabaseEncoding = $0
+                if !choices.collations(for: $0).contains(model.newDatabaseCollation) { model.newDatabaseCollation = "" }
+            })) {
+                Text("Default").tag("")
+                ForEach(choices.encodings, id: \.name) { Text($0.name).tag($0.name) }
+            }
+            .uiID("databases.encoding")
+            Picker("Collation", selection: $model.newDatabaseCollation) {
+                Text("Default").tag("")
+                ForEach(choices.collations(for: model.newDatabaseEncoding), id: \.self) { Text($0).tag($0) }
+            }
+            .uiID("databases.collation")
+        }
         Text(model.switcher?.newDatabaseNote ?? "")
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -319,6 +446,34 @@ struct DatabaseSwitcherView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.isChangingDatabases)
                 .uiID("databases.create")
+        }
+    }
+
+    @ViewBuilder private func renameForm(_ name: String) -> some View {
+        Text("Rename the database \"\(name)\"")
+            .font(.headline)
+        HStack {
+            Text("New name")
+            TextField(name, text: $model.renameText)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { Task { await model.renameDatabase() } }
+                .uiID("databases.renameText")
+        }
+        problem
+        Spacer()
+        HStack {
+            Spacer()
+            Button("Cancel") {
+                model.databaseProblem = nil
+                model.renameTarget = nil
+            }
+            .keyboardShortcut(.cancelAction)
+            .uiID("databases.renameCancel")
+            if model.isChangingDatabases { ProgressView().controlSize(.small) }
+            Button("Rename") { Task { await model.renameDatabase() } }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.isChangingDatabases)
+                .uiID("databases.rename")
         }
     }
 
