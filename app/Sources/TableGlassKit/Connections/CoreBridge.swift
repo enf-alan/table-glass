@@ -246,6 +246,45 @@ extension ItemOperation {
     }
 }
 
+extension SQLBackend: DatabaseSwitching {
+    private var usesBackticks: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+
+    private func quoted(_ name: String) -> String {
+        usesBackticks ? "`" + name.replacingOccurrences(of: "`", with: "``") + "`" : "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    func listDatabases() async throws -> [DatabaseEntry] {
+        try await translating { try await link.listDatabases() }.map { DatabaseEntry(name: $0.name, isCurrent: $0.isCurrent) }
+    }
+
+    /// A SQLite file is one database.
+    var managesDatabases: Bool { link.engine() != .sqlite }
+
+    private func runAlone(_ sql: String) async throws {
+        let run = await link.runQuery(sql: sql, maxRows: 1)
+        if let failure = run.failure { throw ConnectionFailure(failure.message) }
+    }
+
+    func createDatabase(named name: String) async throws {
+        try await runAlone("CREATE DATABASE \(quoted(name))")
+    }
+
+    func dropDatabase(named name: String) async throws {
+        try await runAlone("DROP DATABASE \(quoted(name))")
+    }
+}
+
+extension DocumentBackend: DatabaseSwitching {
+    func listDatabases() async throws -> [DatabaseEntry] {
+        try await translating { try await link.listDatabases() }.map { DatabaseEntry(name: $0.name, isCurrent: $0.name == database) }
+    }
+
+    // MongoDB makes a database when its first collection is made.
+    var managesDatabases: Bool { false }
+    func createDatabase(named name: String) async throws {}
+    func dropDatabase(named name: String) async throws {}
+}
+
 extension SQLBackend: ItemManaging {
     func previewItemOperations(_ operations: [ItemOperationRequest]) throws -> [String] {
         do {
