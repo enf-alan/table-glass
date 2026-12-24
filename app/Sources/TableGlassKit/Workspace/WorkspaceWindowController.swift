@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The main window of one open connection.
 @MainActor
@@ -266,8 +267,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
-        case #selector(AppCommands.commitChanges(_:)), #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
+        case #selector(AppCommands.commitChanges(_:)):
+            // In an editor ⌘S saves the text.
+            return model.currentGrid?.hasChanges == true || model.currentQuery != nil
+        case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
             return model.currentGrid?.hasChanges == true
+        case #selector(AppCommands.saveAs(_:)):
+            return model.currentQuery != nil
         case #selector(AppCommands.addRow(_:)):
             return model.currentGrid?.isEditable == true
         case #selector(AppCommands.duplicateRows(_:)):
@@ -349,7 +355,53 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         Task { await query.run(.all) }
     }
 
+    @objc func openFile(_ sender: Any?) {
+        Task {
+            if let url = await chooseFile(saveAs: nil) {
+                model.openFile(url)
+            }
+        }
+    }
+
+    @objc func saveAs(_ sender: Any?) {
+        guard let query = model.currentQuery else { return }
+        let name = query.fileURL?.lastPathComponent ?? "\(model.selectedTab?.title ?? "Query").sql"
+        Task {
+            if let url = await chooseFile(saveAs: name) {
+                model.save(query, to: url)
+            }
+        }
+    }
+
+    /// Asks for a `.sql` file: to save under `name`, or to open when `name` is `nil`.
+    private func chooseFile(saveAs name: String?) async -> URL? {
+        #if DEBUG
+        if let url = DebugDriver.panelURL() {
+            return url
+        }
+        #endif
+        let sql = UTType(filenameExtension: "sql") ?? .plainText
+        let panel: NSSavePanel
+        if let name {
+            panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [sql]
+        } else {
+            let open = NSOpenPanel()
+            open.allowsMultipleSelection = false
+            open.canChooseDirectories = false
+            open.allowedContentTypes = [sql, .plainText]
+            panel = open
+        }
+        guard let window else { return await panel.begin() == .OK ? panel.url : nil }
+        return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
+    }
+
     @objc func commitChanges(_ sender: Any?) {
+        if model.currentQuery != nil {
+            if !model.saveCurrentQuery() { saveAs(sender) }
+            return
+        }
         guard let grid = model.currentGrid else { return }
         // A cell still being edited is finished first, so its text is part of the commit.
         window?.makeFirstResponder(nil)

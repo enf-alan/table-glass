@@ -7,6 +7,8 @@ struct SQLTextView: NSViewRepresentable {
     @Binding var selection: NSRange
     let style: AppStyle
     let backslashEscapes: Bool
+    /// Counts up when the text was set from outside; the selection is then taken from the binding.
+    var revision = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -44,6 +46,7 @@ struct SQLTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         let styleChanged = coordinator.parent.style.id != style.id
+        let placed = coordinator.parent.revision != revision
         coordinator.parent = self
         guard let view = coordinator.view else { return }
         if view.string != text {
@@ -51,6 +54,12 @@ struct SQLTextView: NSViewRepresentable {
             coordinator.colour()
         } else if styleChanged {
             coordinator.colour()
+        }
+        if placed {
+            let length = (view.string as NSString).length
+            let location = min(selection.location, length)
+            view.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
+            view.scrollRangeToVisible(view.selectedRange())
         }
         view.insertionPointColor = NSColor(style.foreground.color)
         view.selectedTextAttributes = [.backgroundColor: NSColor(style.accent.color).withAlphaComponent(0.30)]
