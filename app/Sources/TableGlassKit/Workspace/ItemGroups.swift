@@ -101,10 +101,11 @@ public struct ItemGroup: Codable, Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class ItemGroupEditor {
-    public var name: String
-    public var mode: ItemGroup.Mode
-    public var items: [String]
-    public var rules: [ItemGroup.Rule]
+    // A message about what was wrong goes away as soon as something is changed.
+    public var name: String { didSet { if name != oldValue { problem = nil } } }
+    public var mode: ItemGroup.Mode { didSet { if mode != oldValue { problem = nil } } }
+    public var items: [String] { didSet { if items != oldValue { problem = nil } } }
+    public var rules: [ItemGroup.Rule] { didSet { if rules != oldValue { problem = nil } } }
     public private(set) var problem: String?
 
     /// The group being changed; `nil` for a new one.

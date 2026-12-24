@@ -175,6 +175,17 @@ impl SqlConnection {
         self.driver.count(&table, &filters).await
     }
 
+    /// The queries a page of a table comes from, with the values written in:
+    /// the page itself, then the count of the rows that pass the filters.
+    /// For showing to the user; nothing is run.
+    pub fn preview_page(&self, request: PageRequest) -> Result<Vec<String>> {
+        let dialect = self.driver.dialect();
+        Ok(vec![
+            sqlgen::page_query(dialect, &request, None)?.preview + ";",
+            sqlgen::count_query(dialect, &request.table, &request.filters)?.preview + ";",
+        ])
+    }
+
     /// The SQL the edits turn into, one statement per edit, with the values
     /// written in. For showing to the user; nothing is run.
     pub fn preview_edits(&self, edits: EditSet) -> Result<Vec<String>> {

@@ -113,7 +113,7 @@ public final class FileImportModel {
 
     public let kind: ImportKind
     public let file: URL
-    public let tables: [String]
+    public private(set) var tables: [String]
     public var table: String { didSet { if table != oldValue { Task { await loadColumns() } } } }
     public var delimiter = Delimiter.comma { didSet { reread() } }
     public var customDelimiter = "|" { didSet { if delimiter == .custom { reread() } } }
@@ -122,7 +122,22 @@ public final class FileImportModel {
     public var encoding = Encoding.utf8 { didSet { reread() } }
     public var firstLineIsHeader = true { didSet { reread() } }
     public var matching = CSVMatching.nameAndOrder { didSet { match() } }
-    public var insertOption = InsertOption.stop
+    public var insertOption = InsertOption.stop { didSet { result = nil; problem = nil } }
+    /// "Create new table": the rows go into a table made from the file's columns.
+    public var createsTable = false {
+        didSet {
+            guard createsTable != oldValue else { return }
+            result = nil
+            problem = nil
+            if createsTable { guessTypes() }
+            match()
+        }
+    }
+    public var newTableName = "" { didSet { if newTableName != oldValue { problem = nil } } }
+    /// For "Create new table": what each file column holds, read from every row of the file.
+    public private(set) var newColumnKinds: [NewColumnKind] = []
+    /// Rows of the file that changed a row already in the table, with REPLACE or UPDATE ON DUPLICATE.
+    public private(set) var overwritten = 0
 
     /// The file's columns: the header line, or "Column 1", "Column 2", ...
     public private(set) var fileColumns: [String] = []
@@ -139,12 +154,19 @@ public final class FileImportModel {
     @ObservationIgnored private let schemas: [String: String?]
     @ObservationIgnored private var data = Data()
     @ObservationIgnored private var cancelled = false
+    @ObservationIgnored private let runner: QueryRunning?
+    @ObservationIgnored private let driver: Driver
+    /// Called once "Create new table" made its table, so the item list can show it.
+    @ObservationIgnored var onTableCreated: () async -> Void = {}
     /// Safe mode's question before anything is sent, with the first statements of the import.
     @ObservationIgnored var confirm: ([String]) async -> Bool = { _ in true }
     /// Called with the table's name once rows went in.
     @ObservationIgnored var onImported: (String) async -> Void = { _ in }
 
-    init(kind: ImportKind = .csv, file: URL, tables: [SidebarItem], table: String?, browser: TableBrowsing) {
+    init(kind: ImportKind = .csv, file: URL, tables: [SidebarItem], table: String?, browser: TableBrowsing, runner: QueryRunning? = nil, driver: Driver = .postgres) {
+        self.runner = runner
+        self.driver = driver
+        self.newTableName = Self.tableName(from: file)
         self.kind = kind
         self.file = file
         self.tables = tables.map(\.name)
@@ -229,8 +251,113 @@ public final class FileImportModel {
         if rows.endedInsideQuote {
             problem = "The file ends in the middle of a row. Check the quote character and the encoding."
         }
+        if createsTable { guessTypes() }
         match()
     }
+
+    // MARK: Create new table
+
+    /// What a column of a new table holds.
+    public enum NewColumnKind: Sendable, Equatable {
+        case integer, decimal, bool, json, text
+
+        public func type(for driver: Driver) -> String {
+            switch (self, driver) {
+            case (.integer, .sqlite): "INTEGER"
+            case (.integer, _): "BIGINT"
+            case (.decimal, .sqlite): "REAL"
+            case (.decimal, .postgres): "DOUBLE PRECISION"
+            case (.decimal, _): "DOUBLE"
+            case (.bool, .sqlite): "INTEGER"
+            case (.bool, _): "BOOLEAN"
+            case (.json, .postgres): "JSONB"
+            case (.json, .mysql), (.json, .mariadb): "JSON"
+            case (.text, .mysql), (.text, .mariadb): "LONGTEXT"
+            default: "TEXT"
+            }
+        }
+
+        /// What one value is. A number with a leading zero or too many digits stays text, so nothing of it is lost.
+        static func of(_ value: GridValue) -> NewColumnKind? {
+            switch value {
+            case .null: return nil
+            case .bool: return .bool
+            case .json: return .json
+            case .number(let text), .text(let text):
+                if text.wholeMatch(of: /-?(0|[1-9][0-9]{0,17})/) != nil { return .integer }
+                if text.count <= 16, text.wholeMatch(of: /-?(0|[1-9][0-9]*)\.[0-9]+/) != nil { return .decimal }
+                return .text
+            default: return .text
+            }
+        }
+
+        func joined(with other: NewColumnKind) -> NewColumnKind {
+            if self == other { return self }
+            if [self, other].allSatisfy({ $0 == .integer || $0 == .decimal }) { return .decimal }
+            return .text
+        }
+    }
+
+    public var canCreateTable: Bool { runner != nil }
+    /// The engine whose type names the wizard shows.
+    public var driverForTypes: Driver { driver }
+
+    /// The file's name as a table name: its letters, digits and underscores.
+    static func tableName(from file: URL) -> String {
+        let base = file.deletingPathExtension().lastPathComponent.lowercased()
+        var name = String(base.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
+        while name.contains("__") { name = name.replacingOccurrences(of: "__", with: "_") }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        if let first = name.first, first.isNumber { name = "t_" + name }
+        return name.isEmpty ? "imported" : name
+    }
+
+    /// The new table's column names: the file's, with a number put after a name that comes twice.
+    public var newColumnNames: [String] {
+        var seen: [String: Int] = [:]
+        return fileColumns.map { name in
+            let key = name.lowercased()
+            seen[key, default: 0] += 1
+            return seen[key] == 1 ? name : "\(name)_\(seen[key] ?? 2)"
+        }
+    }
+
+    /// Reads every row of the file to see what each column holds.
+    private func guessTypes() {
+        guard var rows = open() else {
+            newColumnKinds = []
+            return
+        }
+        var kinds = [NewColumnKind?](repeating: nil, count: rows.columns.count)
+        while let row = rows.next() {
+            for (index, value) in row.enumerated() where index < kinds.count {
+                guard let kind = NewColumnKind.of(value) else { continue }
+                kinds[index] = kinds[index].map { $0.joined(with: kind) } ?? kind
+            }
+        }
+        // A column with nothing but NULL takes text, which holds anything.
+        newColumnKinds = kinds.map { $0 ?? .text }
+    }
+
+    func quoted(_ name: String) -> String {
+        switch driver {
+        case .mysql, .mariadb: "`" + name.replacingOccurrences(of: "`", with: "``") + "`"
+        default: "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+    }
+
+    /// The statement that makes the new table.
+    public var createStatement: String {
+        let name = newTableName.trimmingCharacters(in: .whitespaces)
+        let names = newColumnNames
+        let columns = names.indices.map { index in
+            "    \(quoted(names[index])) \((index < newColumnKinds.count ? newColumnKinds[index] : .text).type(for: driver))"
+        }
+        return "CREATE TABLE \(quoted(name)) (\n\(columns.joined(separator: ",\n"))\n)"
+    }
+
+    /// The table columns that are the primary key.
+    private var keyColumns: [String] { tableColumns.filter(\.isPrimaryKey).map(\.name) }
 
     private func loadColumns() async {
         guard !table.isEmpty else {
@@ -251,7 +378,8 @@ public final class FileImportModel {
     }
 
     private func match() {
-        targets = matching.targets(file: fileColumns, table: tableColumns.map(\.name))
+        // Every column of the file becomes a column of a new table.
+        targets = createsTable ? newColumnNames.map { Optional($0) } : matching.targets(file: fileColumns, table: tableColumns.map(\.name))
     }
 
     /// The entries of a file column's popup: every table column no other file column took, and "Do not import".
@@ -268,6 +396,9 @@ public final class FileImportModel {
     /// What the matching came to, in words.
     public var matchText: String {
         if fileColumns.isEmpty { return "No column found in the file." }
+        if createsTable {
+            return "A new table with \(fileColumns.count) column\(fileColumns.count == 1 ? "" : "s"), named as in the file. Each type is read from all the rows."
+        }
         if tableColumns.isEmpty { return table.isEmpty ? "Choose a table." : "Reading the columns of \(table)..." }
         let matched = targets.compactMap { $0 }.count
         var text = "\(matched) of \(fileColumns.count) file column\(fileColumns.count == 1 ? "" : "s") matched."
@@ -282,6 +413,22 @@ public final class FileImportModel {
     public func check() -> Bool {
         if isRunning { return false }
         if problem != nil, fileColumns.isEmpty { return false }
+        if createsTable {
+            let name = newTableName.trimmingCharacters(in: .whitespaces)
+            if name.isEmpty {
+                problem = "Give the new table a name."
+                return false
+            }
+            if tables.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                problem = "There is already a table named \(name). Choose another name, or turn off \"Create new table\" to import into it."
+                return false
+            }
+            if fileColumns.isEmpty {
+                problem = "No column found in the file."
+                return false
+            }
+            return true
+        }
         if table.isEmpty {
             problem = "Choose the table to import into."
             return false
@@ -289,6 +436,20 @@ public final class FileImportModel {
         if targets.compactMap({ $0 }).isEmpty {
             problem = "No file column goes to a table column. Choose a target for at least one column."
             return false
+        }
+        if insertOption != .stop {
+            // A row that is already there is found by its primary key.
+            let keys = keyColumns
+            if keys.isEmpty {
+                problem = "\(table) has no primary key, so a row that is already there cannot be found. Choose \(InsertOption.stop.rawValue)."
+                return false
+            }
+            let mapped = Set(targets.compactMap { $0 })
+            let missing = keys.filter { !mapped.contains($0) }
+            if !missing.isEmpty {
+                problem = "\(insertOption.rawValue) finds a row by its primary key. Give \(missing.joined(separator: ", ")) a column of the file."
+                return false
+            }
         }
         return true
     }
@@ -304,34 +465,61 @@ public final class FileImportModel {
         return .text(field.text)
     }
 
-    /// Inserts the file's rows, some hundred at a time. Each lot goes in whole or not at all; a failing lot stops the run.
+    /// Inserts the file's rows, some hundred at a time. Each lot goes in whole or not at all. A row
+    /// that fails stops the run, unless the insert option says what to do with a row that is already there.
     public func run() async {
         guard check(), var reader = open() else { return }
         isRunning = true
         cancelled = false
         imported = 0
+        overwritten = 0
         result = nil
         problem = nil
         defer { isRunning = false }
-        let name = table
-        let schema = schemas[name] ?? nil
+        let creating = createsTable
+        let name = creating ? newTableName.trimmingCharacters(in: .whitespaces) : table
+        let schema = creating ? nil : schemas[name] ?? nil
         let places = targets.enumerated().compactMap { index, target in target.map { (index, $0) } }
+        let option = creating ? InsertOption.stop : insertOption
+        let keys = Set(keyColumns)
         // A CSV file's header is its first row; the objects of a JSON file count from one.
         var line = kind == .csv && firstLineIsHeader ? 1 : 0
         let unit = kind == .csv ? "row" : "object"
+        func cells(_ row: [GridValue]) -> [GridCell] {
+            places.map { index, column in GridCell(column, index < row.count ? row[index] : .null) }
+        }
         func inserts(_ rows: [[GridValue]]) -> [GridEdit] {
-            rows.map { row in
-                GridEdit.insert(values: places.map { index, column in GridCell(column, index < row.count ? row[index] : .null) })
-            }
+            rows.map { GridEdit.insert(values: cells($0)) }
+        }
+        /// What takes the place of an insert that failed: `nil` when the option, or the row, has nothing to offer.
+        func overwrite(_ row: [GridValue]) -> [GridEdit]? {
+            guard option != .stop else { return nil }
+            let all = cells(row)
+            let key = all.filter { keys.contains($0.column) }
+            guard key.count == keys.count, !key.contains(where: { $0.value == .null }) else { return nil }
+            if option == .replace { return [.delete(key: key), .insert(values: all)] }
+            let changes = all.filter { !keys.contains($0.column) }
+            return changes.isEmpty ? nil : [.update(key: key, changes: changes)]
         }
         // Safe mode is asked with the first statements; the rest are of the same kind.
         var ahead = reader
         let sample = GridEditSet(keyIsPrimary: true, edits: inserts(ahead.rows(limit: 3)))
         var statements = (try? browser.previewEdits(table: name, schema: schema, edits: sample)) ?? []
         if ahead.next() != nil { statements.append("-- and the other rows of \(file.lastPathComponent)") }
+        if option != .stop { statements.append("-- a row whose primary key is already in \(name) is \(option == .replace ? "deleted and inserted again" : "updated")") }
+        if creating { statements.insert(createStatement, at: 0) }
         guard await confirm(statements) else {
             problem = "Nothing was imported: the import was not confirmed."
             return
+        }
+        if creating {
+            guard let runner else { return }
+            let outcome = await runner.run(sql: createStatement, maxRows: 1)
+            if let failure = outcome.failure {
+                problem = "The table \(name) could not be made: \(failure) Nothing was imported."
+                return
+            }
+            await onTableCreated()
         }
         while !cancelled {
             let rows = reader.rows(limit: Self.batchSize)
@@ -339,28 +527,31 @@ public final class FileImportModel {
             let edits = inserts(rows)
             do {
                 try await browser.applyEdits(table: name, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: edits))
+                imported += rows.count
+                line += rows.count
             } catch {
-                // The lot went in not at all. Its rows go in one by one up to the one that fails, so the message can name it.
-                var failure = error
-                for edit in edits {
+                // The lot went in not at all. Its rows go in one by one, so a row that is already there can be
+                // overwritten when the option says so, and the message can name the row that stops the run.
+                for (offset, edit) in edits.enumerated() {
                     do {
                         try await browser.applyEdits(table: name, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: [edit]))
-                        imported += 1
-                        line += 1
                     } catch {
-                        failure = error
-                        break
+                        if let again = overwrite(rows[offset]),
+                           (try? await browser.applyEdits(table: name, schema: schema, edits: GridEditSet(keyIsPrimary: true, edits: again))) != nil {
+                            overwritten += 1
+                        } else {
+                            let kept = imported == 0
+                                ? (creating ? "The new table \(name) was made and is empty." : "Nothing was imported.")
+                                : "The \(imported.formatted()) row\(imported == 1 ? "" : "s") before it \(imported == 1 ? "was" : "were") imported and stay\(imported == 1 ? "s" : "") in the table."
+                            problem = "The import stopped at \(unit) \((line + 1).formatted()) of the file: \(error.localizedDescription) \(kept)"
+                            if imported > 0 { await onImported(name) }
+                            return
+                        }
                     }
+                    imported += 1
+                    line += 1
                 }
-                let kept = imported == 0
-                    ? "Nothing was imported."
-                    : "The \(imported.formatted()) row\(imported == 1 ? "" : "s") before it \(imported == 1 ? "was" : "were") imported and stay\(imported == 1 ? "s" : "") in the table."
-                problem = "The import stopped at \(unit) \((line + 1).formatted()) of the file: \(failure.localizedDescription) \(kept)"
-                if imported > 0 { await onImported(name) }
-                return
             }
-            imported += rows.count
-            line += rows.count
             await Task.yield()
         }
         if reader.endedInsideQuote {
@@ -368,6 +559,17 @@ public final class FileImportModel {
         }
         await onImported(name)
         let rows = "\(imported.formatted()) row\(imported == 1 ? "" : "s")"
-        result = cancelled ? "Stopped. \(rows) imported into \(name) stay in the table." : "Imported \(rows) into \(name)."
+        var text = cancelled ? "Stopped. \(rows) imported into \(name) stay in the table." : "Imported \(rows) into \(creating ? "the new table " : "")\(name)."
+        if overwritten > 0 {
+            text += " \(overwritten.formatted()) of them \(option == .replace ? "replaced" : "updated") \(overwritten == 1 ? "a row" : "rows") that \(overwritten == 1 ? "was" : "were") already there."
+        }
+        result = text
+        if creating, !cancelled {
+            // The table is there now: a second Import goes into it, not into another new one.
+            tables.append(name)
+            createsTable = false
+            table = name
+            result = text
+        }
     }
 }

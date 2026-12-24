@@ -666,7 +666,7 @@ extension SQLBackend: StructureEditing {
     }
 }
 
-struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
+struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRunning {
     let link: SqlConnection
 
     var browser: TableBrowsing? { self }
@@ -720,6 +720,19 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
         }
         return structure.columns.map {
             GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable, reference: references[$0.name])
+        }
+    }
+
+    func previewPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) throws -> [String] {
+        let request = PageRequest(
+            table: TableRef(schema: schema, name: table), filters: filters.map(Filter.init),
+            sorts: sorts.map { Sort(column: $0.column, descending: $0.descending) },
+            limit: UInt32(clamping: limit), offset: UInt64(clamping: offset)
+        )
+        do {
+            return try link.previewPage(request: request)
+        } catch {
+            throw failure(error)
         }
     }
 

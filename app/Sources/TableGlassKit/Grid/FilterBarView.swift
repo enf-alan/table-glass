@@ -15,7 +15,7 @@ struct FilterBarView: View {
                 lineView($line)
             }
             HStack(spacing: 8) {
-                // The reference app's three buttons on the left; settings and SQL are not built yet.
+                // The reference app's three buttons on the left; the settings are not built yet.
                 Button {} label: { Image(systemName: "gearshape") }
                     .disabled(true)
                     .help("Advanced Filter settings")
@@ -24,9 +24,39 @@ struct FilterBarView: View {
                     .disabled(model.appliedFilters.isEmpty)
                     .help(model.appliedFilters.isEmpty ? "Export the filter result. Apply a filter first." : "Export the filter result")
                     .uiID("filter.export")
-                Button("SQL") {}
-                    .disabled(true)
+                Button("SQL") { model.showFilterQueries() }
+                    .disabled(!model.showsFilterSQL)
                     .help("Show the filter queries")
+                    .uiID("filter.sql")
+                    .popover(isPresented: $model.showsFilterQueries, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("The queries the checked filter lines run: the page, then the count.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ScrollView {
+                                Text(model.filterQueries)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .uiID("filter.sql.text", text: model.filterQueries)
+                            }
+                            .frame(maxHeight: 220)
+                            HStack {
+                                Spacer()
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(model.filterQueries, forType: .string)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .help("Copy")
+                                .accessibilityLabel("Copy")
+                                .uiID("filter.sql.copy")
+                            }
+                        }
+                        .padding(12)
+                        .frame(width: 520)
+                    }
                 if let problem = model.filterProblem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)

@@ -320,7 +320,8 @@ public final class WorkspaceModel {
         var table = item?.kind == .table ? item?.name : nil
         if table == nil, case .item(let name)? = selectedTab?.kind { table = name }
         let tables = sections.flatMap(\.items).filter { $0.kind == .table }
-        let wizard = FileImportModel(kind: kind, file: file, tables: tables, table: table, browser: browser)
+        let wizard = FileImportModel(kind: kind, file: file, tables: tables, table: table, browser: browser, runner: backend?.runner, driver: connection.driver)
+        wizard.onTableCreated = { [weak self] in await self?.reloadItems() }
         wizard.onImported = { [weak self] name in
             // The open tabs of that table show the new rows.
             for grid in (self?.grids.values).map(Array.init) ?? [] where grid.table == name && !grid.hasChanges {

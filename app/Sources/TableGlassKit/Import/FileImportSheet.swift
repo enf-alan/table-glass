@@ -87,18 +87,25 @@ struct FileImportSheet: View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
             GridRow {
                 Text("Table")
-                Picker("Table", selection: $model.table) {
-                    if model.table.isEmpty { Text("Choose a table").tag("") }
-                    ForEach(model.tables, id: \.self) { Text($0).tag($0) }
+                if model.createsTable {
+                    TextField("", text: $model.newTableName, prompt: Text("Name of the new table"))
+                        .textFieldStyle(.roundedBorder)
+                        .uiID("import.newTable")
+                } else {
+                    Picker("Table", selection: $model.table) {
+                        if model.table.isEmpty { Text("Choose a table").tag("") }
+                        ForEach(model.tables, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .uiID("import.table", text: model.table)
                 }
-                .labelsHidden()
-                .uiID("import.table", text: model.table)
             }
             GridRow {
                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                Toggle("Create new table", isOn: .constant(false))
-                    .disabled(true)
-                    .help("Not built yet")
+                Toggle("Create new table", isOn: $model.createsTable)
+                    .disabled(!model.canCreateTable || model.isRunning)
+                    .help("Make a table from the file's columns and put the rows in it")
+                    .uiID("import.create", text: model.createsTable ? "on" : "off")
             }
             if model.kind == .csv {
             GridRow {
@@ -148,11 +155,13 @@ struct FileImportSheet: View {
                 Picker("Insert option", selection: $model.insertOption) {
                     Text(FileImportModel.InsertOption.stop.rawValue).tag(FileImportModel.InsertOption.stop)
                     Divider()
-                    // Shown as in the reference app; not built yet.
-                    Text(FileImportModel.InsertOption.replace.rawValue).tag(FileImportModel.InsertOption.replace).disabled(true)
-                    Text(FileImportModel.InsertOption.update.rawValue).tag(FileImportModel.InsertOption.update).disabled(true)
+                    Text(FileImportModel.InsertOption.replace.rawValue).tag(FileImportModel.InsertOption.replace)
+                    Text(FileImportModel.InsertOption.update.rawValue).tag(FileImportModel.InsertOption.update)
                 }
                 .labelsHidden()
+                // A new table has no row that could be there already.
+                .disabled(model.createsTable)
+                .help("What happens to a row whose primary key is already in the table: stop, delete it and insert the file's row, or update it with the file's values")
                 .uiID("import.insertOption", text: model.insertOption.rawValue)
             }
         }
@@ -164,6 +173,7 @@ struct FileImportSheet: View {
                 ForEach(CSVMatching.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .labelsHidden()
+            .disabled(model.createsTable)
             .uiID("import.matching", text: model.matching.rawValue)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -174,6 +184,14 @@ struct FileImportSheet: View {
                                 .truncationMode(.middle)
                                 .frame(width: 170, alignment: .leading)
                             Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
+                            if model.createsTable {
+                                let names = model.newColumnNames
+                                let shown = "\(index < names.count ? names[index] : "")  \(index < model.newColumnKinds.count ? model.newColumnKinds[index].type(for: model.driverForTypes) : "")"
+                                Text(shown)
+                                    .lineLimit(1)
+                                    .foregroundStyle(.secondary)
+                                    .uiID("import.newColumn.\(index)", text: shown)
+                            } else {
                             Picker("", selection: Binding(
                                 get: { index < model.targets.count ? (model.targets[index] ?? FileImportModel.skip) : FileImportModel.skip },
                                 set: { model.setTarget($0 == FileImportModel.skip ? nil : $0, for: index) }
@@ -184,6 +202,7 @@ struct FileImportSheet: View {
                             }
                             .labelsHidden()
                             .uiID("import.target.\(index)", text: index < model.targets.count ? (model.targets[index] ?? FileImportModel.skip) : "")
+                            }
                         }
                     }
                 }

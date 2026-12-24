@@ -180,6 +180,12 @@ public struct GridEditSet: Equatable, Sendable {
     }
 }
 
+/// A database that can say which queries a page of a table comes from.
+public protocol PageQueryPreviewing: Sendable {
+    /// The page's query and the count's, as text. Nothing is run.
+    func previewPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) throws -> [String]
+}
+
 /// Reads the rows of tables, a page at a time, and writes changes to them.
 public protocol TableBrowsing: Sendable {
     func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo]

@@ -315,6 +315,24 @@ struct TableGridView: NSViewRepresentable {
         private var quickPopover: NSPopover?
 
         /// Opens the Quick Look Editor under a cell: the whole value, in a view that suits it.
+        /// "Add a file...": asks for a file and puts its content in the cell.
+        func addFile(row: Int, column: Int) {
+            #if DEBUG
+            if let url = DebugDriver.panelURL() {
+                model.setFile(url, row: row, column: column)
+                return
+            }
+            #endif
+            let panel = NSOpenPanel()
+            panel.title = "Add a file"
+            panel.prompt = "Add"
+            panel.message = "The file's content becomes the value of \(model.columns[column].name)."
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            model.setFile(url, row: row, column: column)
+        }
+
         func quickLook(row: Int, tableColumn: Int) {
             guard let table, row >= 0, row < table.numberOfRows, tableColumn >= 0, tableColumn < table.numberOfColumns,
                   let index = columnIndex(table.tableColumns[tableColumn])
@@ -535,7 +553,7 @@ struct TableGridView: NSViewRepresentable {
                 add("NULL", to: values, enabled: canSet) { self.model.setValue(.null, row: row, column: index) }
                 add("DEFAULT", to: values, enabled: canSet && self.model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
                 values.addItem(.separator())
-                later("Add a file...", to: values)
+                add("Add a file...", to: values, enabled: self.model.canSetFile(row: row, column: index)) { self.addFile(row: row, column: index) }
             }
             submenu("Set Value", values, enabled: onCell)
             menu.addItem(.separator())
