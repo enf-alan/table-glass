@@ -120,6 +120,11 @@ struct WorkspaceView: View {
         .sheet(isPresented: $model.showsProcesses) {
             ProcessListView(model: model)
         }
+        .sheet(isPresented: $model.showsUsers) {
+            if let users = model.users {
+                UsersView(model: users, connectionName: model.connection.name) { model.showsUsers = false }
+            }
+        }
         .sheet(isPresented: $model.showsDatabases) {
             DatabaseSwitcherView(model: model)
         }
