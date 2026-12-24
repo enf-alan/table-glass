@@ -408,11 +408,11 @@ struct CSVImportTests {
         #expect(read.rows[2] == [CSVField("2"), CSVField("two\nlines, one comma", quoted: true), CSVField("", quoted: true)])
         #expect(read.rows[3] == [CSVField("3"), CSVField("plain"), CSVField("")])
         #expect(!read.cut)
-        #expect(CSVImportModel.value(read.rows[1][2]) == .null)
-        #expect(CSVImportModel.value(read.rows[2][2]) == .text(""))
-        #expect(CSVImportModel.value(read.rows[3][2]) == .null)
-        #expect(CSVImportModel.value(CSVField("NULL", quoted: true)) == .text("NULL"))
-        #expect(CSVImportModel.value(nil) == .null)
+        #expect(FileImportModel.value(read.rows[1][2]) == .null)
+        #expect(FileImportModel.value(read.rows[2][2]) == .text(""))
+        #expect(FileImportModel.value(read.rows[3][2]) == .null)
+        #expect(FileImportModel.value(CSVField("NULL", quoted: true)) == .text("NULL"))
+        #expect(FileImportModel.value(nil) == .null)
     }
 
     @Test("Other delimiters and quotes, old Mac line ends, empty lines, a byte order mark, no line end at the end")
@@ -448,5 +448,87 @@ struct CSVImportTests {
         // More file columns than table columns: the rest is not imported. No table column is used twice.
         #expect(CSVMatching.order.targets(file: ["1", "2", "3", "4", "5"], table: table) == ["id", "name", "price", "note", nil])
         #expect(CSVMatching.nameAnyCase.targets(file: ["id", "ID"], table: table) == ["id", nil])
+    }
+}
+
+@Suite("JSON import: reading rows")
+struct JSONRowsTests {
+    @Test("Keys keep the file's order, numbers their digits, nested values stay JSON, missing keys are NULL")
+    func array() throws {
+        let file = try JSONRows.read("""
+        [
+          {"id": 1, "name": "Ada \\"the first\\"", "big": 12345678901234567890.123456, "ok": true, "meta": {"a": [1, "}"]}},
+          {"name": "tab\\there \\u00e9 \\ud83d\\ude00", "id": 2, "note": null, "ok": false}
+        ]
+        """)
+        #expect(file.columns == ["id", "name", "big", "ok", "meta", "note"])
+        #expect(file.rows[0] == [.number("1"), .text("Ada \"the first\""), .number("12345678901234567890.123456"), .bool(true), .json("{\"a\": [1, \"}\"]}"), .null])
+        #expect(file.rows[1] == [.number("2"), .text("tab\there é 😀"), .null, .bool(false), .null, .null])
+    }
+
+    @Test("Objects one after another, one object alone, an empty array, a byte order mark")
+    func shapes() throws {
+        #expect(try JSONRows.read("{\"a\": 1}\n{\"a\": 2, \"b\": \"x\"}\n").rows == [[.number("1"), .null], [.number("2"), .text("x")]])
+        #expect(try JSONRows.read("\u{FEFF}{\"a\": -1.5e3}").rows == [[.number("-1.5e3")]])
+        #expect(try JSONRows.read("[]").rows.isEmpty)
+        #expect(try JSONRows.read("[{}]").columns.isEmpty)
+    }
+
+    @Test("What is not rows is refused with the reason")
+    func refused() {
+        func failure(_ text: String) -> String {
+            do { _ = try JSONRows.read(text); return "read" } catch { return error.localizedDescription }
+        }
+        #expect(failure("") == "The file is empty.")
+        #expect(failure("[1, 2]") == "Item 1 of the array is not an object. The file must hold one object per row.")
+        #expect(failure("\"text\"").hasPrefix("The file must hold an array of objects"))
+        #expect(failure("[{\"a\": 1},\n {\"a\": }]") == "The file is not valid JSON: a value is not understood in line 2.")
+        #expect(failure("[{\"a\": 1}") == "The file is not valid JSON: the array is not closed in line 1.")
+        #expect(failure("[{\"a\": \"open}]") == "The file is not valid JSON: a text is not closed in line 1.")
+        #expect(failure("[{\"a\": 1}] x").contains("after the end of the array"))
+    }
+}
+
+@Suite("SQL dump import: the statements of a file")
+struct SQLDumpTests {
+    @Test("Statements are split outside texts and comments; pg_dump's restrict lines are left out")
+    func split() {
+        let text = """
+        \\restrict abc123
+        -- a comment; with a semicolon
+        CREATE TABLE t (id int);
+        INSERT INTO t VALUES (1, 'semi; colon');
+        /* block; comment */
+        INSERT INTO t VALUES (2, 'it''s');
+        \\unrestrict abc123
+        """
+        let statements = SQLDump.statements(in: text, mysql: false)
+        #expect(statements.count == 3)
+        #expect(SQLDump.body(of: statements[0]) == "CREATE TABLE t (id int)")
+        #expect(statements[1].hasSuffix("VALUES (1, 'semi; colon')"))
+        #expect(SQLDump.refusal(of: statements) == nil)
+    }
+
+    @Test("On MySQL a version comment standing alone is a statement")
+    func mysqlComments() {
+        let text = "/*!40101 SET NAMES utf8mb4 */;\n-- note\nINSERT INTO t /*!40000 hint */ VALUES (1);\n/*!40000 ALTER TABLE t ENABLE KEYS */;\n"
+        let statements = SQLDump.statements(in: text, mysql: true)
+        #expect(statements.count == 3)
+        #expect(statements.first == "/*!40101 SET NAMES utf8mb4 */")
+        // A comment in front of a statement stays with it.
+        #expect(statements.dropFirst().first == "-- note\nINSERT INTO t /*!40000 hint */ VALUES (1)")
+        #expect(statements.last == "/*!40000 ALTER TABLE t ENABLE KEYS */")
+        #expect(SQLDump.statements(in: text, mysql: false).count == 1)
+    }
+
+    @Test("Commands of the command line tools are refused, also behind comments")
+    func refusals() {
+        #expect(SQLDump.refusal(of: ["-- header\n\\connect other\nSELECT 1"])?.contains("\\connect") == true)
+        #expect(SQLDump.refusal(of: ["--\n-- Data for Name: t\n--\n\nCOPY public.t (id, name) FROM stdin"])?.contains("COPY ... FROM stdin") == true)
+        #expect(SQLDump.refusal(of: ["delimiter //"])?.contains("DELIMITER") == true)
+        #expect(SQLDump.refusal(of: ["COPY t FROM '/tmp/file.csv'", "INSERT INTO copy VALUES ('FROM stdin')"]) == nil)
+        #expect(SQLDump.isClientCopy("copy (select 1) to stdout"))
+        #expect(!SQLDump.isClientCopy("SELECT 'COPY t FROM stdin'"))
+        #expect(SQLDump.body(of: "  # mysql comment\n/* a */ -- b\n SELECT 1") == "SELECT 1")
     }
 }

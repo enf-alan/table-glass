@@ -23,9 +23,9 @@ enum ImportPanel {
     }
 }
 
-/// The CSV import wizard.
-struct CSVImportSheet: View {
-    @Bindable var model: CSVImportModel
+/// The import wizard of a CSV or JSON file.
+struct FileImportSheet: View {
+    @Bindable var model: FileImportModel
     let close: () -> Void
 
     var body: some View {
@@ -100,11 +100,12 @@ struct CSVImportSheet: View {
                     .disabled(true)
                     .help("Not built yet")
             }
+            if model.kind == .csv {
             GridRow {
                 Text("Delimiter")
                 HStack(spacing: 6) {
                     Picker("Delimiter", selection: $model.delimiter) {
-                        ForEach(CSVImportModel.Delimiter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(FileImportModel.Delimiter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .labelsHidden()
                     .uiID("import.delimiter", text: model.delimiter.rawValue)
@@ -117,7 +118,7 @@ struct CSVImportSheet: View {
                 Text("Quote")
                 HStack(spacing: 6) {
                     Picker("Quote", selection: $model.quote) {
-                        ForEach(CSVImportModel.Quote.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(FileImportModel.Quote.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .labelsHidden()
                     .uiID("import.quote", text: model.quote.rawValue)
@@ -126,27 +127,30 @@ struct CSVImportSheet: View {
                     }
                 }
             }
+            }
             GridRow {
                 Text("Encoding")
                 Picker("Encoding", selection: $model.encoding) {
-                    ForEach(CSVImportModel.Encoding.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(FileImportModel.Encoding.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden()
                 .uiID("import.encoding", text: model.encoding.rawValue)
             }
-            GridRow {
-                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                Toggle("First line is header", isOn: $model.firstLineIsHeader)
-                    .uiID("import.header", text: model.firstLineIsHeader ? "on" : "off")
+            if model.kind == .csv {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Toggle("First line is header", isOn: $model.firstLineIsHeader)
+                        .uiID("import.header", text: model.firstLineIsHeader ? "on" : "off")
+                }
             }
             GridRow {
                 Text("Insert option")
                 Picker("Insert option", selection: $model.insertOption) {
-                    Text(CSVImportModel.InsertOption.stop.rawValue).tag(CSVImportModel.InsertOption.stop)
+                    Text(FileImportModel.InsertOption.stop.rawValue).tag(FileImportModel.InsertOption.stop)
                     Divider()
                     // Shown as in the reference app; not built yet.
-                    Text(CSVImportModel.InsertOption.replace.rawValue).tag(CSVImportModel.InsertOption.replace).disabled(true)
-                    Text(CSVImportModel.InsertOption.update.rawValue).tag(CSVImportModel.InsertOption.update).disabled(true)
+                    Text(FileImportModel.InsertOption.replace.rawValue).tag(FileImportModel.InsertOption.replace).disabled(true)
+                    Text(FileImportModel.InsertOption.update.rawValue).tag(FileImportModel.InsertOption.update).disabled(true)
                 }
                 .labelsHidden()
                 .uiID("import.insertOption", text: model.insertOption.rawValue)
@@ -171,15 +175,15 @@ struct CSVImportSheet: View {
                                 .frame(width: 170, alignment: .leading)
                             Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
                             Picker("", selection: Binding(
-                                get: { index < model.targets.count ? (model.targets[index] ?? CSVImportModel.skip) : CSVImportModel.skip },
-                                set: { model.setTarget($0 == CSVImportModel.skip ? nil : $0, for: index) }
+                                get: { index < model.targets.count ? (model.targets[index] ?? FileImportModel.skip) : FileImportModel.skip },
+                                set: { model.setTarget($0 == FileImportModel.skip ? nil : $0, for: index) }
                             )) {
-                                Text(CSVImportModel.skip).tag(CSVImportModel.skip)
+                                Text(FileImportModel.skip).tag(FileImportModel.skip)
                                 Divider()
                                 ForEach(model.choices(for: index), id: \.self) { Text($0).tag($0) }
                             }
                             .labelsHidden()
-                            .uiID("import.target.\(index)", text: index < model.targets.count ? (model.targets[index] ?? CSVImportModel.skip) : "")
+                            .uiID("import.target.\(index)", text: index < model.targets.count ? (model.targets[index] ?? FileImportModel.skip) : "")
                         }
                     }
                 }
@@ -215,7 +219,7 @@ struct CSVImportSheet: View {
                     ForEach(Array(model.preview.indices), id: \.self) { row in
                         GridRow {
                             ForEach(Array(model.fileColumns.indices), id: \.self) { column in
-                                cell(row < model.preview.count && column < model.preview[row].count ? model.preview[row][column] : nil)
+                                cell(row < model.preview.count && column < model.preview[row].count ? model.preview[row][column] : .null)
                             }
                         }
                     }
@@ -229,8 +233,7 @@ struct CSVImportSheet: View {
         }
     }
 
-    private func cell(_ field: CSVField?) -> some View {
-        let value = CSVImportModel.value(field)
+    private func cell(_ value: GridValue) -> some View {
         let shown = String(value.display.replacingOccurrences(of: "\n", with: " ").prefix(60))
         return Text(shown)
             .font(.callout)

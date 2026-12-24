@@ -276,8 +276,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.exportTables(_:)):
             return !model.exportableItems.isEmpty
-        case #selector(AppCommands.importCSV(_:)):
+        case #selector(AppCommands.importCSV(_:)), #selector(AppCommands.importJSON(_:)):
             return model.canImportRows
+        case #selector(AppCommands.importSQLDump(_:)):
+            return model.canImportSQL
         case #selector(AppCommands.exportThisTable(_:)):
             return model.currentGrid.map { !$0.isQueryResult && !$0.columns.isEmpty } ?? false
         case #selector(AppCommands.addRow(_:)):
@@ -504,11 +506,17 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// File > Import > From CSV...
     @objc func importCSV(_ sender: Any?) {
-        Task {
-            if let file = await ImportPanel.choose(types: ["csv", "tsv", "txt"], message: "Choose the CSV file to import") {
-                model.importCSV(file: file)
-            }
-        }
+        model.startImport(.csv)
+    }
+
+    /// File > Import > From JSON...
+    @objc func importJSON(_ sender: Any?) {
+        model.startImport(.json)
+    }
+
+    /// File > Import > From SQL Dump...
+    @objc func importSQLDump(_ sender: Any?) {
+        model.startImport(.sqlDump)
     }
 
     /// File > Export > Export this Table with Column Selection...

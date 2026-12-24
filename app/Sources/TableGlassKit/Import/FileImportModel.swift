@@ -1,10 +1,77 @@
 import Foundation
 import Observation
 
-/// The CSV import wizard: the file, how to read it, where each column goes, and the run.
+/// What an import reads.
+public enum ImportKind: String, Sendable {
+    case csv = "From CSV..."
+    case json = "From JSON..."
+    case sqlDump = "From SQL Dump..."
+
+    var fileTypes: [String] {
+        switch self {
+        case .csv: ["csv", "tsv", "txt"]
+        case .json: ["json", "ndjson", "jsonl"]
+        case .sqlDump: ["sql"]
+        }
+    }
+
+    var panelMessage: String {
+        switch self {
+        case .csv: "Choose the CSV file to import"
+        case .json: "Choose the JSON file to import"
+        case .sqlDump: "Choose the SQL file to import"
+        }
+    }
+}
+
+/// The rows of a file being imported, one after another, whatever the file is.
+struct ImportRows {
+    private(set) var columns: [String] = []
+    private var csv: CSVReader?
+    /// Rows already read: all of a JSON file, the first ones of a CSV file.
+    private var ahead: [[GridValue]] = []
+    private var at = 0
+
+    var endedInsideQuote: Bool { csv?.endedInsideQuote ?? false }
+
+    init(csv reader: CSVReader, header: Bool) {
+        var reader = reader
+        var first = reader.rows(limit: FileImportModel.previewLimit + 1)
+        let width = first.map(\.count).max() ?? 0
+        if header, !first.isEmpty {
+            let names = first.removeFirst()
+            columns = (0..<width).map { $0 < names.count && !names[$0].text.isEmpty ? names[$0].text : "Column \($0 + 1)" }
+        } else {
+            columns = (0..<width).map { "Column \($0 + 1)" }
+        }
+        ahead = first.map { $0.map { FileImportModel.value($0) } }
+        csv = reader
+    }
+
+    init(json file: JSONRows.File) {
+        columns = file.columns
+        ahead = file.rows
+    }
+
+    mutating func next() -> [GridValue]? {
+        if at < ahead.count {
+            at += 1
+            return ahead[at - 1]
+        }
+        return csv?.next().map { $0.map { FileImportModel.value($0) } }
+    }
+
+    mutating func rows(limit: Int) -> [[GridValue]] {
+        var out: [[GridValue]] = []
+        while out.count < limit, let row = next() { out.append(row) }
+        return out
+    }
+}
+
+/// The import wizard of a CSV or JSON file: the file, how to read it, where each column goes, and the run.
 @MainActor
 @Observable
-public final class CSVImportModel {
+public final class FileImportModel {
     public enum Delimiter: String, CaseIterable, Sendable {
         case comma = ","
         case semicolon = ";"
@@ -39,11 +106,12 @@ public final class CSVImportModel {
         case update = "UPDATE ON DUPLICATE"
     }
 
-    public static let previewLimit = 100
+    public nonisolated static let previewLimit = 100
     static let batchSize = 500
     /// The entry of a column's popup that leaves the column out.
     public static let skip = "Do not import"
 
+    public let kind: ImportKind
     public let file: URL
     public let tables: [String]
     public var table: String { didSet { if table != oldValue { Task { await loadColumns() } } } }
@@ -58,7 +126,7 @@ public final class CSVImportModel {
 
     /// The file's columns: the header line, or "Column 1", "Column 2", ...
     public private(set) var fileColumns: [String] = []
-    public private(set) var preview: [[CSVField]] = []
+    public private(set) var preview: [[GridValue]] = []
     public private(set) var tableColumns: [GridColumnInfo] = []
     /// For each file column, the table column it goes to.
     public private(set) var targets: [String?] = []
@@ -76,7 +144,8 @@ public final class CSVImportModel {
     /// Called with the table's name once rows went in.
     @ObservationIgnored var onImported: (String) async -> Void = { _ in }
 
-    init(file: URL, tables: [SidebarItem], table: String?, browser: TableBrowsing) {
+    init(kind: ImportKind = .csv, file: URL, tables: [SidebarItem], table: String?, browser: TableBrowsing) {
+        self.kind = kind
         self.file = file
         self.tables = tables.map(\.name)
         self.schemas = Dictionary(tables.map { ($0.name, $0.schema) }, uniquingKeysWith: { first, _ in first })
@@ -115,7 +184,20 @@ public final class CSVImportModel {
         }
     }
 
-    private func reader() -> CSVReader? {
+    /// Opens the file with the options as they stand. Says why when it cannot.
+    private func open() -> ImportRows? {
+        guard let text = String(data: data, encoding: encoding.value) else {
+            problem = "The file cannot be read as \(encoding.rawValue). Choose another encoding."
+            return nil
+        }
+        if kind == .json {
+            do {
+                return ImportRows(json: try JSONRows.read(text))
+            } catch {
+                problem = error.localizedDescription
+                return nil
+            }
+        }
         guard let delimiterCharacter else {
             problem = "Type the delimiter character."
             return nil
@@ -128,34 +210,23 @@ public final class CSVImportModel {
             problem = "The delimiter and the quote cannot be the same character."
             return nil
         }
-        guard let text = String(data: data, encoding: encoding.value) else {
-            problem = "The file cannot be read as \(encoding.rawValue). Choose another encoding."
-            return nil
-        }
-        return CSVReader(text, delimiter: delimiterCharacter, quote: quoteCharacter)
+        return ImportRows(csv: CSVReader(text, delimiter: delimiterCharacter, quote: quoteCharacter), header: firstLineIsHeader)
     }
 
-    /// Reads the header and the first rows again after a reading option changed.
+    /// Reads the columns and the first rows again after a reading option changed.
     private func reread() {
         result = nil
         problem = nil
-        guard !data.isEmpty, var reader = reader() else {
+        guard !data.isEmpty, var rows = open() else {
             if data.isEmpty, problem == nil { problem = "The file is empty." }
             fileColumns = []
             preview = []
             targets = []
             return
         }
-        var rows = reader.rows(limit: Self.previewLimit + 1)
-        let width = rows.map(\.count).max() ?? 0
-        if firstLineIsHeader, !rows.isEmpty {
-            let header = rows.removeFirst()
-            fileColumns = (0..<width).map { $0 < header.count && !header[$0].text.isEmpty ? header[$0].text : "Column \($0 + 1)" }
-        } else {
-            fileColumns = (0..<width).map { "Column \($0 + 1)" }
-        }
-        preview = Array(rows.prefix(Self.previewLimit))
-        if reader.endedInsideQuote {
+        fileColumns = rows.columns
+        preview = rows.rows(limit: Self.previewLimit)
+        if rows.endedInsideQuote {
             problem = "The file ends in the middle of a row. Check the quote character and the encoding."
         }
         match()
@@ -235,7 +306,7 @@ public final class CSVImportModel {
 
     /// Inserts the file's rows, some hundred at a time. Each lot goes in whole or not at all; a failing lot stops the run.
     public func run() async {
-        guard check(), var reader = reader() else { return }
+        guard check(), var reader = open() else { return }
         isRunning = true
         cancelled = false
         imported = 0
@@ -245,11 +316,12 @@ public final class CSVImportModel {
         let name = table
         let schema = schemas[name] ?? nil
         let places = targets.enumerated().compactMap { index, target in target.map { (index, $0) } }
-        if firstLineIsHeader { _ = reader.next() }
-        var line = firstLineIsHeader ? 1 : 0
-        func inserts(_ rows: [[CSVField]]) -> [GridEdit] {
+        // A CSV file's header is its first row; the objects of a JSON file count from one.
+        var line = kind == .csv && firstLineIsHeader ? 1 : 0
+        let unit = kind == .csv ? "row" : "object"
+        func inserts(_ rows: [[GridValue]]) -> [GridEdit] {
             rows.map { row in
-                GridEdit.insert(values: places.map { index, column in GridCell(column, Self.value(index < row.count ? row[index] : nil)) })
+                GridEdit.insert(values: places.map { index, column in GridCell(column, index < row.count ? row[index] : .null) })
             }
         }
         // Safe mode is asked with the first statements; the rest are of the same kind.
@@ -283,7 +355,7 @@ public final class CSVImportModel {
                 let kept = imported == 0
                     ? "Nothing was imported."
                     : "The \(imported.formatted()) row\(imported == 1 ? "" : "s") before it \(imported == 1 ? "was" : "were") imported and stay\(imported == 1 ? "s" : "") in the table."
-                problem = "The import stopped at row \((line + 1).formatted()) of the file: \(failure.localizedDescription) \(kept)"
+                problem = "The import stopped at \(unit) \((line + 1).formatted()) of the file: \(failure.localizedDescription) \(kept)"
                 if imported > 0 { await onImported(name) }
                 return
             }

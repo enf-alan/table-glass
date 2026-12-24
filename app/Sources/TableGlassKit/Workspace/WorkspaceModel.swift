@@ -237,13 +237,7 @@ public final class WorkspaceModel {
                 grid.structure = structure
             }
             if item.kind == .table, backendEditsStructure {
-                grid.onImportCSV = { [weak self] in
-                    Task {
-                        if let file = await ImportPanel.choose(types: ["csv", "tsv", "txt"], message: "Choose the CSV file to import") {
-                            self?.importCSV(file: file, into: item)
-                        }
-                    }
-                }
+                grid.onImport = { [weak self] kind in self?.startImport(kind, into: item) }
             }
             grid.onFollow = { [weak self] reference, value in
                 self?.openReference(reference, value: value, from: item)
@@ -293,18 +287,37 @@ public final class WorkspaceModel {
     }
 
     /// The CSV import wizard, while it is open.
-    public var csvImport: CSVImportModel?
+    public var fileImport: FileImportModel?
 
     /// Rows can be imported into the tables of a SQL database.
     public var canImportRows: Bool { link == .connected && backendEditsStructure && !tableNames.isEmpty }
 
-    /// "Import > From CSV...": the wizard for this file, with that table chosen, or else the one in the front tab.
-    public func importCSV(file: URL, into item: SidebarItem? = nil) {
+    /// The SQL dump import window, while it is open.
+    public var dumpImport: SQLDumpImportModel?
+
+    /// A SQL file can be run on a database that speaks SQL.
+    public var canImportSQL: Bool { link == .connected && backendEditsStructure && backend?.runner != nil }
+
+    /// "Import > From ...": asks for the file, then opens the wizard for it.
+    public func startImport(_ kind: ImportKind, into item: SidebarItem? = nil) {
+        guard kind == .sqlDump ? canImportSQL : canImportRows else { return }
+        Task {
+            guard let file = await ImportPanel.choose(types: kind.fileTypes, message: kind.panelMessage) else { return }
+            if kind == .sqlDump {
+                importDump(file: file)
+            } else {
+                importRows(kind, file: file, into: item)
+            }
+        }
+    }
+
+    /// The wizard for a CSV or JSON file, with that table chosen, or else the one in the front tab.
+    public func importRows(_ kind: ImportKind, file: URL, into item: SidebarItem? = nil) {
         guard canImportRows, let browser = backend?.browser else { return }
         var table = item?.kind == .table ? item?.name : nil
         if table == nil, case .item(let name)? = selectedTab?.kind { table = name }
         let tables = sections.flatMap(\.items).filter { $0.kind == .table }
-        let wizard = CSVImportModel(file: file, tables: tables, table: table, browser: browser)
+        let wizard = FileImportModel(kind: kind, file: file, tables: tables, table: table, browser: browser)
         wizard.onImported = { [weak self] name in
             // The open tabs of that table show the new rows.
             for grid in (self?.grids.values).map(Array.init) ?? [] where grid.table == name && !grid.hasChanges {
@@ -313,9 +326,33 @@ public final class WorkspaceModel {
         }
         wizard.confirm = { [weak self, weak wizard] statements in
             guard let self else { return false }
-            return await self.confirmSending(statements, hide: { self.csvImport = nil }, show: { self.csvImport = wizard })
+            return await self.confirmSending(statements, hide: { self.fileImport = nil }, show: { self.fileImport = wizard })
         }
-        csvImport = wizard
+        fileImport = wizard
+    }
+
+    /// The window that runs a SQL file.
+    public func importDump(file: URL) {
+        guard canImportSQL, let runner = backend?.runner else { return }
+        let window = SQLDumpImportModel(file: file, runner: runner)
+        window.confirm = { [weak self, weak window] statements in
+            guard let self else { return false }
+            return await self.confirmSending(statements, hide: { self.dumpImport = nil }, show: { self.dumpImport = window })
+        }
+        if connection.driver == .postgres {
+            window.kept = (
+                read: "SELECT current_setting('search_path')",
+                restore: { "SELECT set_config('search_path', '\($0.replacingOccurrences(of: "'", with: "''"))', false)" }
+            )
+        }
+        window.onImported = { [weak self] in
+            // The file may have made, changed or dropped anything: the list and the open tables are read again.
+            await self?.reloadItems()
+            for grid in (self?.grids.values).map(Array.init) ?? [] where !grid.hasChanges {
+                await grid.reload()
+            }
+        }
+        dumpImport = window
     }
 
     /// "Export this Table with Column Selection..." on an item of the list: its tab, then its export window.
