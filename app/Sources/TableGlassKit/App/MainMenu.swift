@@ -216,22 +216,52 @@ enum MainMenu {
         return menu
     }
 
-    /// The ten styles, light ones first. The chosen style is remembered for the
+    /// The themes, made anew every time the menu opens. The chosen theme is remembered for the
     /// connection of the front workspace, or as the standard when none is in front.
     private static func themeMenu() -> NSMenu {
         let menu = NSMenu(title: "Theme")
-        for (index, group) in [AppStyle.light, AppStyle.dark].enumerated() {
-            if index > 0 { menu.addItem(.separator()) }
-            let header = NSMenuItem.sectionHeader(title: index == 0 ? "Light" : "Dark")
-            menu.addItem(header)
-            for style in group {
-                let item = add(menu, style.name, #selector(AppCommands.chooseStyle(_:)))
-                item.representedObject = style.id
-            }
-        }
-        menu.addItem(.separator())
-        add(menu, "Theme Settings", #selector(AppCommands.showThemeSettings(_:)))
+        menu.delegate = ThemeMenuFiller.shared
+        ThemeMenuFiller.shared.menuNeedsUpdate(menu)
         return menu
+    }
+
+    /// Fills the Theme menu: themes can be added and deleted while the app runs.
+    @MainActor
+    private final class ThemeMenuFiller: NSObject, NSMenuDelegate {
+        static let shared = ThemeMenuFiller()
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            func item(_ style: AppStyle, in menu: NSMenu) {
+                add(menu, style.name, #selector(AppCommands.chooseStyle(_:))).representedObject = style.id
+            }
+            add(menu, "Auto", #selector(AppCommands.followSystemTheme(_:)))
+            for style in AppStyle.system { item(style, in: menu) }
+            for (title, styles) in [("Light Themes", AppStyle.light), ("Dark Themes", AppStyle.dark)] {
+                menu.addItem(.separator())
+                menu.addItem(NSMenuItem.sectionHeader(title: title))
+                for style in styles { item(style, in: menu) }
+            }
+            let themes = ThemeStore.shared
+            let more = NSMenu(title: "More themes")
+            for (title, styles) in [("Custom", themes.custom)] + themes.repositories.map({ ($0.name, $0.styles) }) where !styles.isEmpty {
+                let own = NSMenu(title: title)
+                for style in styles { item(style, in: own) }
+                more.addItem(submenu(own))
+            }
+            menu.addItem(.separator())
+            if more.items.isEmpty {
+                let none = NSMenuItem(title: "None yet", action: nil, keyEquivalent: "")
+                none.isEnabled = false
+                more.addItem(none)
+            }
+            menu.addItem(submenu(more))
+            menu.addItem(.separator())
+            add(menu, "Import theme from Git…", #selector(AppCommands.importThemesFromGit(_:)))
+            add(menu, "Import themes from file or folder…", #selector(AppCommands.importThemesFromFiles(_:)))
+            menu.addItem(.separator())
+            add(menu, "Theme Settings", #selector(AppCommands.showThemeSettings(_:)))
+        }
     }
 
     private static func navigateMenu() -> NSMenu {

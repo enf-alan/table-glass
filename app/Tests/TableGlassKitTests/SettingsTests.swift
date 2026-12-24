@@ -39,7 +39,7 @@ struct SettingsTests {
         model.search = "  WHERE "
         #expect(model.isSearching && model.items == [.warnsWithoutWhere])
         model.search = "theme"
-        #expect(model.items == [.lightStyle, .darkStyle, .opacity, .blur])
+        #expect(model.items == [.appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont])
         model.search = "autocomplete"
         #expect(model.items == [.suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion, .completeKey, .prefixesSchemas])
         model.search = "no such setting"

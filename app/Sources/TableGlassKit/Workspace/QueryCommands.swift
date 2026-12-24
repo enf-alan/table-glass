@@ -321,13 +321,13 @@ struct QueryEditorSheet: View {
             .textFieldStyle(.roundedBorder)
             SQLTextView(
                 text: $editor.text, selection: $editor.selection, style: style, backslashEscapes: false, sql: model.runsSQL,
-                fontSize: EditorSettings.shared.fontSize, identifier: "queryEditor.text"
+                fontSize: EditorSettings.shared.fontSize, fonts: .chosen, identifier: "queryEditor.text"
             )
             .background(style.background.color, in: RoundedRectangle(cornerRadius: 8))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             if let problem = editor.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                     .uiID("queryEditor.problem", text: problem)
             }
             HStack {

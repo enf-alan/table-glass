@@ -21,7 +21,7 @@ struct TableGridView: NSViewRepresentable {
         table.coordinator = context.coordinator
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
-        table.headerView = NSTableHeaderView()
+        table.headerView = GridHeaderView()
         table.usesAlternatingRowBackgroundColors = false
         table.backgroundColor = .clear
         table.gridStyleMask = [.solidVerticalGridLineMask, .solidHorizontalGridLineMask]
@@ -57,13 +57,28 @@ struct TableGridView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let table = coordinator.table else { return }
-        table.gridColor = NSColor(style.foreground.color).withAlphaComponent(0.12)
+        table.gridColor = style.ns(.gridSeparator)
         let settings = GridSettings.shared
+        let fonts = FontSettings.shared
+        let look = Coordinator.Look(style: style, font: fonts.table, rowHeight: fonts.rowHeight)
+        if coordinator.look != look {
+            let isFirst = coordinator.look == nil, newFont = coordinator.look?.font != look.font
+            coordinator.look = look
+            if let header = table.headerView as? GridHeaderView {
+                header.fill = style.ns(.headerBackground)
+                header.ink = style.ns(.headerText)
+            }
+            table.rowHeight = look.rowHeight
+            if !isFirst {
+                if newFont { coordinator.fitColumnsAgain() }
+                table.reloadData()
+            }
+        }
         scroll.autohidesScrollers = settings.hidesScrollers
         scroll.scrollerStyle = settings.hidesScrollers ? NSScroller.preferredScrollerStyle : .legacy
         view.showNumbers(
             model.isQueryResult ? settings.numbersResultRows : settings.numbersTableRows, from: model.offset + 1, rows: model.displayRowCount,
-            ink: NSColor(style.foreground.color).withAlphaComponent(0.5)
+            ink: style.ns(.rowNumbers)
         )
         if coordinator.shadesRows != settings.shadesRows {
             coordinator.shadesRows = settings.shadesRows
@@ -106,6 +121,13 @@ struct TableGridView: NSViewRepresentable {
         private var editStart: String?
         var isSyncingSelection = false
         var shadesRows = false
+        /// What the rows are drawn with; when it changes they are drawn again.
+        struct Look: Equatable {
+            let style: AppStyle
+            let font: NSFont
+            let rowHeight: CGFloat
+        }
+        var look: Look?
         /// True while the columns are put in place, so that this is not taken for the user moving them.
         private var isArranging = false
         /// The width chosen for each column, to tell it from a width the user set.
@@ -153,8 +175,32 @@ struct TableGridView: NSViewRepresentable {
                     tableColumn.width = widths[id] ?? Self.width(for: column, index: index, rows: model.rows)
                     automaticWidths[id] = tableColumn.width
                 }
+                tableColumn.headerCell = GridHeaderCell(textCell: column.name)
                 table.addTableColumn(tableColumn)
             }
+        }
+
+        /// With another font the columns whose width the user did not set fit their text again.
+        func fitColumnsAgain() {
+            guard let table else { return }
+            isArranging = true
+            defer { isArranging = false }
+            for tableColumn in table.tableColumns where automaticWidths[tableColumn.identifier.rawValue] == tableColumn.width {
+                guard let index = columnIndex(tableColumn), index < model.columns.count else { continue }
+                tableColumn.width = Self.width(for: model.columns[index], index: index, rows: model.rows)
+                automaticWidths[tableColumn.identifier.rawValue] = tableColumn.width
+            }
+        }
+
+        /// What a cell's text is, for its colour.
+        private func ink(row: Int, column: Int, value: GridValue?, isLink: Bool) -> ThemeColor {
+            if value?.isPlaceholder ?? true { return .placeholderText }
+            if let table, let window = table.window, !window.isKeyWindow, table.selectedRowIndexes.contains(row) { return .inactiveSelectionText }
+            if isLink { return .foreignKeyText }
+            if case .binary = value { return .iconCellText }
+            if model.valueChoices(column: column) != nil { return .dropdownText }
+            let type = model.columns[column].typeName.lowercased()
+            return type.hasPrefix("date") || type.hasPrefix("time") || type == "year" ? .dateText : .cellText
         }
 
         /// What the header menu and the Columns button ask for.
@@ -217,7 +263,7 @@ struct TableGridView: NSViewRepresentable {
 
         /// A width that fits the header and the first rows, between 60 and 320 points.
         private static func width(for column: GridColumn, index: Int, rows: [[GridValue]], most: CGFloat = 320, sample: Int = 60) -> CGFloat {
-            let font = NSFont.systemFont(ofSize: 12)
+            let font = FontSettings.shared.table
             func measure(_ text: String, _ font: NSFont) -> CGFloat {
                 (String(text.prefix(sample)) as NSString).size(withAttributes: [.font: font]).width
             }
@@ -266,7 +312,6 @@ struct TableGridView: NSViewRepresentable {
                 label.lineBreakMode = .byTruncatingTail
                 label.maximumNumberOfLines = 1
                 label.cell?.usesSingleLineMode = true
-                label.font = .systemFont(ofSize: 12)
                 label.translatesAutoresizingMaskIntoConstraints = false
                 label.delegate = self
                 label.focusRingType = .none
@@ -296,23 +341,25 @@ struct TableGridView: NSViewRepresentable {
             let pointsSomewhere = model.reference(row: row, column: index) != nil
             cell.follow?.isHidden = !pointsSomewhere
             // Quiet, so that a column of arrows does not shout over the values.
-            cell.follow?.contentTintColor = NSColor(parent.style.foreground.color).withAlphaComponent(0.42)
+            cell.follow?.contentTintColor = parent.style.ns(.cellArrows)
             cell.textTrailing?.constant = pointsSomewhere ? -19 : -2
             let value = model.displayValue(row: row, column: index)
             // One line in the cell; the whole value is in the row detail panel.
             let text = (value?.display ?? "DEFAULT").prefix(300).replacingOccurrences(of: "\n", with: " ")
+            let font = look?.font ?? FontSettings.shared.table
+            cell.textField?.font = font
             cell.textField?.stringValue = text
-            let foreground = NSColor(parent.style.foreground.color)
+            let foreground = parent.style.ns(ink(row: row, column: index, value: value, isLink: pointsSomewhere))
             let state = model.rowState(row)
-            cell.textField?.textColor = value?.isPlaceholder ?? true ? foreground.withAlphaComponent(0.42) : foreground
+            cell.textField?.textColor = foreground
             // Editing starts with a double-click (or Return), not with a slow second click.
             cell.textField?.isEditable = false
             cell.textField?.isSelectable = false
             cell.textField?.attributedStringValue = state == .deleted
-                ? NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: foreground.withAlphaComponent(0.6)])
-                : NSAttributedString(string: text, attributes: [.foregroundColor: cell.textField?.textColor ?? foreground])
+                ? NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: foreground.withAlphaComponent(0.6 * foreground.alphaComponent), .font: font])
+                : NSAttributedString(string: text, attributes: [.foregroundColor: foreground, .font: font])
             // A changed cell is tinted until Commit or Discard.
-            cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? NSColor.systemYellow.withAlphaComponent(0.30).cgColor
+            cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? parent.style.ns(.modifiedCell).cgColor
                 : model.find.isShown && model.find.matchedCells.contains(GridSearch.Match(row: row, column: index)) ? NSColor.systemOrange.withAlphaComponent(0.25).cgColor : nil
             frame(cell, current: tableView.selectedRowIndexes.contains(row) && index == model.currentColumn)
             return cell
@@ -323,7 +370,7 @@ struct TableGridView: NSViewRepresentable {
         /// The current cell of each selected row has a thin frame in the accent colour.
         private func frame(_ cell: GridCellView, current: Bool) {
             cell.layer?.borderWidth = current ? 1.5 : 0
-            cell.layer?.borderColor = current ? NSColor(parent.style.accent.color).cgColor : nil
+            cell.layer?.borderColor = current ? parent.style.ns(.cellBorder).cgColor : nil
             cell.layer?.cornerRadius = current ? 3 : 0
         }
 
@@ -455,7 +502,7 @@ struct TableGridView: NSViewRepresentable {
             let id = NSUserInterfaceItemIdentifier("row")
             let view = tableView.makeView(withIdentifier: id, owner: nil) as? GridRowView ?? GridRowView()
             view.identifier = id
-            view.tint = NSColor(parent.style.accent.color)
+            view.style = parent.style
             view.state = model.rowState(row)
             view.isShaded = shadesRows && row % 2 == 1
             return view
@@ -983,8 +1030,8 @@ final class GridTableView: NSTableView {
 
 /// A row whose selection is a soft tint of the style's accent colour, the same as in the sidebar.
 final class GridRowView: NSTableRowView {
-    var tint = NSColor.controlAccentColor {
-        didSet { if tint != oldValue { needsDisplay = true } }
+    var style = AppStyle.standardDark {
+        didSet { if style != oldValue { needsDisplay = true } }
     }
 
     /// A row to be deleted is red, a new row green, until Commit or Discard.
@@ -999,24 +1046,43 @@ final class GridRowView: NSTableRowView {
 
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
-        if isShaded {
-            NSColor.gray.withAlphaComponent(0.13).setFill()
-            bounds.fill()
-        }
+        style.ns(isShaded ? .evenRow : .oddRow).setFill()
+        bounds.fill(using: .sourceOver)
         let colour: NSColor? = switch state {
         case .normal: nil
-        case .deleted: NSColor.systemRed.withAlphaComponent(0.22)
-        case .inserted: NSColor.systemGreen.withAlphaComponent(0.22)
+        case .deleted: style.ns(.deletedRow)
+        case .inserted: style.ns(.insertedRow)
         }
         if let colour {
             colour.setFill()
-            bounds.fill()
+            bounds.fill(using: .sourceOver)
         }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        tint.withAlphaComponent(0.26).setFill()
-        bounds.fill()
+        style.ns(isInFront ? .cellSelection : .selectedInactive).setFill()
+        bounds.fill(using: .sourceOver)
+    }
+
+    /// Whether the window is the one in use; the selection is quieter in the others.
+    private var isInFront: Bool { window?.isKeyWindow ?? true }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let newWindow { center.addObserver(self, selector: #selector(windowChanged), name: name, object: newWindow) }
+        }
+    }
+
+    @objc private func windowChanged(_ notification: Notification) {
+        guard isSelected else { return }
+        needsDisplay = true
+        // Its text has a colour of its own while the window is not the one in use. A cell being edited is left alone.
+        guard let table = superview as? NSTableView, !(window?.firstResponder is NSTextView) else { return }
+        let row = table.row(for: self)
+        if row >= 0 { table.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns)) }
     }
 
     // Keeps the text in the style's own colour on a selected row.
@@ -1026,6 +1092,32 @@ final class GridRowView: NSTableRowView {
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// The column headers in the theme's colours.
+final class GridHeaderView: NSTableHeaderView {
+    var fill = NSColor.clear { didSet { needsDisplay = true } }
+    var ink = NSColor.headerTextColor { didSet { needsDisplay = true } }
+}
+
+final class GridHeaderCell: NSTableHeaderCell {
+    override func draw(withFrame frame: NSRect, in view: NSView) {
+        if let header = view as? GridHeaderView, header.fill.alphaComponent > 0 {
+            header.fill.setFill()
+            frame.fill(using: .sourceOver)
+        }
+        super.draw(withFrame: frame, in: view)
+    }
+
+    override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+        guard let header = view as? GridHeaderView else { return super.drawInterior(withFrame: frame, in: view) }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: header.ink, .paragraphStyle: style]
+        let text = stringValue as NSString
+        let height = text.size(withAttributes: look).height
+        text.draw(in: NSRect(x: frame.minX + 6, y: frame.midY - height / 2, width: max(0, frame.width - 22), height: height), withAttributes: look)
+    }
 }
 
 /// The scrolling grid, with room for the line numbers at its left.

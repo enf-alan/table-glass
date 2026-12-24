@@ -15,6 +15,9 @@ struct SQLTextView: NSViewRepresentable {
     var edit: TextEdit?
     var editRevision = 0
     var fontSize: Double = 13
+    var fonts = EditorFont()
+    /// A part of the text that failed, for its background.
+    var failure: NSRange?
     var wrapLines = true
     var catalog: () -> CompletionCatalog = { CompletionCatalog() }
     var completion = CompletionOptions()
@@ -65,6 +68,7 @@ struct SQLTextView: NSViewRepresentable {
         view.isIncrementalSearchingEnabled = true
         view.drawsBackground = false
         view.font = font
+        view.lineHeight = fonts.lineHeight
         view.textContainerInset = NSSize(width: 8, height: 8)
         // SQL is typed as it is: no curly quotes, no long dashes, no corrections.
         view.isAutomaticQuoteSubstitutionEnabled = false
@@ -93,9 +97,10 @@ struct SQLTextView: NSViewRepresentable {
     func updateNSView(_ container: EditorContainer, context: Context) {
         let scroll = container.scroll
         let coordinator = context.coordinator
-        let styleChanged = coordinator.parent.style.id != style.id
+        let styleChanged = coordinator.parent.style != style
         let placed = coordinator.parent.revision != revision
-        let fontChanged = coordinator.parent.fontSize != fontSize
+        let fontChanged = coordinator.parent.fontSize != fontSize || coordinator.parent.fonts != fonts
+        let failureChanged = coordinator.parent.failure != failure
         let wrapChanged = coordinator.parent.wrapLines != wrapLines
         let marksChanged = coordinator.parent.showsInvisibles != showsInvisibles || (coordinator.parent.currentStatement == nil) != (currentStatement == nil)
         coordinator.parent = self
@@ -119,15 +124,17 @@ struct SQLTextView: NSViewRepresentable {
             DispatchQueue.main.async { coordinator.apply(edit) }
         }
         if coordinator.vimIsOn != vim { coordinator.setVim(vim) }
+        if failureChanged { view.needsDisplay = true }
+        if fontChanged { view.lineHeight = fonts.lineHeight }
         if marksChanged {
             coordinator.findCurrentStatement()
             view.needsDisplay = true
         }
-        view.insertionPointColor = NSColor(style.foreground.color)
-        view.selectedTextAttributes = [.backgroundColor: NSColor(style.accent.color).withAlphaComponent(0.30)]
+        view.insertionPointColor = style.ns(.editorText)
+        view.selectedTextAttributes = [.backgroundColor: style.ns(.selection)]
     }
 
-    var font: NSFont { NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+    var font: NSFont { FontSettings.font(fonts.family, size: fontSize, monospaced: true) }
 
     private func applyWrap(_ scroll: NSScrollView, _ view: NSTextView) {
         let endless = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -365,6 +372,7 @@ struct SQLTextView: NSViewRepresentable {
             guard let view else { return }
             let range = view.selectedRange()
             if range != parent.selection { parent.selection = range }
+            view.findBracketPair()
             findCurrentStatement()
             if vim != nil, view.isUsingMouse {
                 vim?.placed(range, in: view.string)
@@ -381,17 +389,20 @@ struct SQLTextView: NSViewRepresentable {
             let style = parent.style
             let whole = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
-            storage.setAttributes([.font: parent.font, .foregroundColor: NSColor(style.foreground.color)], range: whole)
+            storage.setAttributes([.font: parent.font, .foregroundColor: style.ns(.editorText)], range: whole)
             let text = storage.string as NSString
             for token in SQLScanner.tokens(in: storage.string, backslashEscapes: parent.backslashEscapes) {
                 let colour: NSColor?
+                let end = token.range.location + token.range.length
+                let isKey = !parent.sql && (token.kind == .word || token.kind == .string || token.kind == .quotedName) && EditorColors.isKey(endingAt: end, in: text)
                 switch token.kind {
+                case _ where isKey: colour = style.ns(.jsonKey)
                 case .word:
-                    colour = parent.sql && SQLScanner.keywords.contains(text.substring(with: token.range).lowercased()) ? NSColor(style.keyword.color) : nil
-                case .string: colour = NSColor(style.string.color)
-                case .number: colour = NSColor(style.number.color)
-                case .comment: colour = NSColor(style.muted.color)
-                case .quotedName: colour = NSColor(style.function.color)
+                    colour = style.ns(EditorColors.word(token.range, in: text, sql: parent.sql))
+                case .string: colour = style.ns(text.character(at: token.range.location) == 34 ? .doubleQuoted : .singleQuoted)
+                case .number: colour = style.ns(.number)
+                case .comment: colour = style.ns(.comment)
+                case .quotedName: colour = style.ns(EditorColors.quoted(text.character(at: token.range.location)))
                 case .semicolon, .other: colour = nil
                 }
                 if let colour, token.range.location + token.range.length <= whole.length {
@@ -399,7 +410,8 @@ struct SQLTextView: NSViewRepresentable {
                 }
             }
             storage.endEditing()
-            view.typingAttributes = [.font: parent.font, .foregroundColor: NSColor(style.foreground.color)]
+            view.typingAttributes = [.font: parent.font, .foregroundColor: style.ns(.editorText)]
+            view.findBracketPair()
             findCurrentStatement()
             updateGutter()
         }
@@ -614,6 +626,31 @@ final class EditorTextView: NSTextView {
         }
     }
 
+    // MARK: Line height and brackets
+
+    /// Times the font's own.
+    var lineHeight = 1.0 {
+        didSet {
+            guard lineHeight != oldValue, let layoutManager else { return }
+            layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: (string as NSString).length), actualCharacterRange: nil)
+            needsDisplay = true
+        }
+    }
+
+    /// How far the text is below the top of a line this high.
+    private func raise(of height: CGFloat) -> CGFloat { lineHeight > 1 ? (height - height / lineHeight) / 2 : 0 }
+
+    /// The bracket beside the caret and its partner.
+    private var brackets: [Int] = []
+
+    func findBracketPair() {
+        let range = selectedRange()
+        let found = range.length == 0 && carets.count < 2 ? EditorColors.bracketPair(at: range.location, in: string as NSString) : []
+        guard found != brackets else { return }
+        brackets = found
+        needsDisplay = true
+    }
+
     // MARK: Folding
 
     var gutter: EditorGutter?
@@ -680,15 +717,27 @@ final class EditorTextView: NSTextView {
         guard let layoutManager, let textContainer, let coordinator else { return super.draw(dirtyRect) }
         let origin = textContainerOrigin
         let text = string as NSString
-        let accent = NSColor(coordinator.parent.style.accent.color)
+        let style = coordinator.parent.style
         if let statement, statement.length > 0, statement.location + statement.length <= text.length {
             let glyphs = layoutManager.glyphRange(forCharacterRange: statement, actualCharacterRange: nil)
             var box = NSRect.null
             layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in box = box.union(rect) }
             if !box.isNull {
-                accent.withAlphaComponent(0.08).setFill()
+                style.ns(.currentQuery).setFill()
                 NSBezierPath(roundedRect: NSRect(x: 3, y: box.minY + origin.y - 1, width: max(0, bounds.width - 6), height: box.height + 2), xRadius: 5, yRadius: 5).fill()
             }
+        }
+        if let failure = coordinator.parent.failure, failure.length > 0, failure.location + failure.length <= text.length {
+            style.ns(.errorBackground).setFill()
+            layoutManager.enumerateEnclosingRects(
+                forGlyphRange: layoutManager.glyphRange(forCharacterRange: failure, actualCharacterRange: nil),
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textContainer
+            ) { rect, _ in rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver) }
+        }
+        for place in brackets where place < text.length {
+            style.ns(.matchingBracket).setFill()
+            let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: place, length: 1), actualCharacterRange: nil)
+            NSBezierPath(roundedRect: layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y), xRadius: 2, yRadius: 2).fill()
         }
         super.draw(dirtyRect)
         let muted = NSColor(coordinator.parent.style.muted.color)
@@ -696,7 +745,7 @@ final class EditorTextView: NSTextView {
         if coordinator.parent.showsInvisibles {
             let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
             let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: muted.withAlphaComponent(0.7)]
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: style.ns(.invisibles)]
             for index in shown.location..<(shown.location + shown.length) {
                 let mark: NSString
                 switch text.character(at: index) {
@@ -708,7 +757,7 @@ final class EditorTextView: NSTextView {
                 if folded.contains(where: { NSLocationInRange(index, $0) }) { continue }
                 let glyph = layoutManager.glyphIndexForCharacter(at: index)
                 let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                mark.draw(at: NSPoint(x: line.minX + layoutManager.location(forGlyphAt: glyph).x + origin.x, y: line.minY + origin.y), withAttributes: attributes)
+                mark.draw(at: NSPoint(x: line.minX + layoutManager.location(forGlyphAt: glyph).x + origin.x, y: line.minY + origin.y + raise(of: line.height)), withAttributes: attributes)
             }
         }
         for fold in folded {
@@ -908,6 +957,19 @@ extension EditorTextView: @preconcurrency NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor textContainer: NSTextContainer?, atEnd layoutFinishedFlag: Bool) {
         gutter?.needsDisplay = true
         if statement != nil { needsDisplay = true }
+    }
+
+    /// A larger line height leaves the same room above and below the text.
+    func layoutManager(
+        _ layoutManager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>, in container: NSTextContainer, forGlyphRange range: NSRange
+    ) -> Bool {
+        guard lineHeight > 1 else { return false }
+        let extra = (rect.pointee.height * (lineHeight - 1)).rounded()
+        rect.pointee.size.height += extra
+        used.pointee.size.height += extra
+        baselineOffset.pointee += extra / 2
+        return true
     }
 
     func layoutManager(

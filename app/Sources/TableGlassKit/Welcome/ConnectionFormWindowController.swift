@@ -112,8 +112,8 @@ final class ConnectionFormWindowController: NSWindowController, NSWindowDelegate
     }
 
     func applyAppearance() {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let style = appearanceStore.style(for: form.draft.look, dark: dark)
+        window?.appearance = AppearanceStore.mode(of: form.draft.look)?.appearance
+        let style = appearanceStore.style(for: form.draft.look, dark: AppearanceStore.isDark(form.draft.look))
         // A form has many fields to read, so it is never more see-through than 85%.
         let look = appearanceStore.windowAppearance(for: form.draft.look)
         window?.apply(WindowAppearance(opacity: max(look.opacity, 0.85), blur: look.blur), tint: style.background.nsColor)

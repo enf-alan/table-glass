@@ -222,6 +222,8 @@ public final class WorkspaceModel {
 
     /// The tab under the pointer, which shows its close button.
     public var hoveredTabID: UUID?
+    /// The tab whose close button the pointer is on.
+    public var hoveredCloseID: UUID?
 
     public var showsSidebar = true
     public var showsConsole = false
@@ -1510,6 +1512,13 @@ public final class WorkspaceModel {
         } else {
             connection.look.lightStyle = style.id
         }
+        persist(connection)
+    }
+
+    /// `nil` follows the app; "light" or "dark" is only for this connection.
+    public func setAppearance(_ mode: String?) {
+        guard mode != connection.look.mode else { return }
+        connection.look.mode = mode
         persist(connection)
     }
 

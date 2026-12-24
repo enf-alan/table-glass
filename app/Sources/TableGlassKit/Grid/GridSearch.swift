@@ -177,7 +177,7 @@ struct GridSearchBar: View {
                 .uiID("search.column")
                 Text(model.status)
                     .font(.caption)
-                    .foregroundStyle(model.search.problem == nil ? AnyShapeStyle(style.secondary) : AnyShapeStyle(.red))
+                    .foregroundStyle(model.search.problem == nil ? AnyShapeStyle(style[.searchCount]) : AnyShapeStyle(style[.failure]))
                     .monospacedDigit()
                     .lineLimit(1)
                     .frame(minWidth: 70, alignment: .leading)

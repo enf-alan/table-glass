@@ -14,7 +14,8 @@ struct ConnectionFormView: View {
     let onCancel: () -> Void
 
     private let labelWidth: CGFloat = 96
-    static let statusColors = ["FF3B30", "FF9500", "FFCC00", "34C759", "007AFF"]
+    /// The five of the theme.
+    private var statusColors: [String] { ThemeColor.connections.map { style.hex($0).hex } }
 
     private var driver: Driver { form.draft.driver }
 
@@ -89,7 +90,7 @@ struct ConnectionFormView: View {
             }
             row("Status color") {
                 HStack(spacing: 8) {
-                    ForEach(Self.statusColors, id: \.self) { hex in
+                    ForEach(statusColors, id: \.self) { hex in
                         let isChosen = form.draft.statusColor == hex
                         Button {
                             form.draft.statusColor = isChosen ? "" : hex
@@ -509,11 +510,15 @@ struct ConnectionFormView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Look of this connection's windows")
                 .font(.callout.weight(.medium))
+            row("Appearance") {
+                AppearanceChoice(mode: $form.draft.look.mode, id: "form.appearance")
+                Spacer(minLength: 0)
+            }
             row("Light style") {
-                stylePicker($form.draft.look.lightStyle, styles: AppStyle.light)
+                stylePicker($form.draft.look.lightStyle, dark: false)
                     .uiID("form.lightStyle")
                 Text("Dark style")
-                stylePicker($form.draft.look.darkStyle, styles: AppStyle.dark)
+                stylePicker($form.draft.look.darkStyle, dark: true)
                     .uiID("form.darkStyle")
                 Spacer(minLength: 0)
             }
@@ -559,13 +564,11 @@ struct ConnectionFormView: View {
         }
     }
 
-    private func stylePicker(_ selection: Binding<String?>, styles: [AppStyle]) -> some View {
+    private func stylePicker(_ selection: Binding<String?>, dark: Bool) -> some View {
         Picker("Style", selection: Binding(get: { selection.wrappedValue ?? "" }, set: { selection.wrappedValue = $0.isEmpty ? nil : $0 })) {
             Text("Default").tag("")
             Divider()
-            ForEach(styles) { style in
-                Text(style.name).tag(style.id)
-            }
+            ThemeChoices(themes: .shared, dark: dark)
         }
         .labelsHidden()
         .frame(width: 140)
@@ -611,14 +614,20 @@ struct ConnectionFormView: View {
         case .success(let text):
             Label(text, systemImage: "checkmark.circle.fill")
                 .font(.callout)
-                .foregroundStyle(.green)
+                .foregroundStyle(style[.success])
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(style[.validInput], in: RoundedRectangle(cornerRadius: 6))
                 .uiID("form.message")
         case .failure(let text):
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
-                .foregroundStyle(.red)
+                .foregroundStyle(style[.failure])
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(style[.invalidInput], in: RoundedRectangle(cornerRadius: 6))
                 .uiID("form.message")
         }
     }

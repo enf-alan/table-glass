@@ -363,7 +363,7 @@ private struct RowDetailFields: View {
             } else {
                 let text = grid.detailText(field)
                 Text(text.isEmpty ? shown : String(text.prefix(Self.longest)))
-                    .foregroundStyle(text.isEmpty ? style.secondary : style.foreground.color)
+                    .foregroundStyle(text.isEmpty ? style.secondary : style[.rowDetailText])
                     .textSelection(.enabled)
                     .lineLimit(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,7 +372,7 @@ private struct RowDetailFields: View {
         }
         .font(.callout)
         .padding(6)
-        .background(changed ? Color.yellow.opacity(0.25) : style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .background(changed ? style[.modifiedCell] : style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func addFile(_ column: Int) {

@@ -89,7 +89,7 @@ final class WelcomeWindowController: NSWindowController {
     }
 
     private func applyAppearance() {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dark = AppearanceStore.isDark
         let style = appearanceStore.style(for: nil, dark: dark)
         window?.apply(appearanceStore.appearance, tint: style.background.nsColor)
         formWindow?.applyAppearance()

@@ -71,6 +71,9 @@ import AppKit
 
     // Theme
     func chooseStyle(_ sender: Any?)
+    func followSystemTheme(_ sender: Any?)
+    func importThemesFromGit(_ sender: Any?)
+    func importThemesFromFiles(_ sender: Any?)
     func showThemeSettings(_ sender: Any?)
     func showKeymapSettings(_ sender: Any?)
 

@@ -21,6 +21,8 @@ public struct SSHSettings: Codable, Equatable, Sendable {
 public struct ConnectionLook: Codable, Equatable, Sendable {
     public var lightStyle: String?
     public var darkStyle: String?
+    /// "light" or "dark": the connection's windows are always so, whatever macOS shows.
+    public var mode: String?
     public var opacity: Double?
     public var blur: Double?
 

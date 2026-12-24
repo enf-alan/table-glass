@@ -16,6 +16,21 @@ struct StatusAreaView: View {
         appearance.style(for: model.connection.look, dark: colorScheme == .dark)
     }
 
+    /// A connection that is off or failed shows in the theme's colours for that.
+    private var fill: Color {
+        switch model.link {
+        case .failed: style[.statusError]
+        case .connecting: style[.statusReconnecting]
+        case .notConnected: style[.statusDisconnected]
+        case .connected: HexColor(model.connection.statusColor).isValid ? statusColor.opacity(0.22) : style[.statusBackground]
+        }
+    }
+
+    private var edge: Color {
+        guard model.link == .connected else { return style[.statusBorder] }
+        return HexColor(model.connection.statusColor).isValid ? statusColor.opacity(0.55) : style[.statusBorder]
+    }
+
     /// The status colour of the connection, or the style's accent when it has none.
     private var statusColor: Color {
         let own = HexColor(model.connection.statusColor)
@@ -42,7 +57,7 @@ struct StatusAreaView: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: 26)
-            .background(statusColor.opacity(0.22), in: Capsule())
+            .background(fill, in: Capsule())
             .overlay(alignment: .bottom) {
                 if model.isWorking, progress == .line {
                     ProgressView()
@@ -54,7 +69,7 @@ struct StatusAreaView: View {
                         .uiID("status.progress")
                 }
             }
-            .overlay(Capsule().strokeBorder(statusColor.opacity(0.55), lineWidth: 1))
+            .overlay(Capsule().strokeBorder(edge, lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -77,9 +92,9 @@ struct StatusAreaView: View {
 
     private var dotColor: Color {
         switch model.link {
-        case .connected: Color(red: 0.2, green: 0.78, blue: 0.35)
+        case .connected: style[.success]
         case .connecting: Color(red: 1, green: 0.8, blue: 0)
-        case .failed: Color(red: 1, green: 0.23, blue: 0.19)
+        case .failed: style[.failure]
         case .notConnected: style.secondary
         }
     }
@@ -154,7 +169,12 @@ struct ConnectionInfoView: View {
     let reconnect: () -> Void
     let disconnect: () -> Void
 
-    private static let presets = ["FF3B30", "FF9500", "FFCC00", "34C759", "007AFF"]
+    @Environment(\.colorScheme) private var colorScheme
+    /// The five of the theme.
+    private var presets: [String] {
+        let style = appearance.style(for: model.connection.look, dark: colorScheme == .dark)
+        return ThemeColor.connections.map { style.hex($0).hex }
+    }
 
     var body: some View {
         let connection = model.connection
@@ -170,7 +190,7 @@ struct ConnectionInfoView: View {
             }
 
             HStack(spacing: 8) {
-                ForEach(Self.presets, id: \.self) { hex in
+                ForEach(presets, id: \.self) { hex in
                     Button {
                         model.setStatusColor(connection.statusColor == hex ? "" : hex)
                     } label: {
@@ -196,13 +216,17 @@ struct ConnectionInfoView: View {
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
+                    Text("Appearance").foregroundStyle(.secondary)
+                    AppearanceChoice(mode: Binding(get: { connection.look.mode }, set: { model.setAppearance($0) }), id: "info.appearance")
+                }
+                GridRow {
                     Text("Light style").foregroundStyle(.secondary)
-                    stylePicker(AppStyle.light, chosen: appearance.style(for: connection.look, dark: false))
+                    stylePicker(dark: false, chosen: appearance.style(for: connection.look, dark: false))
                         .uiID("info.lightStyle")
                 }
                 GridRow {
                     Text("Dark style").foregroundStyle(.secondary)
-                    stylePicker(AppStyle.dark, chosen: appearance.style(for: connection.look, dark: true))
+                    stylePicker(dark: true, chosen: appearance.style(for: connection.look, dark: true))
                         .uiID("info.darkStyle")
                 }
                 if let settings = model.settings {
@@ -212,7 +236,7 @@ struct ConnectionInfoView: View {
                             ForEach(ProgressStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .labelsHidden()
-                        .frame(width: 170)
+                        .frame(width: 170, alignment: .leading)
                         .uiID("info.progressStyle", text: settings.progressStyle.rawValue)
                     }
                 }
@@ -245,21 +269,19 @@ struct ConnectionInfoView: View {
         }
     }
 
-    private func stylePicker(_ styles: [AppStyle], chosen: AppStyle) -> some View {
+    private func stylePicker(dark: Bool, chosen: AppStyle) -> some View {
         Picker("", selection: Binding(
             get: { chosen.id },
             set: { id in
-                if let style = AppStyle.named(id) {
+                if let style = appearance.themes.style(id) {
                     model.setStyle(style)
                 }
             }
         )) {
-            ForEach(styles, id: \.id) { style in
-                Text(style.name).tag(style.id)
-            }
+            ThemeChoices(themes: appearance.themes, dark: dark)
         }
         .labelsHidden()
-        .frame(width: 170)
+        .frame(width: 170, alignment: .leading)
     }
 }
 

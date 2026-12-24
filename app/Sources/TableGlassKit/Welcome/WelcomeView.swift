@@ -111,8 +111,8 @@ struct WelcomeView: View {
                     .foregroundStyle(style.foreground.color)
             }
             .buttonStyle(.glass)
-            // Clear glass, not accent-coloured glass, also while the window is active.
-            .tint(nil)
+            // Clear glass, not accent-coloured glass, unless the theme has a colour for it.
+            .tint(style.hex(.welcomeButton).alpha > 0 ? style[.welcomeButton] : nil)
             .controlSize(.large)
             .uiID("welcome.create")
             .padding(.horizontal, 28)
@@ -146,7 +146,7 @@ struct WelcomeView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(style.foreground.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .themedControl(style)
 
             Button {
                 model.newConnection()

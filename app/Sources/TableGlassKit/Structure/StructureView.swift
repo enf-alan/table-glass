@@ -115,7 +115,7 @@ struct StructureView: View {
             VStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                 Text("The structure of \(model.table) could not be read")
                     .font(.headline)
                 Text(error)
@@ -155,7 +155,7 @@ struct StructureView: View {
                 if let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(style[.failure])
                         .textSelection(.enabled)
                         .padding(8)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
@@ -266,13 +266,13 @@ struct StructureView: View {
                 Button("Checks") { model.showsChecks = true }
                     .help("See, add, change and delete the check constraints of the table")
                     .uiID("structure.checks", text: model.checks.isEmpty ? "Checks" : "Checks (\(model.checks.count))")
-                    .popover(isPresented: $model.showsChecks, arrowEdge: .top) { ChecksPopover(model: model) }
+                    .popover(isPresented: $model.showsChecks, arrowEdge: .top) { ChecksPopover(model: model, style: style) }
             }
             if model.hasChanges {
                 let count = model.changeCount
                 Text(count == 1 ? "1 change · ⌘S commits" : "\(count) changes · ⌘S commits")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(style[.warning])
                     .uiID("structure.pending", text: "\(count)")
             }
             Spacer()
@@ -335,12 +335,12 @@ struct StructureView: View {
     }
 
     /// The colour behind a line that has a change waiting, as in the data grid.
-    static func tint(_ state: StructureModel.RowState) -> Color {
+    static func tint(_ state: StructureModel.RowState, _ style: AppStyle) -> Color {
         switch state {
         case .same: .clear
-        case .changed: Color.yellow.opacity(0.22)
-        case .new: Color.green.opacity(0.20)
-        case .deleted: Color.red.opacity(0.20)
+        case .changed: style[.modifiedCell]
+        case .new: style[.insertedRow]
+        case .deleted: style[.deletedRow]
         }
     }
 
@@ -487,7 +487,7 @@ struct StructureView: View {
             .strikethrough(row.isDeleted)
             .disabled(locked)
             .frame(height: 26)
-            .background(StructureView.tint(row.state))
+            .background(StructureView.tint(row.state, style))
             .contentShape(Rectangle())
             .contextMenu {
                 Button("New Column") { model.add() }
@@ -566,7 +566,7 @@ struct StructureView: View {
             .uiID("structure.fk.\(index)", text: text.isEmpty ? "" : "\(text) \(state.rawValue)")
             .padding(.horizontal, 8)
             .frame(width: Width.foreign, height: 26, alignment: .leading)
-            .background(StructureView.tint(state))
+            .background(StructureView.tint(state, style))
             .popover(
                 isPresented: Binding(
                     get: { model.keyColumn == row.id },
@@ -648,7 +648,7 @@ struct StructureView: View {
             .disabled(locked)
             .help(row.isPrimary ? "The index of the primary key is changed with the key" : "")
             .frame(height: 26)
-            .background(StructureView.tint(row.state))
+            .background(StructureView.tint(row.state, style))
             .contentShape(Rectangle())
             .contextMenu {
                 Button("New Index") { model.add() }
