@@ -315,3 +315,79 @@ struct QuickFilterTests {
         #expect(QuickFilter.choices(column: "notes", value: nil).count == 1)
     }
 }
+
+@Suite("Export files")
+struct ExportWriterTests {
+    private let columns = ["id", "name", "price", "note"]
+    private let rows: [[GridValue?]] = [
+        [.number("1"), .text("Ada \"the first\""), .number("9.50"), .null],
+        [.number("2"), .text("two\nlines, one comma"), .number("10"), .text("")],
+    ]
+
+    private func file(_ options: ExportOptions) -> String {
+        ExportWriter.start(columns: columns, options: options)
+            + ExportWriter.rows(columns: columns, rows: rows, options: options, first: true)
+            + ExportWriter.end(options: options, wroteRows: true)
+    }
+
+    @Test("CSV as it starts out: every field quoted, a header line, NULL bare")
+    func csvDefault() {
+        let expected = "\"id\",\"name\",\"price\",\"note\"\n"
+            + "\"1\",\"Ada \"\"the first\"\"\",\"9.50\",NULL\n"
+            + "\"2\",\"two\nlines, one comma\",\"10\",\"\"\n"
+        #expect(file(ExportOptions()) == expected)
+    }
+
+    @Test("CSV options: semicolon, quotes when needed, decimal comma, NULL as empty, one line a row, no header")
+    func csvOptions() {
+        var options = ExportOptions()
+        options.delimiter = .semicolon
+        options.quote = .whenNeeded
+        options.decimal = .comma
+        options.nullAsEmpty = true
+        options.lineBreakToSpace = true
+        options.header = false
+        options.lineBreak = .crlf
+        #expect(file(options) == "1;\"Ada \"\"the first\"\"\";9,50;\r\n2;two lines, one comma;10;\r\n")
+    }
+
+    @Test("The delimiter and the decimal mark cannot be the same")
+    func csvProblem() {
+        var options = ExportOptions()
+        options.decimal = .comma
+        #expect(options.problem != nil)
+        options.delimiter = .tab
+        #expect(options.problem == nil)
+        options.delimiter = .custom
+        options.customDelimiter = ""
+        #expect(options.problem != nil)
+        options.format = .json
+        #expect(options.problem == nil)
+    }
+
+    @Test("JSON pages join into one array")
+    func json() throws {
+        var options = ExportOptions()
+        options.format = .json
+        let text = ExportWriter.start(columns: columns, options: options)
+            + ExportWriter.rows(columns: columns, rows: [rows[0]], options: options, first: true)
+            + ExportWriter.rows(columns: columns, rows: [rows[1]], options: options, first: false)
+            + ExportWriter.end(options: options, wroteRows: true)
+        let parsed = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+        #expect(parsed.count == 2)
+        #expect(parsed[0]["name"] as? String == "Ada \"the first\"")
+        #expect(parsed[0]["note"] is NSNull)
+        #expect(parsed[1]["id"] as? Int == 2)
+        let empty = ExportWriter.start(columns: columns, options: options) + ExportWriter.end(options: options, wroteRows: false)
+        #expect(empty == "[\n]\n")
+    }
+
+    @Test("SQL: a comment block, then the statements, each ended")
+    func sql() {
+        var options = ExportOptions()
+        options.format = .sql
+        let text = ExportWriter.start(columns: columns, options: options, comment: "Table: t\nExported")
+            + ExportWriter.rows(columns: columns, rows: rows, options: options, first: true, statements: ["INSERT 1", "INSERT 2;"])
+        #expect(text == "-- Table: t\n-- Exported\n\nINSERT 1;\nINSERT 2;\n")
+    }
+}

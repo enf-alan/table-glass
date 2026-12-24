@@ -274,6 +274,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
             return model.tabs.indices.contains(item.tag - 1)
+        case #selector(AppCommands.exportThisTable(_:)):
+            return model.currentGrid.map { !$0.isQueryResult && !$0.columns.isEmpty } ?? false
         case #selector(AppCommands.addRow(_:)):
             // ⌘I adds a row in a table and lays out the SQL in an editor.
             item.title = model.currentQuery != nil ? "Beautify" : model.currentStructure.map { $0.section == .columns ? "Add Column" : "Add Index" } ?? "Add Row"
@@ -489,6 +491,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         }
         guard let window else { return await panel.begin() == .OK ? panel.url : nil }
         return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
+    }
+
+    /// File > Export > Export this Table with Column Selection...
+    @objc func exportThisTable(_ sender: Any?) {
+        model.currentGrid?.startExport(.table)
     }
 
     @objc func commitChanges(_ sender: Any?) {

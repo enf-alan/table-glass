@@ -491,7 +491,7 @@ struct TableGridView: NSViewRepresentable {
             imports.addItem(.separator())
             later("From SQL Dump...", to: imports)
             submenu("Import", imports, enabled: false)
-            later("Export current page...")
+            add("Export current page...", enabled: table.numberOfRows > 0) { self.model.startExport(.page) }
             menu.addItem(.separator())
             add("Delete", enabled: editable && hasRows) {
                 self.selectClickedRow()
