@@ -115,16 +115,8 @@ struct TableContentView: View {
             if model.isLoading, !model.isFirstLoad {
                 ProgressView().controlSize(.small)
             }
+            // The order of the reference app: the views, add a row, the row count in the middle, then filters, columns and pages.
             if !model.isQueryResult {
-            Button { model.toggleFilterBar() } label: {
-                Label(
-                    model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))",
-                    systemImage: model.appliedFilters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
-                )
-            }
-            .disabled(model.columns.isEmpty)
-            .help(model.showsFilterBar ? "Hide the filter bar (⌘F)" : "Show the filter bar (⌘F)")
-            .uiID("grid.filters", text: model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))")
             Button { model.addRow() } label: {
                 Label("Row", systemImage: "plus")
             }
@@ -137,6 +129,31 @@ struct TableContentView: View {
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .uiID("grid.pending", text: "\(model.changeCount)")
+            }
+            Spacer()
+            let count = model.isQueryResult ? "\(model.resultRowCount.formatted()) \(model.resultRowCount == 1 ? "row" : "rows")\(model.resultWasCut ? " · cut at the row limit" : "")" : model.countText
+            Text(count)
+                .font(.callout)
+                .foregroundStyle(style.secondary)
+                .monospacedDigit()
+                .uiID("grid.count", text: count)
+            Spacer()
+            if !model.hiddenColumns.isEmpty {
+                Button("\(model.hiddenColumns.count) hidden") { model.showAllColumns() }
+                    .controlSize(.small)
+                    .help("Show all columns")
+                    .uiID("grid.showAll")
+            }
+            if !model.isQueryResult {
+            Button { model.toggleFilterBar() } label: {
+                Label(
+                    model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))",
+                    systemImage: model.appliedFilters.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+            .disabled(model.columns.isEmpty)
+            .help(model.showsFilterBar ? "Hide the filter bar (⌘F)" : "Show the filter bar (⌘F)")
+            .uiID("grid.filters", text: model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))")
             }
             Menu {
                 Button("Columns to Show...") { model.showsColumnChooser = true }
@@ -158,19 +175,6 @@ struct TableContentView: View {
             .popover(isPresented: $model.showsColumnJump, arrowEdge: .top) {
                 ColumnListPopover(model: model, style: style, jumps: true)
             }
-            Spacer()
-            if !model.hiddenColumns.isEmpty {
-                Button("\(model.hiddenColumns.count) hidden") { model.showAllColumns() }
-                    .controlSize(.small)
-                    .help("Show all columns")
-                    .uiID("grid.showAll")
-            }
-            let count = model.isQueryResult ? "\(model.resultRowCount.formatted()) \(model.resultRowCount == 1 ? "row" : "rows")\(model.resultWasCut ? " · cut at the row limit" : "")" : model.countText
-            Text(count)
-                .font(.callout)
-                .foregroundStyle(style.secondary)
-                .monospacedDigit()
-                .uiID("grid.count", text: count)
             // A query result is one page: all its rows are here.
             if !model.isQueryResult {
             Button { Task { await model.previousPage() } } label: {
