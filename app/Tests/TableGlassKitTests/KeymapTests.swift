@@ -151,7 +151,7 @@ struct KeymapTests {
         #expect(item("Navigate", "Select Next Workspace")?.keyEquivalent == "}")
         #expect(item("Navigate", "Select Previous Workspace")?.keyEquivalent == "{")
         #expect(item("Navigate", "Select Next Tab")?.keyEquivalent == "]")
-        #expect(item("Help", "Report bug & feedback")?.keyEquivalent == "")
+        #expect(item("Help", "Report bug & feedback")?.keyEquivalent == "?")
         // Space is shown but is not a fixed key of the menu, so it does not block the keymap.
         #expect(!MainMenu.fixedShortcuts(in: menu).contains { $0.shortcut.key == " " })
         let encodings = item("Connection", "View Using Encoding")?.submenu

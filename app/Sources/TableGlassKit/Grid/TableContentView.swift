@@ -530,7 +530,7 @@ private struct JumpBar: View {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.turn.down.right")
                     .foregroundStyle(style.secondary)
-                TextField("", text: $model.jumpText, prompt: Text("Row number or column name"))
+                TextField("", text: $model.jumpText, prompt: Text("Row number, column name or value"))
                     .textFieldStyle(.plain)
                     .focused($focused)
                     .onSubmit { Task { await model.acceptJump() } }
@@ -543,18 +543,22 @@ private struct JumpBar: View {
                         return .handled
                     }
                     .uiID("jump.text")
+                SearchOptionsMenu(search: $model.jumpSearch, modes: [.loose, .contains], id: "jump.options")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             Divider()
             if targets.isEmpty {
-                Text("No row and no column matches")
+                Text(model.jumpSearch.problem ?? "No row, no column and no value matches")
                     .font(.callout)
                     .foregroundStyle(style.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .uiID("jump.none")
             }
+            ScrollViewReader { scroller in
+            ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(targets.enumerated()), id: \.offset) { index, target in
                 Button {
                     Task { await model.jump(to: target) }
@@ -576,6 +580,11 @@ private struct JumpBar: View {
                 .buttonStyle(.plain)
                 .uiID("jump.target.\(index)", text: (index == model.jumpChoice ? "> " : "") + target.title)
             }
+            }
+            }
+            .frame(height: min(CGFloat(targets.count) * 26, 312))
+            .onChange(of: model.jumpChoice) { _, choice in scroller.scrollTo(choice) }
+            }
             Text("Return goes there · ⌃N and ⌃P move · Esc closes")
                 .font(.caption)
                 .foregroundStyle(style.secondary)
@@ -591,7 +600,10 @@ private struct JumpBar: View {
     }
 
     private func icon(_ target: TableGridModel.JumpTarget) -> String {
-        if case .column = target { return "tablecells" }
-        return "number"
+        switch target {
+        case .column: "tablecells"
+        case .value: "text.magnifyingglass"
+        default: "number"
+        }
     }
 }

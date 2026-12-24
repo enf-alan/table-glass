@@ -79,6 +79,15 @@ public enum ThemeColor: String, CaseIterable, Codable, Sendable, CodingKeyRepres
     case connection3 = "connection.3"
     case connection4 = "connection.4"
     case connection5 = "connection.5"
+    case chart1 = "chart.1"
+    case chart2 = "chart.2"
+    case chart3 = "chart.3"
+    case chart4 = "chart.4"
+    case chart5 = "chart.5"
+    case mapOutline = "map.outline"
+    case mapFill1 = "map.fill1"
+    case mapFill2 = "map.fill2"
+    case mapFill3 = "map.fill3"
 
     public enum Group: String, CaseIterable, Sendable {
         case editor = "SQL Editor"
@@ -93,6 +102,7 @@ public enum ThemeColor: String, CaseIterable, Codable, Sendable, CodingKeyRepres
 
     public static func all(in group: Group) -> [ThemeColor] { allCases.filter { $0.group == group } }
 
+    public static let charts: [ThemeColor] = [.chart1, .chart2, .chart3, .chart4, .chart5]
     public static let connections: [ThemeColor] = [.connection1, .connection2, .connection3, .connection4, .connection5]
 
     public var label: String {
@@ -168,6 +178,15 @@ public enum ThemeColor: String, CaseIterable, Codable, Sendable, CodingKeyRepres
         case .connection3: "Connection color 3"
         case .connection4: "Connection color 4"
         case .connection5: "Connection color 5"
+        case .chart1: "Chart color 1"
+        case .chart2: "Chart color 2"
+        case .chart3: "Chart color 3"
+        case .chart4: "Chart color 4"
+        case .chart5: "Chart color 5"
+        case .mapOutline: "Geometry outline"
+        case .mapFill1: "Polygon fill 1"
+        case .mapFill2: "Polygon fill 2"
+        case .mapFill3: "Polygon fill 3"
         }
     }
 
@@ -225,6 +244,16 @@ public enum ThemeColor: String, CaseIterable, Codable, Sendable, CodingKeyRepres
         case .tabHover: text.alpha(0.09)
         case .selectedTextBarInactive, .selectedTextWindowInactive, .unselectedTabText: text
         case .tabButtonHover: text.alpha(0.12)
+        // Five hues that stay apart for colour-blind eyes, in this order, each stepped for its ground.
+        case .chart1: HexColor(style.isDark ? "338CED" : "257DE0")
+        case .chart2: HexColor(style.isDark ? "E76624" : "F47230")
+        case .chart3: HexColor(style.isDark ? "00A888" : "00B894")
+        case .chart4: HexColor(style.isDark ? "D28E05" : "F2A600")
+        case .chart5: HexColor(style.isDark ? "E24D8B" : "EE7FAC")
+        case .mapOutline: HexColor(style.isDark ? "338CED" : "257DE0")
+        case .mapFill1: HexColor(style.isDark ? "338CED" : "257DE0").alpha(0.30)
+        case .mapFill2: HexColor(style.isDark ? "E76624" : "F47230").alpha(0.30)
+        case .mapFill3: HexColor(style.isDark ? "00A888" : "00B894").alpha(0.30)
         case .connection1: HexColor("FF3B30")
         case .connection2: HexColor("FF9500")
         case .connection3: HexColor("FFCC00")

@@ -116,7 +116,7 @@ struct StructureView: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 70, idealWidth: 200, maxWidth: 200)
                 .focused($searching)
-                .onChange(of: model.searchRequest) { searching = true }
+                .onChange(of: model.searchRequest) { if !model.showsChecks { searching = true } }
                 .uiID("structure.search")
         }
         .controlSize(.small)

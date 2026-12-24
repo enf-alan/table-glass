@@ -81,6 +81,7 @@ extension StructureModel {
 struct ChecksPopover: View {
     @Bindable var model: StructureModel
     let style: AppStyle
+    @FocusState private var searching: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +92,9 @@ struct ChecksPopover: View {
                 TextField("Search for check...", text: $model.checkSearch)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 180)
+                    .focused($searching)
+                    // ⌘F, while this list is open.
+                    .onChange(of: model.searchRequest) { searching = true }
                     .uiID("checks.search")
             }
             .padding(12)

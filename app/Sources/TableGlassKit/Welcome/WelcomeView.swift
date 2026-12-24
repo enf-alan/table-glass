@@ -121,6 +121,7 @@ struct WelcomeView: View {
     }
 
     // MARK: Right side
+    @FocusState private var searching: Bool
 
     private var listHeader: some View {
         HStack(spacing: 8) {
@@ -129,6 +130,8 @@ struct WelcomeView: View {
                     .foregroundStyle(style.secondary)
                 TextField("", text: $model.search, prompt: Text("Search for connection...").foregroundStyle(style.secondary))
                     .textFieldStyle(.plain)
+                    .focused($searching)
+                    .onChange(of: model.searchRequest) { searching = true }
                     // Escape empties the search and shows every connection again.
                     .onExitCommand { model.search = "" }
                     .uiID("welcome.search")

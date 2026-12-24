@@ -642,10 +642,10 @@ struct QuickLookTests {
     func tabs() {
         #expect(look(.text("plain")).0.tabs == [.text])
         #expect(look(.number("5"), type: "int4").0.tabs == [.text])
-        #expect(look(.json("{}"), type: "jsonb").0.tabs == [.raw, .tree])
-        #expect(look(.text("{\"a\": 1}")).0.tabs == [.raw, .tree])
+        #expect(look(.json("{}"), type: "jsonb").0.tabs == [.raw, .tree, .table])
+        #expect(look(.text("{\"a\": 1}")).0.tabs == [.raw, .tree, .table])
         #expect(look(.text("{not json")).0.tabs == [.text])
-        #expect(look(.null, type: "json").0.tabs == [.raw, .tree])
+        #expect(look(.null, type: "json").0.tabs == [.raw, .tree, .table])
         #expect(look(.binary(Data([0, 1, 2]))).0.tabs == [.bytes])
         #expect(look(.binary(Data("hello".utf8))).0.tabs == [.bytes, .text])
         #expect(look(.binary(Data("%PDF-1.4 x".utf8))).0.tabs == [.pdf, .bytes, .text])
