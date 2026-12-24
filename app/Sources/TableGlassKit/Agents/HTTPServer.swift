@@ -247,7 +247,7 @@ final class HTTPServer: @unchecked Sendable {
                 }
                 work = Task { [handler, weak self] in
                     let response = await handler(request)
-                    self?.queue.async { self?.answer(response, last: request.headers["connection"]?.lowercased() == "close") }
+                    self?.queue.async { [weak self] in self?.answer(response, last: request.headers["connection"]?.lowercased() == "close") }
                 }
             } catch {
                 let status = switch error as? HTTPReader.Problem { case .tooLarge: 413; case .headTooLarge: 431; default: 400 }

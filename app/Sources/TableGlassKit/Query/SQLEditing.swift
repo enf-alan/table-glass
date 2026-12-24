@@ -221,7 +221,7 @@ public final class EditorSettings {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         func choice<T: RawRepresentable>(_ key: String, _ otherwise: T) -> T where T.RawValue == String {
-            defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? otherwise
+            defaults.string(forKey: key).flatMap { T(rawValue: $0) } ?? otherwise
         }
         layout = choice("editor.layout", .standard)
         keyBinding = choice("editor.keyBinding", .sublime)
