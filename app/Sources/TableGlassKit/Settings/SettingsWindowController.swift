@@ -58,6 +58,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case newTabOpens
     case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
+    case completeKey, uppercasesKeywords, closesPairs, indentsWithTabs, indentWidth, keptTabs, resultMode
+    case asksParameters, parametersInQuotes, parameterFormat, parameterExample
     case lightStyle, darkStyle, opacity, blur
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
@@ -68,6 +70,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .newTabOpens: .general
         case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers: .table
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
+        case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
+        case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
         case .lightStyle, .darkStyle, .opacity, .blur: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
@@ -88,6 +92,17 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .suggestFunctions: "Suggest functions"
         case .suggestKeywords: "Suggest keywords"
         case .spaceAfterSuggestion: "Insert a space after a suggestion"
+        case .completeKey: "Complete Key"
+        case .uppercasesKeywords: "Automatically UPPERCASE keywords"
+        case .closesPairs: "Automatically insert closing braces and quotes"
+        case .indentsWithTabs: "Indent with"
+        case .indentWidth: "Indent width"
+        case .keptTabs: "Auto Save SQL Query Tab"
+        case .resultMode: "Result view mode"
+        case .asksParameters: "Enable query params"
+        case .parametersInQuotes: "Allow searching for variables in quotes"
+        case .parameterFormat: "Variable format"
+        case .parameterExample: "Example"
         case .lightStyle: "Light style"
         case .darkStyle: "Dark style"
         case .opacity: "Opacity"
@@ -109,6 +124,13 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .editorFontSize: "text size"
         case .wrapLines: "line wrap"
         case .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: "autocomplete completion"
+        case .completeKey: "autocomplete enter tab accept"
+        case .uppercasesKeywords: "capitals upper case"
+        case .closesPairs: "brackets parentheses"
+        case .indentsWithTabs, .indentWidth: "spaces tabs beautify"
+        case .keptTabs: "remember text reopen"
+        case .resultMode: "append tabs"
+        case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: "parameters variables placeholder"
         case .lightStyle, .darkStyle: "theme color colour"
         case .opacity, .blur: "transparent transparency glass background"
         case .defaultSafeMode: "alert silent protection"
@@ -201,6 +223,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .uiID("settings.empty")
                 } else {
+                    ScrollView {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
                         ForEach(items, id: \.self) { item in
                             GridRow {
@@ -218,6 +241,9 @@ struct SettingsView: View {
                         }
                     }
                     .uiID("settings.items", text: items.map(\.rawValue).joined(separator: ","))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
                 if !model.isSearching { footer }
                 if model.isSearching || model.pane != .keymap { Spacer(minLength: 0) }
@@ -235,7 +261,7 @@ struct SettingsView: View {
                 ForEach(AppSettings.NewTab.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .labelsHidden()
-            .frame(width: 200)
+            .frame(width: 200, alignment: .leading)
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
         case .numbersTableRows: toggle($grid.numbersTableRows, id: "settings.numbersTableRows")
         case .numbersResultRows: toggle($grid.numbersResultRows, id: "settings.numbersResultRows")
@@ -246,13 +272,43 @@ struct SettingsView: View {
                 ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
             }
             .labelsHidden()
-            .frame(width: 80)
+            .frame(width: 80, alignment: .leading)
             .uiID("settings.editorFontSize", text: "\(Int(editor.fontSize))")
         case .wrapLines: toggle($editor.wrapLines, id: "settings.wrapLines")
         case .suggestTables: toggle($editor.suggestTables, id: "settings.suggestTables")
         case .suggestFunctions: toggle($editor.suggestFunctions, id: "settings.suggestFunctions")
         case .suggestKeywords: toggle($editor.suggestKeywords, id: "settings.suggestKeywords")
         case .spaceAfterSuggestion: toggle($editor.spaceAfterSuggestion, id: "settings.spaceAfterSuggestion")
+        case .completeKey: choice($editor.completeKey, id: "settings.completeKey")
+        case .uppercasesKeywords: toggle($editor.uppercasesKeywords, id: "settings.uppercasesKeywords")
+        case .closesPairs: toggle($editor.closesPairs, id: "settings.closesPairs")
+        case .indentsWithTabs:
+            Picker("", selection: $editor.indentsWithTabs) {
+                Text("Spaces").tag(false)
+                Text("Tabs").tag(true)
+            }
+            .labelsHidden().frame(width: 200, alignment: .leading)
+            .uiID("settings.indentsWithTabs", text: editor.indentsWithTabs ? "Tabs" : "Spaces")
+        case .indentWidth:
+            Picker("", selection: $editor.indentWidth) {
+                ForEach(EditorSettings.indentWidths, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .labelsHidden().frame(width: 80, alignment: .leading)
+            .disabled(editor.indentsWithTabs)
+            .uiID("settings.indentWidth", text: "\(editor.indentWidth)")
+        case .keptTabs: choice($editor.keptTabs, id: "settings.keptTabs")
+        case .resultMode: choice($editor.resultMode, id: "settings.resultMode")
+        case .asksParameters: toggle($editor.asksParameters, id: "settings.asksParameters")
+        case .parametersInQuotes: toggle($editor.parametersInQuotes, id: "settings.parametersInQuotes")
+        case .parameterFormat:
+            Picker("", selection: $editor.parameterFormat) {
+                ForEach(QueryParameterFormat.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .labelsHidden().frame(width: 200, alignment: .leading)
+            .uiID("settings.parameterFormat", text: editor.parameterFormat.label)
+        case .parameterExample:
+            Text(editor.parameterFormat.example).font(.callout.monospaced()).textSelection(.enabled)
+                .uiID("settings.parameterExample", text: editor.parameterFormat.example)
         case .lightStyle:
             stylePicker($appearance.lightStyle, styles: AppStyle.light)
                 .uiID("settings.lightStyle")
@@ -282,7 +338,7 @@ struct SettingsView: View {
                 ForEach(SafeMode.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .labelsHidden()
-            .frame(width: 200)
+            .frame(width: 200, alignment: .leading)
             .uiID("settings.defaultSafeMode", text: settings.defaultSafeMode.label)
         case .warnsWithoutWhere: toggle($settings.warnsWithoutWhere, id: "settings.warnsWithoutWhere")
         case .shortcuts:
@@ -340,6 +396,16 @@ struct SettingsView: View {
         }
     }
 
+    private func choice<T: RawRepresentable & CaseIterable & Hashable>(_ value: Binding<T>, id: String) -> some View
+    where T.RawValue == String, T.AllCases: RandomAccessCollection {
+        Picker("", selection: value) {
+            ForEach(T.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .labelsHidden()
+        .frame(width: 240, alignment: .leading)
+        .uiID(id, text: value.wrappedValue.rawValue)
+    }
+
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.callout)
@@ -369,7 +435,7 @@ struct SettingsView: View {
             }
         }
         .labelsHidden()
-        .frame(width: 200)
+        .frame(width: 200, alignment: .leading)
     }
 
     private func slider(value: Binding<Double>, range: ClosedRange<Double>, text: String, id: String) -> some View {

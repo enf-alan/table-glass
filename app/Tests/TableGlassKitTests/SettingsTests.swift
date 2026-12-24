@@ -41,7 +41,7 @@ struct SettingsTests {
         model.search = "theme"
         #expect(model.items == [.lightStyle, .darkStyle, .opacity, .blur])
         model.search = "autocomplete"
-        #expect(model.items == [.suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion])
+        #expect(model.items == [.suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion, .completeKey])
         model.search = "no such setting"
         #expect(model.items.isEmpty)
         model.search = "   "

@@ -19,6 +19,7 @@ struct SQLTextView: NSViewRepresentable {
     var catalog: () -> CompletionCatalog = { CompletionCatalog() }
     var completion = CompletionOptions()
     var spaceAfterSuggestion = false
+    var typing = TypingHelp()
     /// The name the click driver finds the text view by.
     var identifier = "query.editor"
     /// A text to read: it can be selected and searched, not changed.
@@ -146,6 +147,7 @@ struct SQLTextView: NSViewRepresentable {
             parent.text = view.string
             colour()
             suggestWhileTyping()
+            uppercaseKeyword()
         }
 
         // MARK: Suggestions
@@ -202,6 +204,24 @@ struct SQLTextView: NSViewRepresentable {
         private var typedWordKey: Bool {
             guard let typed = typedKey?.unicodeScalars.first else { return false }
             return CharacterSet.alphanumerics.contains(typed) || typed == "_" || typed == "."
+        }
+
+        /// Puts the keyword just finished (a space, a line break or a sign was typed after it) in upper case.
+        private func uppercaseKeyword() {
+            guard parent.typing.uppercasesKeywords, parent.sql, let view, let storage = view.textStorage,
+                let typed = typedKey, typed.count == 1, !typedWordKey, typed != "\u{7F}", typed != "\u{1B}"
+            else { return }
+            let end = view.selectedRange().location - 1
+            guard end > 0, let word = TypingHelp.keyword(endingAt: end, in: storage.string, backslashEscapes: parent.backslashEscapes) else { return }
+            let upper = (storage.string as NSString).substring(with: word).uppercased()
+            let caret = view.selectedRange()
+            guard view.shouldChangeText(in: word, replacementString: upper) else { return }
+            storage.replaceCharacters(in: word, with: upper)
+            let key = typedKey
+            typedKey = nil
+            view.didChangeText()
+            typedKey = key
+            view.setSelectedRange(caret)
         }
 
         /// After a typed letter, digit, underscore or dot the list opens; while it is open it follows the caret.
@@ -329,6 +349,21 @@ final class EditorTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         if changeLinked({ ($0, text) }) { return }
+        // Only what is typed: a paste keeps its text as it is.
+        if coordinator?.typedKey == text, coordinator?.parent.typing.closesPairs == true, replacementRange.location == NSNotFound {
+            switch TypingHelp.pair(for: text, selection: selectedRange(), in: self.string) {
+            case .plain: break
+            case .step:
+                setSelectedRange(NSRange(location: selectedRange().location + 1, length: 0))
+                return
+            case .wrap(let opening, let closing):
+                let chosen = selectedRange()
+                let inner = (self.string as NSString).substring(with: chosen)
+                super.insertText(opening + inner + closing, replacementRange: chosen)
+                setSelectedRange(NSRange(location: chosen.location + 1, length: chosen.length))
+                return
+            }
+        }
         super.insertText(string, replacementRange: replacementRange)
     }
 
@@ -337,7 +372,32 @@ final class EditorTextView: NSTextView {
             if place.length > 0 { return (place, "") }
             return place.location > 0 ? (NSRange(location: place.location - 1, length: 1), "") : (place, "")
         }
-        if !done { super.deleteBackward(sender) }
+        if done { return }
+        // An empty pair goes together.
+        let caret = selectedRange()
+        if coordinator?.parent.typing.closesPairs == true, caret.length == 0, TypingHelp.isEmptyPair(around: caret.location, in: string) {
+            super.insertText("", replacementRange: NSRange(location: caret.location - 1, length: 2))
+            return
+        }
+        super.deleteBackward(sender)
+    }
+
+    /// Tab writes one step of indent; with several lines selected it indents them, ⇧Tab takes a step back.
+    override func insertTab(_ sender: Any?) {
+        guard let coordinator, isEditable else { return super.insertTab(sender) }
+        let step = coordinator.parent.typing.indent
+        if let edit = TypingHelp.indentLines(string, selection: selectedRange(), step: step, back: false) {
+            coordinator.apply(edit)
+        } else {
+            super.insertText(step, replacementRange: selectedRange())
+        }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard let coordinator, isEditable else { return super.insertBacktab(sender) }
+        if let edit = TypingHelp.indentLines(string, selection: selectedRange(), step: coordinator.parent.typing.indent, back: true) {
+            coordinator.apply(edit)
+        }
     }
 
     /// Where `word` stands in `text` with no letter, digit or underscore right before or after it.
@@ -371,7 +431,8 @@ final class EditorTextView: NSTextView {
                 coordinator.popup.move(by: -1)
                 return
             case (36, []), (76, []), (48, []):  // Return, Enter, Tab
-                if let item = coordinator.popup.selected {
+                let key = coordinator.parent.typing.completeKey
+                if key == .either || (key == .tab) == (event.keyCode == 48), let item = coordinator.popup.selected {
                     coordinator.accept(item)
                     return
                 }

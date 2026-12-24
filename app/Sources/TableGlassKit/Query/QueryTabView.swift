@@ -16,7 +16,10 @@ struct QueryTabView: View {
         VSplitView {
             SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, sql: model.isSQL, revision: model.textRevision,
                 edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines,
-                catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion
+                catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion,
+                typing: TypingHelp(
+                    closesPairs: settings.closesPairs, uppercasesKeywords: settings.uppercasesKeywords, completeKey: settings.completeKey, indent: settings.indent
+                )
             )
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
@@ -39,6 +42,12 @@ struct QueryTabView: View {
             .frame(minHeight: 120, idealHeight: 320)
             }
         }
+        .sheet(item: Binding(get: { model.variables }, set: { if $0 == nil { model.variables?.cancel() } })) { variables in
+            VariablesSheet(variables: variables, settings: settings)
+        }
+        .sheet(item: $model.resultsExport) { export in
+            ResultsExportSheet(model: export) { model.resultsExport = nil }
+        }
     }
 
     // MARK: The bar under the editor
@@ -49,7 +58,22 @@ struct QueryTabView: View {
             Menu {
                 Toggle("Return on Error", isOn: $model.returnOnError)
                 Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
+                Picker("Result view mode", selection: setting(\.resultMode)) {
+                    ForEach(EditorSettings.ResultMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Auto Save SQL Query Tab", selection: setting(\.keptTabs)) {
+                    ForEach(EditorSettings.KeptTabs.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Menu("Query params options") {
+                    Toggle("Enable query params", isOn: setting(\.asksParameters))
+                    Toggle("Allow searching for variables in quotes", isOn: setting(\.parametersInQuotes))
+                    Picker("Change query params format", selection: setting(\.parameterFormat)) {
+                        ForEach(QueryParameterFormat.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
                 Menu("Autocomplete options") {
+                    Toggle("Automatically UPPERCASE keywords", isOn: setting(\.uppercasesKeywords))
+                    Divider()
                     Toggle("Tables", isOn: Binding(get: { settings.suggestTables }, set: { settings.suggestTables = $0 }))
                     Toggle("Functions", isOn: Binding(get: { settings.suggestFunctions }, set: { settings.suggestFunctions = $0 }))
                     Toggle("Keywords", isOn: Binding(get: { settings.suggestKeywords }, set: { settings.suggestKeywords = $0 }))
@@ -104,6 +128,15 @@ struct QueryTabView: View {
             Menu {
                 Button("Beautify  ⌘I") { model.perform(.beautify) }
                 Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
+                Divider()
+                Picker("Indent with", selection: setting(\.indentsWithTabs)) {
+                    Text("Spaces").tag(false)
+                    Text("Tabs").tag(true)
+                }
+                Picker("Indent width", selection: setting(\.indentWidth)) {
+                    ForEach(EditorSettings.indentWidths, id: \.self) { Text("\($0)").tag($0) }
+                }
+                .disabled(settings.indentsWithTabs)
             } label: {
                 Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
             }
@@ -162,10 +195,14 @@ struct QueryTabView: View {
         .frame(height: 30)
     }
 
+    private func setting<Value>(_ path: ReferenceWritableKeyPath<EditorSettings, Value>) -> Binding<Value> {
+        Binding(get: { settings[keyPath: path] }, set: { settings[keyPath: path] = $0 })
+    }
+
     // MARK: Results
 
     @ViewBuilder private var results: some View {
-        if model.entries.isEmpty {
+        if model.entries.isEmpty, model.resultTabs.isEmpty {
             Text(model.isRunning ? "Running..." : "The results of the query show here.")
                 .font(.callout)
                 .foregroundStyle(style.secondary)
@@ -173,26 +210,47 @@ struct QueryTabView: View {
                 .uiID("query.empty")
         } else {
             VStack(spacing: 0) {
-                let sets = model.resultEntries
-                if !sets.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(Array(sets.enumerated()), id: \.element.id) { position, entry in
-                                pane(QueryTabModel.resultTitle(entry.sql, position: position + 1), selected: model.shownEntry == entry.id, id: "query.result.\(position + 1)") {
-                                    model.shownEntry = entry.id
+                let tabs = model.resultTabs
+                if !tabs.isEmpty || model.showsTogether {
+                    HStack(spacing: 6) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(Array(tabs.enumerated()), id: \.element.id) { position, tab in
+                                    resultPane(tab, id: "query.result.\(position + 1)")
                                 }
-                                .help(entry.sql)
+                                if model.showsTogether {
+                                    pane("All results (\(model.resultEntries.count))", selected: showsAll, id: "query.together") {
+                                        model.shownEntry = QueryTabModel.togetherID
+                                    }
+                                }
+                                pane("Messages", selected: model.shownGrid == nil && !showsAll, id: "query.messagesTab") { model.shownEntry = nil }
                             }
-                            pane("Messages", selected: shown == nil, id: "query.messagesTab") { model.shownEntry = nil }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        if model.canLoadMore {
+                            Button("Load more") { Task { await model.loadMore() } }
+                                .help("The row limit cut this result. Runs the query again for the next rows.")
+                                .uiID("query.loadMore")
+                        }
+                        Menu("Export...") {
+                            Button("Export Result") { model.shownGrid?.startExport(.page) }
+                                .disabled(model.shownGrid == nil)
+                            Button("Export Results from All Tabs") { model.exportAllResults() }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Export the result shown, or every result")
+                        .uiID("query.export")
                     }
+                    .controlSize(.small)
+                    .padding(.horizontal, 8)
                     Divider()
                 }
-                if let grid = shown {
+                if let grid = model.shownGrid {
                     TableContentView(model: grid, style: style)
                         .id(ObjectIdentifier(grid))
+                } else if showsAll {
+                    together
                 } else {
                     messages
                 }
@@ -200,9 +258,59 @@ struct QueryTabView: View {
         }
     }
 
-    /// The grid of the result set that is shown; `nil` when the messages are.
-    private var shown: TableGridModel? {
-        model.entries.first { $0.id == model.shownEntry }?.grid
+    private var showsAll: Bool { model.showsTogether && model.shownEntry == QueryTabModel.togetherID }
+
+    /// Every result under its statement.
+    private var together: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(model.lastResults.enumerated()), id: \.element.id) { position, tab in
+                    if let grid = tab.entry.grid {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(tab.entry.sql.replacingOccurrences(of: "\n", with: " "))
+                                .font(.system(size: 12, design: .monospaced))
+                                .lineLimit(2)
+                                .foregroundStyle(style.foreground.color)
+                                .help(tab.entry.sql)
+                                .uiID("query.together.\(position + 1)", text: tab.entry.summary)
+                            TableContentView(model: grid, style: style)
+                                .id(ObjectIdentifier(grid))
+                                // The rows, the header and the bar under them; a long result scrolls in its own frame.
+                                .frame(height: CGFloat(min(max(grid.resultRowCount, 1), 10)) * 22 + 78)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(style.secondary.opacity(0.3)))
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    /// A result tab with its pin: always shown on a pinned one, else on the one in front.
+    private func resultPane(_ tab: QueryTabModel.ResultTab, id: String) -> some View {
+        let selected = model.shownEntry == tab.id
+        return HStack(spacing: 5) {
+            Button { model.shownEntry = tab.id } label: {
+                Text(tab.title).font(.callout).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tab.entry.sql)
+            .uiID(id, text: selected ? "selected" : "")
+            if selected || tab.isPinned {
+                Button { model.togglePin(tab.id) } label: {
+                    Image(systemName: tab.isPinned ? "pin.fill" : "pin").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(tab.isPinned ? style.accent.color : style.secondary)
+                .help(tab.isPinned ? "Unpin this result" : "Keep this result when the next query runs")
+                .accessibilityLabel(tab.isPinned ? "Unpin result" : "Pin result")
+                .uiID("\(id).pin", text: tab.isPinned ? "pinned" : "")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .background(selected ? style.accent.color.opacity(0.26) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func pane(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
@@ -241,5 +349,48 @@ struct QueryTabView: View {
             }
             .padding(12)
         }
+    }
+}
+
+/// Asks for the values of the parameters before the statements run.
+private struct VariablesSheet: View {
+    @Bindable var variables: QueryVariables
+    let settings: EditorSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Variables").font(.headline)
+            Text("Each value is put into the statement exactly as typed: write quotes around text, as in 'Berlin'.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    ForEach($variables.lines) { $line in
+                        GridRow {
+                            Text(line.name).font(.system(.body, design: .monospaced))
+                            TextField("Value", text: $line.value)
+                                .textFieldStyle(.roundedBorder)
+                                .uiID("variables.\(line.name)", text: line.value)
+                        }
+                    }
+                }
+                .padding(2)
+            }
+            .frame(height: min(CGFloat(variables.lines.count) * 32 + 6, 300))
+            HStack {
+                Button("Cleanup") { variables.cleanUp(settings) }
+                    .help("Empty the lines and forget all remembered values")
+                    .uiID("variables.cleanup")
+                Spacer()
+                Button("Cancel") { variables.cancel() }.keyboardShortcut(.cancelAction).uiID("variables.cancel")
+                Button("Apply") { variables.apply() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!variables.isComplete)
+                    .help("Run with these values (⌘↩)")
+                    .uiID("variables.apply")
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
+        .onSubmit { variables.apply() }
     }
 }

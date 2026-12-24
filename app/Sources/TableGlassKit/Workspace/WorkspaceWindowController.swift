@@ -77,6 +77,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
         let model = model
+        model.keepAllTexts()
         Task { await model.disconnect() }
         onClose(self)
     }

@@ -100,6 +100,30 @@ public final class QueryLibrary {
         }
     }
 
+    // MARK: The text of the editor tabs
+
+    /// The last text of the first editor tab, the second, and so on.
+    private var tabsFile: URL { historyFile.deletingPathExtension().appendingPathExtension("tabs.json") }
+
+    private var keptTexts: [String] {
+        (try? Data(contentsOf: tabsFile)).flatMap { try? Self.decoder.decode([String].self, from: $0) } ?? []
+    }
+
+    public func keptText(ofTab position: Int) -> String {
+        let texts = keptTexts
+        return texts.indices.contains(position) ? texts[position] : ""
+    }
+
+    public func keep(_ text: String, ofTab position: Int) {
+        var texts = keptTexts
+        while texts.count <= position { texts.append("") }
+        guard texts[position] != text else { return }
+        texts[position] = text
+        while texts.last?.isEmpty == true { texts.removeLast() }
+        try? FileManager.default.createDirectory(at: tabsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? Self.encoder.encode(texts) { try? data.write(to: tabsFile, options: .atomic) }
+    }
+
     // MARK: Saved queries
 
     public func reloadSaved() {
