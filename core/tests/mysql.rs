@@ -278,6 +278,14 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn structure_changes() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_structure(&f).await;
+            }
+
+            #[tokio::test]
             async fn every_type() {
                 let Some(f) = ready($engine).await else {
                     return;

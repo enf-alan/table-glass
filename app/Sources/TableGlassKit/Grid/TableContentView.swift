@@ -7,6 +7,14 @@ struct TableContentView: View {
     let style: AppStyle
 
     var body: some View {
+        if model.showsStructure, let structure = model.structure {
+            StructureView(model: structure, grid: model, style: style)
+        } else {
+            rows
+        }
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
             if model.showsFilterBar, !model.columns.isEmpty {
                 FilterBarView(model: model, style: style)
@@ -101,15 +109,7 @@ struct TableContentView: View {
     private var bottomBar: some View {
         HStack(spacing: 10) {
             if !model.isQueryResult {
-            Picker("View", selection: .constant(0)) {
-                    Text("Data").tag(0)
-                    Text("Structure").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(true)
-                .help("The structure view is not built yet")
+                TableModePicker(grid: model)
             }
 
             if model.isLoading, !model.isFirstLoad {

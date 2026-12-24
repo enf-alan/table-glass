@@ -588,3 +588,9 @@ async fn statement_counts_and_foreign_keys() {
         .await;
     assert!(run.failure.unwrap().message.contains("FOREIGN KEY"));
 }
+
+#[tokio::test]
+async fn structure_changes() {
+    let Some(f) = ready() else { return };
+    check_structure(&f).await;
+}

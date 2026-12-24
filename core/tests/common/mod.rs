@@ -1101,3 +1101,234 @@ pub async fn check_edits(f: &Flavor) {
     );
     run_ok(&conn, "DROP TABLE tg_edits").await;
 }
+
+fn spec(name: &str, data_type: &str) -> ColumnSpec {
+    ColumnSpec {
+        name: name.to_string(),
+        data_type: data_type.to_string(),
+        nullable: true,
+        default_value: None,
+        comment: None,
+        is_auto_increment: false,
+        extra: None,
+    }
+}
+
+fn spec_of(structure: &TableStructure, name: &str) -> ColumnSpec {
+    let c = structure
+        .columns
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no column {name} in {:?}", structure.columns));
+    ColumnSpec {
+        name: c.name.clone(),
+        data_type: c.data_type.clone(),
+        nullable: c.nullable,
+        default_value: c.default_value.clone(),
+        comment: c.comment.clone(),
+        is_auto_increment: c.is_auto_increment,
+        extra: c.extra.clone(),
+    }
+}
+
+/// Structure changes on a scratch table of our own, dropped at the end.
+pub async fn check_structure(f: &Flavor) {
+    let conn = f.connect().await;
+    let is_sqlite = f.name == "SQLite";
+    let is_mysql = f.name == "MySQL" || f.name == "MariaDB";
+    let name = format!("tg_struct_{}", std::process::id());
+    let renamed = format!("{name}_b");
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {name}"), None)
+        .await;
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {renamed}"), None)
+        .await;
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE TABLE {name} (id {}, a varchar(10), b integer, changed timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            f.serial
+        ),
+    )
+    .await;
+    // The app names SQLite's schema, so the test does too.
+    let table = if is_sqlite {
+        TableRef::in_schema("main", &name)
+    } else {
+        f.table(&name)
+    };
+    let before = conn.table_structure(table.clone()).await.unwrap();
+
+    // 1. Add a column, rename one, add an index: preview and run.
+    let mut note = spec("note", "varchar(20)");
+    note.nullable = false;
+    note.default_value = Some("new".to_string());
+    let mut title = spec_of(&before, "a");
+    title.name = "title".to_string();
+    let changes = vec![
+        StructureChange::ChangeColumn {
+            from: spec_of(&before, "a"),
+            to: title,
+        },
+        StructureChange::AddColumn { column: note },
+        StructureChange::AddIndex {
+            index: IndexSpec {
+                name: format!("{name}_title"),
+                columns: vec!["title".to_string(), "b".to_string()],
+                is_unique: true,
+            },
+        },
+    ];
+    let preview = conn
+        .preview_structure(table.clone(), changes.clone())
+        .unwrap();
+    assert_eq!(preview.len(), 3, "{preview:?}");
+    assert!(preview.iter().all(|s| s.ends_with(';')), "{preview:?}");
+    conn.apply_structure(table.clone(), changes).await.unwrap();
+    let after = conn.table_structure(table.clone()).await.unwrap();
+    let names: Vec<&str> = after.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["id", "title", "b", "changed", "note"]);
+    let note = spec_of(&after, "note");
+    assert!(!note.nullable);
+    assert!(
+        note.default_value.as_deref().unwrap_or("").contains("new"),
+        "{note:?}"
+    );
+    let index = after
+        .indexes
+        .iter()
+        .find(|i| i.name == format!("{name}_title"))
+        .expect("the new index");
+    assert!(index.is_unique);
+    assert_eq!(index.columns, vec!["title", "b"]);
+
+    // 2. Type, NULL rule and default of a column that exists.
+    let mut wide = spec_of(&after, "b");
+    wide.data_type = "bigint".to_string();
+    wide.nullable = false;
+    wide.default_value = Some("7".to_string());
+    let retype = vec![StructureChange::ChangeColumn {
+        from: spec_of(&after, "b"),
+        to: wide,
+    }];
+    if is_sqlite {
+        let error = conn
+            .apply_structure(table.clone(), retype)
+            .await
+            .unwrap_err();
+        assert!(
+            error.message().contains("SQLite cannot change"),
+            "{}",
+            error.message()
+        );
+    } else {
+        conn.apply_structure(table.clone(), retype).await.unwrap();
+        let b = spec_of(&conn.table_structure(table.clone()).await.unwrap(), "b");
+        assert!(b.data_type.starts_with("bigint"), "{b:?}");
+        assert!(!b.nullable);
+        assert_eq!(b.default_value.as_deref(), Some("7"));
+    }
+
+    // 3. MySQL: a comment on a column keeps its default and "on update".
+    if is_mysql {
+        run_ok(
+            &conn,
+            &format!("ALTER TABLE {name} MODIFY changed timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"),
+        )
+        .await;
+        let now = conn.table_structure(table.clone()).await.unwrap();
+        let from = spec_of(&now, "changed");
+        assert!(
+            from.extra
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase()
+                .contains("on update"),
+            "{from:?}"
+        );
+        let mut to = from.clone();
+        to.comment = Some("when it's changed".to_string());
+        conn.apply_structure(
+            table.clone(),
+            vec![StructureChange::ChangeColumn {
+                from: from.clone(),
+                to,
+            }],
+        )
+        .await
+        .unwrap();
+        let got = spec_of(
+            &conn.table_structure(table.clone()).await.unwrap(),
+            "changed",
+        );
+        assert_eq!(got.comment.as_deref(), Some("when it's changed"));
+        assert_eq!(got.extra, from.extra);
+        assert_eq!(got.default_value, from.default_value);
+        assert!(!got.nullable);
+    }
+
+    // 4. A change that fails: the ones before it are taken back where the engine can.
+    let failing = vec![
+        StructureChange::AddColumn {
+            column: spec("extra_one", "integer"),
+        },
+        StructureChange::DropColumn {
+            name: "no_such_column".to_string(),
+        },
+    ];
+    let error = conn
+        .apply_structure(table.clone(), failing)
+        .await
+        .unwrap_err();
+    let now = conn.table_structure(table.clone()).await.unwrap();
+    let has_extra = now.columns.iter().any(|c| c.name == "extra_one");
+    if is_mysql {
+        assert!(has_extra);
+        assert!(
+            error.message().contains("already run"),
+            "{}",
+            error.message()
+        );
+    } else {
+        assert!(!has_extra, "the first statement was not taken back");
+    }
+    // The connection still works after the failure.
+    assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
+
+    // 5. Drop the index and a column, rename the table.
+    conn.apply_structure(
+        table.clone(),
+        vec![
+            StructureChange::DropIndex {
+                name: format!("{name}_title"),
+            },
+            StructureChange::DropColumn {
+                name: "note".to_string(),
+            },
+            StructureChange::RenameTable {
+                name: renamed.clone(),
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    let last = conn
+        .table_structure(TableRef {
+            schema: table.schema.clone(),
+            name: renamed.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(!last.columns.iter().any(|c| c.name == "note"));
+    assert!(
+        !last
+            .indexes
+            .iter()
+            .any(|i| i.name == format!("{name}_title"))
+    );
+    assert!(conn.table_structure(table.clone()).await.is_err());
+
+    run_ok(&conn, &format!("DROP TABLE {renamed}")).await;
+    conn.disconnect().await;
+}

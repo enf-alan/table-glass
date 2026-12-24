@@ -293,6 +293,8 @@ pub struct ColumnInfo {
     /// `true` when the server fills the column in (serial, identity, AUTO_INCREMENT).
     pub is_auto_increment: bool,
     pub comment: Option<String>,
+    /// What else MySQL says about the column ("on update CURRENT_TIMESTAMP"); `None` elsewhere.
+    pub extra: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

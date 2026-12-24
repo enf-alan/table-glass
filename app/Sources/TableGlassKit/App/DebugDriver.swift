@@ -508,11 +508,15 @@ final class DebugDriver: NSObject {
         }
         // The app is in the background and has no key window there, so the key is
         // handed over the way the app itself would: shortcuts first, then the window.
+        // As the keyboard reports it: with Shift held, the letter "ignoring modifiers" is the capital.
+        // A menu names the Delete key as backspace, and AppKit matches the two when the key comes from the keyboard.
+        let plain = key.code == 51 && flags.contains(.command) ? "\u{8}" : key.characters
+        let shifted = flags.contains(.shift) ? plain.uppercased() : plain
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: key.characters,
-                charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.code
+                windowNumber: window.windowNumber, context: nil, characters: flags.contains(.command) ? plain : shifted,
+                charactersIgnoringModifiers: shifted, isARepeat: false, keyCode: key.code
             ) else { continue }
             DispatchQueue.main.async {
                 // A plain letter, digit or sign is typed text: AppKit gives it to the view that has the keyboard,

@@ -646,6 +646,7 @@ impl SqlDriver for PostgresDriver {
                 is_primary_key: r.get(4),
                 is_auto_increment: r.get(5),
                 comment: r.get(6),
+                extra: None,
             })
             .collect();
 
