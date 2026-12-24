@@ -276,6 +276,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.exportTables(_:)):
             return !model.exportableItems.isEmpty
+        case #selector(AppCommands.copySelectedCells(_:)):
+            return model.currentGrid.map { !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
+        case #selector(paste(_:)):
+            return model.currentGrid.map { $0.isEditable && !$0.isQueryResult } ?? false
+        case #selector(AppCommands.pasteToSelectedCells(_:)):
+            return model.currentGrid.map { $0.isEditable && !$0.isQueryResult && !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
         case #selector(AppCommands.importCSV(_:)), #selector(AppCommands.importJSON(_:)):
             return model.canImportRows
         case #selector(AppCommands.importSQLDump(_:)):
@@ -502,6 +508,42 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     /// File > Export > Export Tables... (⇧⌘E)
     @objc func exportTables(_ sender: Any?) {
         model.exportTables()
+    }
+
+    // The grid answers these itself while it has the keyboard. Here they reach the table in the front tab
+    // when the keyboard is elsewhere in the window, for example right after a commit.
+
+    /// Edit > Copy Selected Cells (⇧⌘C)
+    @objc func copySelectedCells(_ sender: Any?) {
+        guard let grid = model.currentGrid else { return }
+        do {
+            if let text = try grid.selectedCellsText() {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        } catch {
+            grid.editProblem = error.localizedDescription
+        }
+    }
+
+    /// Edit > Paste (⌘V): the clipboard's lines as new rows of the table in front.
+    @objc func paste(_ sender: Any?) {
+        guard let grid = model.currentGrid else { return }
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            grid.pasteRows(text)
+        } else {
+            grid.editProblem = "The clipboard holds no text to paste."
+        }
+    }
+
+    /// Edit > Paste to Selected Cells (⇧⌘V)
+    @objc func pasteToSelectedCells(_ sender: Any?) {
+        guard let grid = model.currentGrid else { return }
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            grid.pasteToSelectedCells(text)
+        } else {
+            grid.editProblem = "The clipboard holds no text to paste."
+        }
     }
 
     /// File > Import > From CSV...

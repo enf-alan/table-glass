@@ -710,6 +710,111 @@ public final class TableGridModel {
         revision += 1
     }
 
+    // MARK: The current cell
+
+    /// The column of the cell clicked last. With the selected rows it says which cells "the selected cells" are.
+    public var focusedColumn: Int?
+
+    /// The current column, while it is shown.
+    public var currentColumn: Int? {
+        focusedColumn.flatMap { focus in visibleColumns.contains { $0.index == focus } ? focus : nil }
+    }
+
+    // MARK: Paste
+
+    /// The clipboard's text as lines of tab-separated values, the form rows are copied in.
+    static func clipboardLines(_ text: String) -> [[String]] {
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        while lines.last == "" { lines.removeLast() }
+        return lines.map { $0.components(separatedBy: "\t") }
+    }
+
+    /// "Paste": every line of the clipboard becomes a new row, its values going to the shown columns from the left.
+    /// NULL is NULL and DEFAULT leaves the column at its default, as copied rows have them.
+    public func pasteRows(_ text: String) {
+        guard !refusedAsReadOnly(), !columns.isEmpty else { return }
+        let lines = Self.clipboardLines(text).filter { $0 != [""] }
+        guard !lines.isEmpty else {
+            editProblem = "The clipboard holds no text to paste."
+            return
+        }
+        let shown = visibleColumns.map(\.index)
+        if let widest = lines.map(\.count).max(), widest > shown.count {
+            editProblem = "Nothing was pasted: a line of the clipboard has \(widest) values, and the table shows \(shown.count) column\(shown.count == 1 ? "" : "s")."
+            return
+        }
+        let first = displayRowCount
+        for line in lines {
+            insertedRows.append(Array(repeating: nil, count: columns.count))
+            let row = displayRowCount - 1
+            for (place, field) in line.enumerated() where field != "DEFAULT" {
+                insertedRows[row - rows.count][shown[place]] = field == "NULL" ? .null : value(for: field, row: row, column: shown[place])
+            }
+        }
+        selectedRows = IndexSet(integersIn: first..<displayRowCount)
+        editProblem = nil
+        edited()
+    }
+
+    /// "Paste to Selected Cells": the clipboard goes over the selected cells, from the first selected row down and
+    /// from the current column to the right. One value alone fills every selected cell. What does not fit is left
+    /// out, and the message says what that was.
+    public func pasteToSelectedCells(_ text: String) {
+        guard !refusedAsReadOnly() else { return }
+        let lines = Self.clipboardLines(text)
+        guard !lines.isEmpty else {
+            editProblem = "The clipboard holds no text to paste."
+            return
+        }
+        let shown = visibleColumns.map(\.index)
+        let targets = selectedRows.filter { $0 < displayRowCount }.sorted()
+        guard let focus = currentColumn, let start = shown.firstIndex(of: focus), !targets.isEmpty else {
+            editProblem = "Click a cell first: the paste starts there. Select more rows to paste into more cells."
+            return
+        }
+        var pasted = 0, locked = 0
+        func put(_ field: String, row: Int, column: Int) {
+            guard canEdit(row: row, column: column), !(field == "DEFAULT" && row < rows.count) else {
+                locked += 1
+                return
+            }
+            setValue(field == "DEFAULT" ? nil : field == "NULL" ? .null : value(for: field, row: row, column: column), row: row, column: column)
+            pasted += 1
+        }
+        var skipped: [String] = []
+        if lines.count == 1, lines[0].count == 1 {
+            for row in targets { put(lines[0][0], row: row, column: focus) }
+        } else {
+            var widthOver = 0
+            for (place, line) in lines.enumerated() where place < targets.count {
+                for (offset, field) in line.enumerated() {
+                    if start + offset < shown.count {
+                        put(field, row: targets[place], column: shown[start + offset])
+                    } else {
+                        widthOver = max(widthOver, start + offset - shown.count + 1)
+                    }
+                }
+            }
+            if lines.count > targets.count {
+                let over = lines.count - targets.count
+                skipped.append("\(over) line\(over == 1 ? "" : "s") of the clipboard had no selected row")
+            } else if lines.count < targets.count {
+                let over = targets.count - lines.count
+                skipped.append("\(over) selected row\(over == 1 ? "" : "s") got nothing, the clipboard has only \(lines.count) line\(lines.count == 1 ? "" : "s")")
+            }
+            if widthOver > 0 {
+                skipped.append("\(widthOver) value\(widthOver == 1 ? "" : "s") in a line had no column to the right")
+            }
+        }
+        if locked > 0 {
+            skipped.append("\(locked) cell\(locked == 1 ? "" : "s") cannot be changed")
+        }
+        if pasted > 0 { edited() }
+        // After the edits, which clear the message of an earlier one.
+        editProblem = skipped.isEmpty ? nil : "Pasted \(pasted) cell\(pasted == 1 ? "" : "s"). Skipped: \(skipped.joined(separator: "; "))."
+    }
+
     // MARK: Copy
 
     /// The selected rows as lines of tab-separated text, visible columns only.
@@ -719,9 +824,18 @@ public final class TableGridModel {
 
     /// The selected rows, visible columns only, in one of the "Copy Rows As" forms.
     public func copyText(as format: GridCopyFormat) throws -> String? {
+        try copyText(as: format, columns: visibleColumns.map(\.index))
+    }
+
+    /// The selected cells (the current column in every selected row) in one of the same forms.
+    public func selectedCellsText(as format: GridCopyFormat = .plainText) throws -> String? {
+        guard let focus = currentColumn else { return nil }
+        return try copyText(as: format, columns: [focus])
+    }
+
+    private func copyText(as format: GridCopyFormat, columns indexes: [Int]) throws -> String? {
         let picked = selectedRows.filter { $0 < displayRowCount }
         guard !picked.isEmpty else { return nil }
-        let indexes = visibleColumns.map(\.index)
         let rows = picked.map { row in indexes.map { displayValue(row: row, column: $0) } }
         guard format == .insert else {
             return GridCopy.text(format, columns: indexes.map { columns[$0].name }, rows: rows)

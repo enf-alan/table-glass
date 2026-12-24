@@ -213,6 +213,11 @@ final class DebugDriver: NSObject {
             return try toolbar(target, pick: command["item"] as? String ?? "")
         case "scroll":
             return try scroll(try find(target, index: index), lines: command["count"] as? Int ?? 5)
+        case "setpasteboard":
+            // Puts text on the app's own clipboard, for a paste.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command["text"] as? String ?? "", forType: .string)
+            return "set"
         case "pasteboard":
             // What the app last copied. Under the driver the app copies to a clipboard of its own.
             return NSPasteboard.general.string(forType: .string) ?? ""
