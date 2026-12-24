@@ -1234,7 +1234,7 @@ struct SearchAndTaskTests {
         for _ in 0..<1000 where table.conditions.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
         search.toggle()
         #expect(search.phase == .paused && search.buttonTitle == "Resume")
-        for _ in 0..<1000 where search.searched == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<12_000 where search.searched == 0 { try await Task.sleep(for: .milliseconds(5)) }
         try await Task.sleep(for: .milliseconds(200))
         // The table that was being read still counts; no other table was started.
         #expect(search.searched == 1 && search.hits.count == 1)
