@@ -90,10 +90,19 @@ public enum GridFilterOperator: String, CaseIterable, Sendable {
     case notBetween = "NOT BETWEEN"
     case like = "LIKE"
     case notLike = "NOT LIKE"
+    case iLike = "ILIKE"
+    case notILike = "NOT ILIKE"
     case contains = "Contains"
     case notContains = "Not contains"
     case hasPrefix = "Has prefix"
     case hasSuffix = "Has suffix"
+    case iContains = "Contains (Case insensitive)"
+    case notIContains = "Not contains (Case insensitive)"
+    case hasIPrefix = "Has prefix (Case insensitive)"
+    case hasISuffix = "Has suffix (Case insensitive)"
+
+    /// The operators without regard to case, which only PostgreSQL needs: LIKE is that way elsewhere.
+    public static let anyCase: Set<GridFilterOperator> = [.iLike, .notILike, .iContains, .notIContains, .hasIPrefix, .hasISuffix]
 
     /// How many value fields the line shows.
     public var fieldCount: Int {
@@ -105,7 +114,7 @@ public enum GridFilterOperator: String, CaseIterable, Sendable {
     }
 }
 
-/// One condition on the rows of a table. Conditions are joined with AND.
+/// One condition on the rows of a table. Conditions are joined with AND, or all of them with OR.
 public struct GridFilter: Equatable, Sendable {
     public enum Condition: Equatable, Sendable {
         case compare(column: String, GridFilterOperator, values: [String])
@@ -116,9 +125,12 @@ public struct GridFilter: Equatable, Sendable {
     }
 
     public let condition: Condition
+    /// Joined to the condition before it with OR instead of AND.
+    public let orPrevious: Bool
 
-    public init(_ condition: Condition) {
+    public init(_ condition: Condition, orPrevious: Bool = false) {
         self.condition = condition
+        self.orPrevious = orPrevious
     }
 }
 
@@ -142,8 +154,11 @@ public struct GridColumnInfo: Equatable, Sendable {
     public let isNullable: Bool
     /// Set when the column alone is a foreign key.
     public let reference: GridReference?
+    /// The values an enum column takes; empty for any other column.
+    public let choices: [String]
 
-    public init(name: String, isPrimaryKey: Bool, isNullable: Bool, reference: GridReference? = nil) {
+    public init(name: String, isPrimaryKey: Bool, isNullable: Bool, reference: GridReference? = nil, choices: [String] = []) {
+        self.choices = choices
         self.name = name
         self.isPrimaryKey = isPrimaryKey
         self.isNullable = isNullable
@@ -186,6 +201,12 @@ public struct GridEditSet: Equatable, Sendable {
 public protocol PageQueryPreviewing: Sendable {
     /// The page's query and the count's, as text. Nothing is run.
     func previewPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) throws -> [String]
+    /// LIKE tells upper from lower case, so that ILIKE is worth offering.
+    var likeMindsCase: Bool { get }
+}
+
+extension PageQueryPreviewing {
+    public var likeMindsCase: Bool { false }
 }
 
 /// Reads the rows of tables, a page at a time, and writes changes to them.

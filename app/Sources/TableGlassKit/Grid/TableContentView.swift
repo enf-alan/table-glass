@@ -20,6 +20,10 @@ struct TableContentView: View {
                 FilterBarView(model: model, style: style)
                 Divider()
             }
+            if model.find.isShown {
+                GridSearchBar(model: model.find, columns: model.visibleColumns.map(\.column.name), style: style)
+                Divider()
+            }
             content
             Divider()
             bottomBar
@@ -115,7 +119,18 @@ struct TableContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// With both sidebars open there is no room for the words; then the buttons are icons alone.
     private var bottomBar: some View {
+        ViewThatFits(in: .horizontal) {
+            bar.labelStyle(.titleAndIcon)
+            bar.labelStyle(.iconOnly)
+            // Narrower still: the count gives way.
+            bar.labelStyle(.iconOnly).environment(\.isTight, true)
+        }
+        .frame(height: 30)
+    }
+
+    private var bar: some View {
         HStack(spacing: 10) {
             if !model.isQueryResult {
                 TableModePicker(grid: model)
@@ -124,12 +139,21 @@ struct TableContentView: View {
             if model.isLoading, !model.isFirstLoad {
                 ProgressView().controlSize(.small)
             }
+            if model.isQueryResult {
+                Button { model.find.isShown ? model.find.close() : model.find.open() } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .help("Search in the result")
+                .accessibilityLabel("Search in the result")
+                .uiID("grid.search")
+            }
             // The order of the reference app: the views, add a row, the row count in the middle, then filters, columns and pages.
             if !model.isQueryResult {
             Button { model.addRow() } label: {
                 Label("Row", systemImage: "plus")
             }
             .disabled(!model.isEditable)
+            .fixedSize()
             .help(model.readOnlyReason ?? "Add a row (⌘I)")
             .uiID("grid.addRow")
             }
@@ -139,14 +163,16 @@ struct TableContentView: View {
                     .foregroundStyle(.orange)
                     .uiID("grid.pending", text: "\(model.changeCount)")
             }
-            Spacer()
+            Spacer(minLength: 0)
             let count = model.isQueryResult ? "\(model.resultRowCount.formatted()) \(model.resultRowCount == 1 ? "row" : "rows")\(model.resultWasCut ? " · cut at the row limit" : "")" : model.countText
             Text(count)
                 .font(.callout)
                 .foregroundStyle(style.secondary)
                 .monospacedDigit()
+                .modifier(CountRoom())
+                .help(count)
                 .uiID("grid.count", text: count)
-            Spacer()
+            Spacer(minLength: 0)
             if !model.hiddenColumns.isEmpty {
                 Button("\(model.hiddenColumns.count) hidden") { model.showAllColumns() }
                     .controlSize(.small)
@@ -161,12 +187,14 @@ struct TableContentView: View {
                 )
             }
             .disabled(model.columns.isEmpty)
+            .fixedSize()
             .help(model.showsFilterBar ? "Hide the filter bar (⌘F)" : "Show the filter bar (⌘F)")
             .uiID("grid.filters", text: model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))")
             }
             Menu {
                 Button("Columns to Show...") { model.showsColumnChooser = true }
                 Button("Jump to Column...") { model.showsColumnJump = true }
+                Button(model.isEditable ? "Search and Replace Within Table..." : "Search Within Table...") { model.find.open() }
                 Divider()
                 Button("Expand columns to fit the content") { model.fitColumnsToContent() }
                 Button("Reset column positions") { model.resetColumnPositions() }
@@ -213,7 +241,6 @@ struct TableContentView: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 10)
-        .frame(height: 30)
     }
 
     /// The statements Commit would run.
@@ -239,7 +266,24 @@ struct TableContentView: View {
                     NSPasteboard.general.setString(text, forType: .string)
                 }
                 .uiID("preview.copy")
+                Button("Open in Window") {
+                    let file = FileManager.default.temporaryDirectory.appendingPathComponent("Preview of \(model.table.replacingOccurrences(of: "/", with: "-")).sql")
+                    do {
+                        try text.write(to: file, atomically: true, encoding: .utf8)
+                        model.preview = nil
+                        SQLViewerWindows.show(file, style: style)
+                    } catch {
+                        model.editProblem = "The window could not be opened: \(error.localizedDescription)"
+                    }
+                }
+                .uiID("preview.window")
                 Spacer()
+                Button("Discard") {
+                    model.preview = nil
+                    // The same question as Edit > Discard.
+                    NSApp.sendAction(#selector(AppCommands.discardChanges(_:)), to: nil, from: nil)
+                }
+                .uiID("preview.discard")
                 Button("Close") { model.preview = nil }
                     .keyboardShortcut(.cancelAction)
                     .uiID("preview.close")
@@ -295,6 +339,28 @@ struct TableContentView: View {
 
     private func go() {
         Task { await model.applyPageSettings() }
+    }
+}
+
+private struct TightKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    fileprivate var isTight: Bool {
+        get { self[TightKey.self] }
+        set { self[TightKey.self] = newValue }
+    }
+}
+
+/// The row count keeps its width until nothing else can give way.
+private struct CountRoom: ViewModifier {
+    @Environment(\.isTight) private var isTight
+
+    func body(content: Content) -> some View {
+        if isTight {
+            content.lineLimit(1).truncationMode(.tail)
+        } else {
+            content.fixedSize()
+        }
     }
 }
 

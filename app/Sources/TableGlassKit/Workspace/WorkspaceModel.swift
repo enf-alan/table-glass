@@ -219,6 +219,11 @@ public final class WorkspaceModel {
     @ObservationIgnored private var tabHistory: [UUID: (back: [SidebarItem], forward: [SidebarItem])] = [:]
 
     /// The grid of the tab in front, if that tab shows rows.
+    /// The rows the row detail sidebar shows: the table's, or the result under the editor.
+    public var detailGrid: TableGridModel? { currentGrid ?? currentQuery?.shownGrid }
+    /// What is typed in the sidebar's search field; it stays from tab to tab.
+    public let detailSearch = DetailSearch()
+
     public var currentGrid: TableGridModel? {
         selectedTabID.flatMap { grids[$0] }
     }

@@ -844,6 +844,7 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
     var browser: TableBrowsing? { self }
     var runner: QueryRunning? { self }
 
+    var likeMindsCase: Bool { link.engine() == .postgres }
     var usesBackslashEscapes: Bool { link.engine() == .mysql || link.engine() == .mariadb }
     var explainPrefix: String? { link.engine() == .sqlite ? "EXPLAIN QUERY PLAN " : "EXPLAIN " }
 
@@ -891,7 +892,7 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
             references[key.columns[0]] = GridReference(table: key.referencedTable, schema: key.referencedSchema, column: key.referencedColumns[0])
         }
         return structure.columns.map {
-            GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable, reference: references[$0.name])
+            GridColumnInfo(name: $0.name, isPrimaryKey: $0.isPrimaryKey, isNullable: $0.nullable, reference: references[$0.name], choices: $0.enumValues)
         }
     }
 
@@ -1166,11 +1167,11 @@ extension Filter {
     init(_ filter: GridFilter) {
         switch filter.condition {
         case .rawSQL(let sql):
-            self.init(column: "", operator: .rawSql, values: [], rawSql: sql, anyOf: [])
+            self.init(column: "", operator: .rawSql, values: [], rawSql: sql, anyOf: [], orPrevious: filter.orPrevious)
         case .anyColumn(let columns, let op, let values):
-            self.init(column: "", operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: columns)
+            self.init(column: "", operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: columns, orPrevious: filter.orPrevious)
         case .compare(let column, let op, let values):
-            self.init(column: column, operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: [])
+            self.init(column: column, operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: [], orPrevious: filter.orPrevious)
         }
     }
 
@@ -1195,6 +1196,12 @@ extension Filter {
             case .notContains: .notContains
             case .hasPrefix: .hasPrefix
             case .hasSuffix: .hasSuffix
+            case .iLike: .iLike
+            case .notILike: .notILike
+            case .iContains: .iContains
+            case .notIContains: .notIContains
+            case .hasIPrefix: .hasIPrefix
+            case .hasISuffix: .hasISuffix
             }
             return core
         }

@@ -33,6 +33,7 @@ final class SettingsWindowController: NSWindowController {
 /// The panes of the Preferences window.
 public enum SettingsPane: String, CaseIterable, Sendable {
     case general = "General"
+    case table = "Table"
     case editor = "Editor"
     case themes = "Fonts & Themes"
     case security = "Security"
@@ -42,6 +43,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .table: "tablecells"
         case .editor: "text.cursor"
         case .themes: "paintpalette"
         case .security: "lock.shield"
@@ -54,6 +56,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
     case newTabOpens
+    case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
     case lightStyle, darkStyle, opacity, blur
     case defaultSafeMode, warnsWithoutWhere
@@ -63,6 +66,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     public var pane: SettingsPane {
         switch self {
         case .newTabOpens: .general
+        case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers: .table
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .lightStyle, .darkStyle, .opacity, .blur: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
@@ -74,6 +78,10 @@ public enum SettingItem: String, CaseIterable, Sendable {
     public var label: String {
         switch self {
         case .newTabOpens: "Command + T to open"
+        case .numbersTableRows: "Show line numbers in table view"
+        case .numbersResultRows: "Show line numbers in query results"
+        case .shadesRows: "Alternating row background colors"
+        case .hidesScrollers: "Auto hide table scrollers"
         case .editorFontSize: "Editor font size"
         case .wrapLines: "Wrap long lines"
         case .suggestTables: "Suggest tables and columns"
@@ -95,6 +103,9 @@ public enum SettingItem: String, CaseIterable, Sendable {
     var keywords: String {
         switch self {
         case .newTabOpens: "new tab ⌘T"
+        case .numbersTableRows, .numbersResultRows: "row numbers grid"
+        case .shadesRows: "stripes zebra shade colour grid"
+        case .hidesScrollers: "scroll bar grid"
         case .editorFontSize: "text size"
         case .wrapLines: "line wrap"
         case .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: "autocomplete completion"
@@ -146,6 +157,7 @@ struct SettingsView: View {
     @Bindable var model: SettingsModel
     @Bindable var settings: AppSettings
     @Bindable var editor: EditorSettings
+    @Bindable var grid = GridSettings.shared
     @Bindable var appearance: AppearanceStore
     var keymap: KeymapStore = .shared
 
@@ -225,6 +237,10 @@ struct SettingsView: View {
             .labelsHidden()
             .frame(width: 200)
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
+        case .numbersTableRows: toggle($grid.numbersTableRows, id: "settings.numbersTableRows")
+        case .numbersResultRows: toggle($grid.numbersResultRows, id: "settings.numbersResultRows")
+        case .shadesRows: toggle($grid.shadesRows, id: "settings.shadesRows")
+        case .hidesScrollers: toggle($grid.hidesScrollers, id: "settings.hidesScrollers")
         case .editorFontSize:
             Picker("", selection: $editor.fontSize) {
                 ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
@@ -299,6 +315,8 @@ struct SettingsView: View {
         switch model.pane {
         case .general:
             EmptyView()
+        case .table:
+            note("These apply to every table and query result.")
         case .editor:
             note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-.")
         case .themes:

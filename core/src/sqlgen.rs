@@ -181,6 +181,8 @@ fn push_any(b: &mut Builder, filter: &Filter) -> Result<()> {
         NotEqual => (Equal, true),
         NotLike => (Like, true),
         NotContains => (Contains, true),
+        NotILike => (ILike, true),
+        NotIContains => (IContains, true),
         NotIn => (In, true),
         NotBetween => (Between, true),
         other => (other, false),
@@ -198,6 +200,7 @@ fn push_any(b: &mut Builder, filter: &Filter) -> Result<()> {
             values: filter.values.clone(),
             raw_sql: None,
             any_of: Vec::new(),
+            or_previous: false,
         };
         if negated {
             b.push("COALESCE(");
@@ -214,6 +217,23 @@ fn push_any(b: &mut Builder, filter: &Filter) -> Result<()> {
     b.as_text = outer;
     b.push(")");
     Ok(())
+}
+
+/// LIKE or ILIKE, with NOT for the negative operators.
+fn push_like(b: &mut Builder, operator: FilterOperator) {
+    use FilterOperator::*;
+    let any_case = matches!(
+        operator,
+        ILike | NotILike | IContains | NotIContains | HasIPrefix | HasISuffix
+    );
+    if matches!(operator, NotLike | NotContains | NotILike | NotIContains) {
+        b.push(" NOT");
+    }
+    b.push(if any_case && b.dialect == Dialect::Postgres {
+        " ILIKE "
+    } else {
+        " LIKE "
+    });
 }
 
 fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
@@ -248,21 +268,18 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
             });
             b.param(&filter.values[0]);
         }
-        Like | NotLike => {
+        Like | NotLike | ILike | NotILike => {
             need_values(filter, 1)?;
             like_target(b, &filter.column);
-            b.push(if filter.operator == Like {
-                " LIKE "
-            } else {
-                " NOT LIKE "
-            });
+            push_like(b, filter.operator);
             b.param(&filter.values[0]);
         }
-        Contains | NotContains | HasPrefix | HasSuffix => {
+        Contains | NotContains | HasPrefix | HasSuffix | IContains | NotIContains | HasIPrefix
+        | HasISuffix => {
             need_values(filter, 1)?;
             let needle = filter.values[0].as_text().unwrap_or_default();
             let mut pattern = String::new();
-            if filter.operator != HasPrefix {
+            if !matches!(filter.operator, HasPrefix | HasIPrefix) {
                 pattern.push('%');
             }
             for c in needle.chars() {
@@ -271,15 +288,11 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
                 }
                 pattern.push(c);
             }
-            if filter.operator != HasSuffix {
+            if !matches!(filter.operator, HasSuffix | HasISuffix) {
                 pattern.push('%');
             }
             like_target(b, &filter.column);
-            b.push(if filter.operator == NotContains {
-                " NOT LIKE "
-            } else {
-                " LIKE "
-            });
+            push_like(b, filter.operator);
             b.param(&Value::text(pattern));
             b.push(" ESCAPE '!'");
         }
@@ -344,7 +357,11 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
 
 fn push_where(b: &mut Builder, filters: &[Filter]) -> Result<()> {
     for (i, filter) in filters.iter().enumerate() {
-        b.push(if i == 0 { " WHERE " } else { " AND " });
+        b.push(match (i, filter.or_previous) {
+            (0, _) => " WHERE ",
+            (_, true) => " OR ",
+            _ => " AND ",
+        });
         push_filter(b, filter)?;
     }
     Ok(())
@@ -581,6 +598,7 @@ mod tests {
             values,
             raw_sql: None,
             any_of: Vec::new(),
+            or_previous: false,
         }
     }
 
@@ -674,6 +692,7 @@ mod tests {
                     values: vec![],
                     raw_sql: Some("\"Id\" % 2 = 0".into()),
                     any_of: Vec::new(),
+                    or_previous: false,
                 },
             ],
             sorts: vec![
@@ -713,6 +732,7 @@ mod tests {
             values,
             raw_sql: None,
             any_of: vec!["a".into(), "b".into()],
+            or_previous: false,
         };
         let request = |filters| PageRequest {
             table: TableRef {
@@ -905,5 +925,37 @@ mod tests {
             changes: vec![],
         }];
         assert!(edit_statements(Dialect::Postgres, &edits).is_err());
+    }
+
+    #[test]
+    fn conditions_joined_with_or_and_without_regard_to_case() {
+        let one = |operator, value: &str, or_previous| Filter {
+            column: "label".into(),
+            operator,
+            values: vec![Value::text(value)],
+            raw_sql: None,
+            any_of: Vec::new(),
+            or_previous,
+        };
+        let filters = [
+            one(FilterOperator::ILike, "a%", false),
+            one(FilterOperator::NotIContains, "b", true),
+            one(FilterOperator::HasIPrefix, "c", true),
+        ];
+        let mut b = Builder::new(Dialect::Postgres);
+        push_where(&mut b, &filters).unwrap();
+        let pg = b.sql.clone();
+        assert!(
+            pg.contains(" ILIKE ") && pg.contains(" NOT ILIKE ") && pg.contains(" OR "),
+            "{pg}"
+        );
+        assert!(!pg.contains(" AND "), "{pg}");
+        let mut b = Builder::new(Dialect::Mysql);
+        push_where(&mut b, &filters).unwrap();
+        assert!(
+            !b.sql.contains("ILIKE") && b.sql.contains(" NOT LIKE "),
+            "{}",
+            b.sql
+        );
     }
 }

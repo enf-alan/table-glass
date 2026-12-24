@@ -318,6 +318,9 @@ public enum RedisText {
         let base = table == allKeys ? nil : table
         var globs: [(String, Bool)] = []
         var types: [(Set<String>, Bool)] = []
+        if filters.contains(where: \.orPrevious) {
+            throw ConnectionFailure("Keys are found by all conditions together. Joining them with OR is not possible here.")
+        }
         for filter in filters {
             switch filter.condition {
             case .rawSQL(let text):
