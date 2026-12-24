@@ -120,6 +120,11 @@ struct WorkspaceView: View {
         .sheet(isPresented: $model.showsProcesses) {
             ProcessListView(model: model)
         }
+        .sheet(isPresented: Binding(get: { model.tablesExport != nil }, set: { if !$0 { model.tablesExport = nil } })) {
+            if let export = model.tablesExport {
+                TablesExportSheet(model: export) { model.tablesExport = nil }
+            }
+        }
         .sheet(isPresented: $model.showsUsers) {
             if let users = model.users {
                 UsersView(model: users, connectionName: model.connection.name) { model.showsUsers = false }
@@ -747,8 +752,10 @@ struct ItemMenu: View {
         later("Pin to top")
         Divider()
         Menu("Export") {
-            later("Export Tables...")
-            later("Export this Table with Column Selection...")
+            Button("Export Tables...") { model.exportTables(ticking: item) }
+                .disabled(model.exportableItems.isEmpty)
+            Button("Export this Table with Column Selection...") { model.exportTable(item) }
+                .disabled(!(item.kind == .table || item.kind == .view))
         }
         Menu("Import") {
             later("From CSV...")

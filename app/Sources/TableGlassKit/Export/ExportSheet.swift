@@ -23,26 +23,7 @@ struct RowExportSheet: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 fields
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Format", selection: $model.options.format) {
-                        ForEach(model.formats, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .uiID("export.format", text: model.options.format.rawValue)
-                    switch model.options.format {
-                    case .csv: csvOptions
-                    case .json:
-                        Text("One array of objects, one object per row, with the field names as keys.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    case .sql:
-                        Text("One INSERT statement per row. A SQL export does not cover every feature of a database; use Backup for a full copy.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                }
+                ExportFormatView(options: $model.options, formats: model.formats)
                 .frame(width: 300)
             }
             if let problem = model.problem {
@@ -114,60 +95,6 @@ struct RowExportSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var csvOptions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            csvPopups
-            Toggle("Convert NULL to EMPTY", isOn: $model.options.nullAsEmpty).uiID("export.nullAsEmpty")
-            Toggle("Convert line break to space", isOn: $model.options.lineBreakToSpace).uiID("export.lineBreakToSpace")
-            Toggle("Put field names in the first row", isOn: $model.options.header).uiID("export.header")
-        }
-    }
-
-    private var csvPopups: some View {
-        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-            GridRow {
-                Text("Delimiter")
-                HStack {
-                    Picker("Delimiter", selection: $model.options.delimiter) {
-                        ForEach(ExportOptions.Delimiter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden()
-                    .uiID("export.delimiter", text: model.options.delimiter.rawValue)
-                    if model.options.delimiter == .custom {
-                        TextField("Delimiter", text: $model.options.customDelimiter)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 50)
-                            .uiID("export.customDelimiter")
-                    }
-                }
-            }
-            GridRow {
-                Text("Quote")
-                Picker("Quote", selection: $model.options.quote) {
-                    ForEach(ExportOptions.Quote.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .labelsHidden()
-                .uiID("export.quote", text: model.options.quote.rawValue)
-            }
-            GridRow {
-                Text("Line break")
-                Picker("Line break", selection: $model.options.lineBreak) {
-                    ForEach(ExportOptions.LineBreak.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .labelsHidden()
-                .uiID("export.lineBreak", text: model.options.lineBreak.rawValue)
-            }
-            GridRow {
-                Text("Decimal")
-                Picker("Decimal", selection: $model.options.decimal) {
-                    ForEach(ExportOptions.Decimal.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .labelsHidden()
-                .uiID("export.decimal", text: model.options.decimal.rawValue)
-            }
-        }
-    }
-
     private func export() {
         guard model.check() else { return }
         Task {
@@ -188,5 +115,88 @@ struct RowExportSheet: View {
             panel.allowedContentTypes = [type]
         }
         return await panel.begin() == .OK ? panel.url : nil
+    }
+}
+
+/// The format tabs and each format's options, as both export windows show them.
+struct ExportFormatView: View {
+    @Binding var options: ExportOptions
+    let formats: [ExportOptions.Format]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Format", selection: $options.format) {
+                ForEach(formats, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .uiID("export.format", text: options.format.rawValue)
+            switch options.format {
+            case .csv: csvOptions
+            case .json:
+                Text("One array of objects, one object per row, with the field names as keys.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .sql:
+                Text("One INSERT statement per row. A SQL export does not cover every feature of a database; use Backup for a full copy.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var csvOptions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            csvPopups
+            Toggle("Convert NULL to EMPTY", isOn: $options.nullAsEmpty).uiID("export.nullAsEmpty")
+            Toggle("Convert line break to space", isOn: $options.lineBreakToSpace).uiID("export.lineBreakToSpace")
+            Toggle("Put field names in the first row", isOn: $options.header).uiID("export.header")
+        }
+    }
+
+    private var csvPopups: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+            GridRow {
+                Text("Delimiter")
+                HStack {
+                    Picker("Delimiter", selection: $options.delimiter) {
+                        ForEach(ExportOptions.Delimiter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .uiID("export.delimiter", text: options.delimiter.rawValue)
+                    if options.delimiter == .custom {
+                        TextField("Delimiter", text: $options.customDelimiter)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 50)
+                            .uiID("export.customDelimiter")
+                    }
+                }
+            }
+            GridRow {
+                Text("Quote")
+                Picker("Quote", selection: $options.quote) {
+                    ForEach(ExportOptions.Quote.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden()
+                .uiID("export.quote", text: options.quote.rawValue)
+            }
+            GridRow {
+                Text("Line break")
+                Picker("Line break", selection: $options.lineBreak) {
+                    ForEach(ExportOptions.LineBreak.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden()
+                .uiID("export.lineBreak", text: options.lineBreak.rawValue)
+            }
+            GridRow {
+                Text("Decimal")
+                Picker("Decimal", selection: $options.decimal) {
+                    ForEach(ExportOptions.Decimal.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden()
+                .uiID("export.decimal", text: options.decimal.rawValue)
+            }
+        }
     }
 }

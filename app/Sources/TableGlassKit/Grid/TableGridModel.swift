@@ -768,6 +768,11 @@ public final class TableGridModel {
         return page.rows.map { row in indexes.map { Optional(row[$0]) } }
     }
 
+    /// A page of the whole table, unfiltered and in its own order, with its columns (the export of several tables).
+    func exportTablePage(offset: Int, limit: Int) async throws -> GridPage {
+        try await browser.fetchPage(table: table, schema: schema, filters: [], sorts: [], limit: limit, offset: offset)
+    }
+
     /// INSERT statements for these rows, written by the core in the connection's dialect.
     func insertStatements(columns names: [String], rows: [[GridValue?]]) throws -> [String] {
         let edits = rows.map { row in

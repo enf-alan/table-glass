@@ -274,6 +274,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
             return model.tabs.indices.contains(item.tag - 1)
+        case #selector(AppCommands.exportTables(_:)):
+            return !model.exportableItems.isEmpty
         case #selector(AppCommands.exportThisTable(_:)):
             return model.currentGrid.map { !$0.isQueryResult && !$0.columns.isEmpty } ?? false
         case #selector(AppCommands.addRow(_:)):
@@ -491,6 +493,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         }
         guard let window else { return await panel.begin() == .OK ? panel.url : nil }
         return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
+    }
+
+    /// File > Export > Export Tables... (⇧⌘E)
+    @objc func exportTables(_ sender: Any?) {
+        model.exportTables()
     }
 
     /// File > Export > Export this Table with Column Selection...
