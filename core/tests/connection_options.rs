@@ -1,9 +1,8 @@
 //! The less common settings of a connection: client certificates, direct TLS,
 //! system schemas, local files, Sentinel and the key of an SSH server.
 //!
-//! The certificate tests need servers that ask for one. They run when
-//! `TG_TEST_TLS_DIR` names a folder with ca.pem, client.pem and client.key, for
-//! PostgreSQL on 54329 and Valkey on 63799; without it they are skipped.
+//! The certificate tests need servers that ask for one, and the certificates in
+//! `TG_TEST_TLS_DIR`: `scripts/testdb/up.sh` makes both. Without them they are skipped.
 
 mod common;
 
@@ -14,7 +13,14 @@ use tableglass_core::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn tls_dir() -> Option<String> {
-    std::env::var("TG_TEST_TLS_DIR").ok()
+    std::env::var("TG_TEST_TLS_DIR")
+        .ok()
+        .filter(|dir| std::path::Path::new(dir).join("ca.pem").exists())
+}
+
+fn port(name: &str, otherwise: u16) -> Option<u16> {
+    let set = std::env::var(name).ok().and_then(|p| p.parse().ok());
+    Some(set.unwrap_or(otherwise))
 }
 
 fn with_certificate(mut config: ConnectionConfig, dir: &str) -> ConnectionConfig {
@@ -29,10 +35,10 @@ fn with_certificate(mut config: ConnectionConfig, dir: &str) -> ConnectionConfig
 #[tokio::test]
 async fn postgres_with_a_client_certificate() {
     let Some(dir) = tls_dir() else {
-        return skip("TG_TEST_TLS_DIR is not set");
+        return skip("no certificates in TG_TEST_TLS_DIR");
     };
     let mut plain = ConnectionConfig::new(Engine::Postgres);
-    plain.port = Some(54329);
+    plain.port = port("TG_TEST_POSTGRES_TLS_PORT", 54329);
     plain.user = "tableglass".into();
     let config = with_certificate(plain, &dir);
     assert!(
@@ -79,10 +85,10 @@ async fn postgres_with_a_client_certificate() {
 #[tokio::test]
 async fn valkey_with_a_client_certificate() {
     let Some(dir) = tls_dir() else {
-        return skip("TG_TEST_TLS_DIR is not set");
+        return skip("no certificates in TG_TEST_TLS_DIR");
     };
     let mut plain = ConnectionConfig::new(Engine::Valkey);
-    plain.port = Some(63799);
+    plain.port = port("TG_TEST_VALKEY_TLS_PORT", 63799);
     let config = with_certificate(plain, &dir);
     assert!(
         test_connection(config.clone())

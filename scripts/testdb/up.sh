@@ -3,7 +3,10 @@
 #
 #   scripts/testdb/up.sh              start everything and seed it
 #   scripts/testdb/up.sh postgres     only the named ones (postgres mysql mariadb
-#                                     redis valkey mongodb sqlite)
+#                                     redis valkey mongodb sqlite tls)
+#
+# "tls" makes throwaway certificates and starts a second PostgreSQL and Valkey
+# that let in only a client with a certificate; it needs openssl and MySQL up.
 #
 # Safe to run again: it reuses running containers and re-creates the seed data.
 # Needs podman (or docker: set CONTAINER=docker) and, for SQLite, the sqlite3 tool.
@@ -15,7 +18,7 @@ SEED="$HERE/seed"
 CONTAINER="${CONTAINER:-podman}"
 PREFIX="tableglass-test"
 
-ALL="postgres mysql mariadb redis valkey mongodb sqlite"
+ALL="postgres mysql mariadb redis valkey mongodb sqlite tls"
 WANTED="${*:-$ALL}"
 
 say() { printf '==> %s\n' "$*"; }
@@ -117,9 +120,57 @@ up_sqlite() {
     sqlite3 "$TG_TEST_SQLITE_PATH" < "$SEED/sqlite.sql"
 }
 
+# signed <name> <common name> <extensions>: a key and a certificate of our own authority.
+signed() {
+    printf '%s\n' "$3" > "$TG_TEST_TLS_DIR/$1.ext"
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$2" \
+        -keyout "$TG_TEST_TLS_DIR/$1.key" -out "$TG_TEST_TLS_DIR/$1.csr" 2>/dev/null
+    openssl x509 -req -in "$TG_TEST_TLS_DIR/$1.csr" -days 365 -extfile "$TG_TEST_TLS_DIR/$1.ext" \
+        -CA "$TG_TEST_TLS_DIR/ca.pem" -CAkey "$TG_TEST_TLS_DIR/ca.key" -CAcreateserial \
+        -out "$TG_TEST_TLS_DIR/$1.pem" 2>/dev/null
+}
+
+up_tls() {
+    say "PostgreSQL on 127.0.0.1:$TG_TEST_POSTGRES_TLS_PORT and Valkey on 127.0.0.1:$TG_TEST_VALKEY_TLS_PORT (client certificate)"
+    mkdir -p "$TG_TEST_TLS_DIR"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=TableGlass test authority" \
+        -keyout "$TG_TEST_TLS_DIR/ca.key" -out "$TG_TEST_TLS_DIR/ca.pem" 2>/dev/null
+    signed server localhost "$(printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth')"
+    # PostgreSQL takes the user's name from the certificate.
+    signed client "$TG_TEST_USER" "extendedKeyUsage=clientAuth"
+    cat "$TG_TEST_TLS_DIR/client.pem" "$TG_TEST_TLS_DIR/client.key" > "$TG_TEST_TLS_DIR/both.pem"
+    printf 'local all all trust\nhostssl all all all cert\n' > "$TG_TEST_TLS_DIR/pg_hba.conf"
+
+    # The certificates are new, so these two servers are too. They hold no data.
+    "$CONTAINER" rm -f "$PREFIX-postgres-tls" "$PREFIX-valkey-tls" >/dev/null 2>&1 || true
+    # The servers want to own their key, so they start from a copy.
+    local own='mkdir /tls && cp /certs/ca.pem /certs/server.pem /certs/server.key /certs/pg_hba.conf /tls'
+    start postgres-tls "$TG_TEST_POSTGRES_TLS_PORT" 5432 docker.io/library/postgres:18 \
+        -v "$TG_TEST_TLS_DIR:/certs:ro" --entrypoint sh \
+        -e POSTGRES_USER="$TG_TEST_USER" -e POSTGRES_PASSWORD="$TG_TEST_PASSWORD" -e POSTGRES_DB="$TG_TEST_DATABASE" \
+        -- -c "$own && chown -R postgres /tls && chmod 600 /tls/server.key && exec docker-entrypoint.sh postgres \
+            -c ssl=on -c ssl_ca_file=/tls/ca.pem -c ssl_cert_file=/tls/server.pem -c ssl_key_file=/tls/server.key -c hba_file=/tls/pg_hba.conf"
+    start valkey-tls "$TG_TEST_VALKEY_TLS_PORT" 6379 docker.io/valkey/valkey:8 \
+        -v "$TG_TEST_TLS_DIR:/certs:ro" --entrypoint sh \
+        -- -c "$own && chown -R valkey /tls && exec docker-entrypoint.sh valkey-server --port 0 --tls-port 6379 \
+            --tls-ca-cert-file /tls/ca.pem --tls-cert-file /tls/server.pem --tls-key-file /tls/server.key --tls-auth-clients yes"
+    # Over TCP: the first-run setup server does not listen on TCP.
+    wait_for "PostgreSQL with certificates" "$CONTAINER" exec "$PREFIX-postgres-tls" pg_isready -h 127.0.0.1
+    wait_for "Valkey with certificates" "$CONTAINER" exec "$PREFIX-valkey-tls" valkey-cli --tls \
+        --cacert /certs/ca.pem --cert /certs/client.pem --key /certs/client.key ping
+
+    # MySQL makes certificates of its own; one user gets in only with one.
+    local file
+    for file in ca.pem client-cert.pem client-key.pem; do
+        "$CONTAINER" exec "$PREFIX-mysql" cat "/var/lib/mysql/$file" > "$TG_TEST_TLS_DIR/mysql-$file"
+    done
+    "$CONTAINER" exec "$PREFIX-mysql" mysql -h 127.0.0.1 -uroot "-p$TG_TEST_PASSWORD" \
+        -e "CREATE USER IF NOT EXISTS 'tg_tmp_x509'@'%' IDENTIFIED BY 'tg-tmp' REQUIRE X509" 2>/dev/null
+}
+
 for target in $WANTED; do
     case "$target" in
-        postgres | mysql | mariadb | redis | valkey | mongodb | sqlite) "up_$target" ;;
+        postgres | mysql | mariadb | redis | valkey | mongodb | sqlite | tls) "up_$target" ;;
         *) echo "unknown database: $target (choose from: $ALL)" >&2; exit 2 ;;
     esac
 done

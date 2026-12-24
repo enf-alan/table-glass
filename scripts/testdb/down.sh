@@ -7,10 +7,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/env.sh"
 CONTAINER="${CONTAINER:-podman}"
 
-for name in postgres mysql mariadb redis valkey mongodb; do
+for name in postgres mysql mariadb redis valkey mongodb postgres-tls valkey-tls; do
     if "$CONTAINER" container exists "tableglass-test-$name" 2>/dev/null; then
         "$CONTAINER" rm -f "tableglass-test-$name" >/dev/null
         echo "removed tableglass-test-$name"
     fi
 done
 rm -f "$TG_TEST_SQLITE_PATH"
+rm -rf "$(dirname "$TG_TEST_SQLITE_PATH")/tls"
