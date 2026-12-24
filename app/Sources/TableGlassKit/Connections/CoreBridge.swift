@@ -709,16 +709,15 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
 
     func loadItems() async throws -> [SidebarSection] {
         let objects = try await translating { try await link.listObjects(schema: nil) }
-        let order: [(ObjectKind, String, SidebarItem.Kind)] = [
-            (.function, "Functions", .function), (.procedure, "Procedures", .function),
-            (.table, "Tables", .table), (.view, "Views", .view), (.materializedView, "Materialized Views", .view),
-        ]
-        return order.compactMap { kind, title, itemKind in
-            let items = objects.filter { $0.kind == kind }.map { object in
-                SidebarItem(name: object.name, kind: itemKind, group: title, schema: object.schema)
+        return SidebarLayout.sections(objects.map { object in
+            switch object.kind {
+            case .function: SidebarItem(name: object.name, kind: .function, group: "Functions", schema: object.schema)
+            case .procedure: SidebarItem(name: object.name, kind: .function, group: "Procedures", schema: object.schema)
+            case .view: SidebarItem(name: object.name, kind: .view, group: "Views", schema: object.schema)
+            case .materializedView: SidebarItem(name: object.name, kind: .view, group: "Materialized Views", schema: object.schema)
+            default: SidebarItem(name: object.name, kind: .table, group: "Tables", schema: object.schema)
             }
-            return items.isEmpty ? nil : SidebarSection(title: title, items: items)
-        }
+        })
     }
 
     func disconnect() async {
@@ -871,13 +870,9 @@ struct DocumentBackend: WorkspaceBackend {
             return items.isEmpty ? [] : [SidebarSection(title: "Databases", items: items)]
         }
         let collections = try await translating { try await link.listCollections(database: database) }
-        let views = collections.filter { $0.kind == .view }
-        let others = collections.filter { $0.kind != .view }
-        return [
-            ("Collections", others, SidebarItem.Kind.table), ("Views", views, SidebarItem.Kind.view),
-        ].compactMap { title, list, kind in
-            list.isEmpty ? nil : SidebarSection(title: title, items: list.map { SidebarItem(name: $0.name, kind: kind, group: title) })
-        }
+        // One list with no heading, collections and views together by name, as the reference app shows them.
+        let items = collections.map { SidebarItem(name: $0.name, kind: $0.kind == .view ? .view : .table, group: $0.kind == .view ? "Views" : "Collections") }
+        return items.isEmpty ? [] : [SidebarSection(title: "", items: SidebarLayout.sorted(items))]
     }
 
     func disconnect() async {

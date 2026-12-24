@@ -167,6 +167,8 @@ async fn databases_collections_and_views() {
             ("empty", CollectionKind::Collection),
             ("orders", CollectionKind::Collection),
             ("products", CollectionKind::Collection),
+            // Where the server keeps the definitions of views; listed as the reference app lists it.
+            ("system.views", CollectionKind::Collection),
         ]
     );
 

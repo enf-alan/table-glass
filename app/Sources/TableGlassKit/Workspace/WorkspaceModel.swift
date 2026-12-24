@@ -105,6 +105,23 @@ public struct SidebarItem: Identifiable, Equatable, Sendable {
     public var hasRows: Bool { kind == .table || kind == .view || kind == .key }
 }
 
+/// How the items of a SQL database are laid out in the list, as in the reference app: "Functions"
+/// (functions and procedures) above "Tables" (tables, views and materialized views), each by name without regard to case.
+/// An item keeps its own group ("Views", "Procedures", ...), which says what it is.
+public enum SidebarLayout {
+    public static func sorted(_ items: [SidebarItem]) -> [SidebarItem] {
+        items.sorted { ($0.name.lowercased(), $0.name) < ($1.name.lowercased(), $1.name) }
+    }
+
+    public static func sections(_ items: [SidebarItem]) -> [SidebarSection] {
+        let functions = sorted(items.filter { $0.kind == .function })
+        let tables = sorted(items.filter { $0.kind != .function })
+        return [("Functions", functions), ("Tables", tables)].compactMap { title, list in
+            list.isEmpty ? nil : SidebarSection(title: title, items: list)
+        }
+    }
+}
+
 public struct SidebarSection: Identifiable, Equatable, Sendable {
     public let title: String
     public var items: [SidebarItem]

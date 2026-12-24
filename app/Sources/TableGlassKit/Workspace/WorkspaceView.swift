@@ -309,6 +309,8 @@ struct WorkspaceSidebar: View {
             List(selection: $model.selectedItemID) {
                 ForEach(sections) { section in
                     // A plain row, not a section header: a pinned header draws a line under itself.
+                    // A list with no heading (MongoDB collections) has no such row.
+                    if !section.title.isEmpty {
                     Text(section.title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(style.secondary)
@@ -317,10 +319,11 @@ struct WorkspaceSidebar: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                         .listRowBackground(Color.clear)
+                    }
                     Group {
                         ForEach(section.items) { item in
                             let waiting = model.pendingAction(for: item)
-                            Label(item.name, systemImage: symbol(item.kind))
+                            Label(item.name, systemImage: symbol(item))
                                 // Red and struck through: deleted by Commit. Orange: emptied by Commit.
                                 .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
                                 .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
@@ -371,13 +374,19 @@ struct WorkspaceSidebar: View {
         }
     }
 
-    private func symbol(_ kind: SidebarItem.Kind) -> String {
-        switch kind {
-        case .table: "tablecells"
-        case .view: "eye"
-        case .function: "function"
-        case .key: "key"
-        case .database: "cylinder"
+    /// Views sit among the tables and procedures among the functions, so each kind has its own picture.
+    private func symbol(_ item: SidebarItem) -> String {
+        switch item.group {
+        case "Materialized Views": return "eye.square"
+        case "Procedures": return "curlybraces"
+        default: break
+        }
+        switch item.kind {
+        case .table: return "tablecells"
+        case .view: return "eye"
+        case .function: return "function"
+        case .key: return "key"
+        case .database: return "cylinder"
         }
     }
 
