@@ -278,6 +278,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.count > 1
         case #selector(AppCommands.openDatabase(_:)):
             return model.switchesDatabases
+        case #selector(AppCommands.runCurrentQuery(_:)) where model.showsAnything:
+            return true
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
             return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations
@@ -326,6 +328,43 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func newTab(_ sender: Any?) { model.newTab() }
     @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
+
+    /// The commands Open Anything offers: those that something in this window answers now.
+    private static let anythingCommands: [AnythingCommand] = [
+        AnythingCommand("Open a Connection...", "⇧⌘K", #selector(AppCommands.openConnection(_:))),
+        AnythingCommand("Open a Database...", "⌘K", #selector(AppCommands.openDatabase(_:))),
+        AnythingCommand("New SQL Query", "⌘E", #selector(AppCommands.newQueryTab(_:))),
+        AnythingCommand("Reload Workspace", "⌘R", #selector(AppCommands.reloadWorkspace(_:))),
+        AnythingCommand("Reconnect", "⇧⌘R", #selector(AppCommands.reconnect(_:))),
+        AnythingCommand("Disconnect", "", #selector(AppCommands.disconnect(_:))),
+        AnythingCommand("Edit Connection...", "", #selector(AppCommands.editConnection(_:))),
+        AnythingCommand("User Management", "", #selector(AppCommands.showUserManagement(_:))),
+        AnythingCommand("Process List", "", #selector(AppCommands.showProcessList(_:))),
+        AnythingCommand("Backup...", "", #selector(AppCommands.backupDatabase(_:))),
+        AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
+        AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),
+        AnythingCommand("Preferences…", "⌘,", #selector(AppCommands.showPreferences(_:))),
+    ]
+
+    @objc func openAnything(_ sender: Any?) {
+        if model.showsAnything {
+            model.closeAnything()
+            return
+        }
+        model.onCommand = { [weak self] action in
+            // After the panel is gone, so the command meets the window as it was.
+            DispatchQueue.main.async {
+                self?.window?.makeFirstResponder(nil)
+                NSApp.sendAction(action, to: nil, from: nil)
+            }
+        }
+        let commands = Self.anythingCommands.filter { command in
+            guard let target = NSApp.target(forAction: command.action, to: nil, from: nil) else { return false }
+            if target as AnyObject === self { return isAvailable(command.action) }
+            return true
+        }
+        model.openAnything(commands: commands)
+    }
     @objc func selectNextTab(_ sender: Any?) { model.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { model.selectPreviousTab() }
 
@@ -368,6 +407,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func runCurrentQuery(_ sender: Any?) {
+        // ⌘↩ in Open Anything opens the picked table in a tab of its own.
+        if model.showsAnything {
+            model.openAnythingSelection(inNewTab: true)
+            return
+        }
         guard let query = model.currentQuery else { return }
         Task { await query.run(.current) }
     }

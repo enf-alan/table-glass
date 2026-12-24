@@ -40,6 +40,17 @@ struct WorkspaceView: View {
         .foregroundStyle(style.foreground.color)
         .tint(style.accent.color)
         .frame(minWidth: 760, minHeight: 440)
+        .overlay(alignment: .top) {
+            if model.showsAnything {
+                ZStack(alignment: .top) {
+                    // A click beside the panel closes it.
+                    Color.black.opacity(0.001)
+                        .onTapGesture { model.closeAnything() }
+                    OpenAnythingView(model: model, style: style)
+                        .padding(.top, 60)
+                }
+            }
+        }
         .alert("The referenced row cannot be opened", isPresented: Binding(
             get: { model.followProblem != nil },
             set: { if !$0 { model.followProblem = nil } }

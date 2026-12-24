@@ -220,6 +220,16 @@ public final class WorkspaceModel {
         }
     }
 
+    // MARK: Open Anything (see OpenAnything.swift)
+
+    public var showsAnything = false
+    public var anythingQuery = ""
+    /// The line picked with the arrows; `nil` is the first line.
+    public var anythingSelection: String?
+    public var anythingCommands: [AnythingCommand] = []
+    /// Runs an app command picked in Open Anything.
+    @ObservationIgnored public var onCommand: ((Selector) -> Void)?
+
     // MARK: The database switcher (see DatabaseSwitcher.swift)
 
     /// The database this workspace moved to with the switcher; `nil` is the connection's own.
