@@ -167,7 +167,9 @@ struct PasscodeTests {
         var connection = SavedConnection(driver: .postgres)
         connection.safeMode = .safe1
         let model = WorkspaceModel(connection: connection, connector: nil)
-        let settings = AppSettings(defaults: UserDefaults(suiteName: "passcode.\(UUID().uuidString)")!)
+        let suite = "passcode.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: UserDefaults(suiteName: suite)!)
         settings.safeModeTouchID = on
         model.settings = settings
         model.passwordReader = { "secret" }
