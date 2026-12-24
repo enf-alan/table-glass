@@ -24,7 +24,7 @@ func walk(_ e: AXUIElement, _ depth: Int) {
     }
     print(parts.joined(separator: " ")); lines += 1
     var children = (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-    if role == "AXTable" { if children.count > 14 { print(String(repeating: " ", count: depth + 1) + "… \(children.count) children, first 14 shown"); children = Array(children.prefix(14)) } }
+    if role == "AXTable" { if children.count > 14, ProcessInfo.processInfo.environment["AXALL"] == nil { print(String(repeating: " ", count: depth + 1) + "… \(children.count) children, first 14 shown"); children = Array(children.prefix(14)) } }
     for child in children { walk(child, depth + 1) }
 }
 for w in (attr(root, kAXWindowsAttribute) as? [AXUIElement]) ?? [] where (attr(w, kAXTitleAttribute) as? String ?? "").hasPrefix(args[2]) { walk(w, 0) }

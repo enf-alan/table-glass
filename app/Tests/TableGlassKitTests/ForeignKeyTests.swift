@@ -72,7 +72,7 @@ struct ForeignKeyTests {
     func shown() async {
         let (model, _) = await loaded()
         #expect(model.referenceText(of: model.columns[0]) == "")
-        #expect(model.referenceText(of: model.columns[1]) == "customers(id)")
+        #expect(model.referenceText(of: model.columns[1]) == "public.customers(id)")
         #expect(!model.hasChanges)
         model.openForeignKey(for: model.columns[1])
         #expect(model.keyColumn == model.columns[1].id)

@@ -80,7 +80,10 @@ extension StructureModel {
         let names = [column.name.trimmingCharacters(in: .whitespaces), column.original?.name ?? ""]
         let position = key.columns.firstIndex { names.contains($0) } ?? 0
         let target = position < key.referencedColumns.count ? key.referencedColumns[position] : key.referencedColumns.joined(separator: ", ")
-        return "\(key.referencedTable)(\(target))"
+        // With the schema where the server has schemas ("public.customers(id)"), as the reference app writes it.
+        // MySQL and MariaDB (the engines with auto increment) name the database there, which the reference app leaves out.
+        let schema = self.schema == nil || hasAutoIncrement ? "" : key.referencedSchema.map { $0.isEmpty ? "" : $0 + "." } ?? ""
+        return "\(schema)\(key.referencedTable)(\(target))"
     }
 
     /// Whether the keys of this table can be changed: always while it is being made; not on a SQLite table that exists.

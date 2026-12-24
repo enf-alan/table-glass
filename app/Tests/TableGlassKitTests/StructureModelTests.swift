@@ -241,3 +241,21 @@ struct StructureModelTests {
         #expect(!view.isEditable)
     }
 }
+
+@Suite("PostgreSQL type names")
+struct PostgresTypeNameTests {
+    @Test("Long type names are shown as the server's short ones")
+    func short() {
+        let pairs = [
+            ("integer", "int4"), ("bigint", "int8"), ("smallint", "int2"), ("boolean", "bool"), ("real", "float4"),
+            ("double precision", "float8"), ("character varying(255)", "varchar(255)"), ("character varying", "varchar"),
+            ("character(2)", "bpchar(2)"), ("timestamp with time zone", "timestamptz"), ("timestamp without time zone", "timestamp"),
+            ("timestamp(3) with time zone", "timestamptz(3)"), ("time with time zone", "timetz"), ("time without time zone", "time"),
+            ("bit varying(8)", "varbit(8)"), ("integer[]", "_int4"), ("character varying(20)[]", "_varchar(20)"), ("numeric(12,2)", "numeric(12,2)"), ("text", "text"),
+            ("order_status", "order_status"), ("text[]", "_text"), ("bit(8)", "bit(8)"),
+        ]
+        for (long, short) in pairs {
+            #expect(PostgresTypeName.short(long) == short)
+        }
+    }
+}

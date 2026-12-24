@@ -80,7 +80,7 @@ public final class StructureModel {
         init(original: StructureIndex?, draft: StructureIndex) {
             self.original = original
             name = draft.name
-            columnsText = draft.columns.joined(separator: ", ")
+            columnsText = draft.columns.joined(separator: ",")
             isUnique = draft.isUnique
         }
 
@@ -108,7 +108,8 @@ public final class StructureModel {
     public let readOnlyReason: String?
     @ObservationIgnored private var backend: StructureEditing
 
-    public var section = Section.columns
+    /// Each of the two lists has its own search: changing the list empties the field.
+    public var section = Section.columns { didSet { if section != oldValue { search = "" } } }
     public private(set) var columns: [ColumnRow] = []
     public private(set) var indexes: [IndexRow] = []
     public internal(set) var foreignKeys: [ForeignKeyRow] = []
@@ -186,6 +187,10 @@ public final class StructureModel {
     public var isEditable: Bool { readOnlyReason == nil && !isFirstLoad && error == nil }
     public var dataTypes: [String] { backend.dataTypes }
     public var hasColumnComments: Bool { backend.hasColumnComments }
+    /// The columns of the primary key, with commas between them.
+    public var primaryKeyText: String {
+        columns.filter { $0.isPrimaryKey && !$0.isDeleted }.map(\.name).joined(separator: ",")
+    }
     public var hasAutoIncrement: Bool { backend.hasAutoIncrement }
     public var foreignKeyActions: [String] { backend.foreignKeyActions }
     var backendChangesForeignKeys: Bool { backend.changesForeignKeys }

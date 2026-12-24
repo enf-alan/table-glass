@@ -573,6 +573,40 @@ extension SQLBackend: TriggerEditing {
     }
 }
 
+/// PostgreSQL's own short names of its types, which the structure view shows as the reference app does:
+/// "integer" is "int4", "timestamp(3) with time zone" is "timestamptz(3)", "character varying(255)" is "varchar(255)".
+/// A size is kept where the reference app drops it ("bit(8)"), so that a copied column has the same width.
+/// The server reads both spellings.
+enum PostgresTypeName {
+    private static let names: [(long: String, short: String)] = [
+        ("timestamp with time zone", "timestamptz"), ("timestamp without time zone", "timestamp"),
+        ("time with time zone", "timetz"), ("time without time zone", "time"),
+        ("character varying", "varchar"), ("character", "bpchar"), ("double precision", "float8"),
+        ("bit varying", "varbit"), ("integer", "int4"), ("bigint", "int8"), ("smallint", "int2"),
+        ("boolean", "bool"), ("real", "float4"),
+    ]
+
+    static func short(_ type: String) -> String {
+        // An array is its item's name after an underscore: "integer[]" is "_int4".
+        var base = type
+        var isArray = false
+        while base.hasSuffix("[]") {
+            base.removeLast(2)
+            isArray = true
+        }
+        if isArray { return "_" + short(base) }
+        // "timestamp(3) with time zone": the precision sits in the middle of the long name.
+        var size = ""
+        if let open = base.firstIndex(of: "("), let close = base.firstIndex(of: ")"), open < close {
+            size = String(base[open...close])
+            base.removeSubrange(open...close)
+            base = base.replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespaces)
+        }
+        guard let name = names.first(where: { $0.long == base }) else { return type }
+        return name.short + size
+    }
+}
+
 extension SQLBackend: StructureEditing {
     func definition(table: String, schema: String?) async throws -> TableDefinition {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }
@@ -583,7 +617,7 @@ extension SQLBackend: StructureEditing {
         return TableDefinition(
             columns: structure.columns.map {
                 StructureColumn(
-                    name: $0.name, dataType: $0.dataType, isNullable: $0.nullable, defaultValue: $0.defaultValue, comment: $0.comment,
+                    name: $0.name, dataType: link.engine() == .postgres ? PostgresTypeName.short($0.dataType) : $0.dataType, isNullable: $0.nullable, defaultValue: $0.defaultValue, comment: $0.comment,
                     isPrimaryKey: $0.isPrimaryKey, isAutoIncrement: $0.isAutoIncrement, extra: $0.extra, reference: references[$0.name]
                 )
             },

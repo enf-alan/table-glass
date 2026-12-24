@@ -1,20 +1,28 @@
 import AppKit
 import SwiftUI
 
-/// The switch between the rows and the structure of a table, in the bar under both.
+/// The switch between the rows, the columns and the indexes of a table, in the bar under all three.
 struct TableModePicker: View {
     @Bindable var grid: TableGridModel
 
     var body: some View {
-        Picker("View", selection: $grid.showsStructure) {
-            Text("Data").tag(false)
-            Text("Structure").tag(true)
+        Picker("View", selection: Binding(
+            get: { !grid.showsStructure ? 0 : grid.structure?.section == .indexes ? 2 : 1 },
+            set: { choice in
+                if choice > 0 { grid.structure?.section = choice == 2 ? .indexes : .columns }
+                grid.showsStructure = choice > 0
+            }
+        )) {
+            Text("Data").tag(0)
+            Text("Structure").tag(1)
+            // A view has no indexes of its own.
+            if grid.structure?.readOnlyReason == nil { Text("Index").tag(2) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
         .disabled(grid.structure == nil)
-        .help("Show the rows (⌃⌘[) or the structure (⌃⌘]) of the table")
+        .help("Show the rows (⌃⌘[), the structure (⌃⌘]) or the indexes of the table")
     }
 }
 
@@ -59,20 +67,28 @@ struct StructureView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Text("Table name")
+            Text("Name")
                 .foregroundStyle(style.secondary)
             TextField("Table name", text: $model.tableName)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)
                 .disabled(!model.isEditable)
                 .uiID("structure.tableName")
-            Picker("Part", selection: $model.section) {
-                Text("Columns").tag(StructureModel.Section.columns)
-                Text("Index").tag(StructureModel.Section.indexes)
+            if model.section == .columns {
+                // The columns of the primary key, as the reference app shows them next to the name.
+                let key = model.primaryKeyText
+                Text("Primary")
+                    .foregroundStyle(style.secondary)
+                Text(key.isEmpty ? "None" : key)
+                    .foregroundStyle(key.isEmpty ? style.secondary : style.foreground.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 60, maxWidth: 260, minHeight: 20, alignment: .leading)
+                    .background(style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .help(key.isEmpty ? "This table has no primary key" : "The primary key: \(key)")
+                    .uiID("structure.primary", text: key)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             Spacer()
             TextField(model.section == .columns ? "Search for column..." : "Search for index...", text: $model.search)
                 .textFieldStyle(.roundedBorder)
@@ -171,20 +187,20 @@ struct StructureView: View {
 
     private var header: some View {
         HStack(spacing: 0) {
-            title("#", Width.number)
             switch model.section {
             case .columns:
+                title("#", Width.number)
                 title("column_name", Width.name)
                 title("data_type", Width.type)
                 title("is_nullable", Width.nullable)
                 title("column_default", Width.value)
-                title("key", Width.key)
+                if model.isNew { title("key", Width.key) } else if model.hasAutoIncrement { title("extra", Width.key) }
                 title("foreign_key", Width.foreign)
                 if model.hasColumnComments { title("comment", nil) } else { Spacer(minLength: 0) }
             case .indexes:
                 title("index_name", Width.name + 60)
-                title("is_unique", Width.nullable)
                 title("index_algorithm", 120)
+                title("is_unique", Width.nullable)
                 title("column_name", nil)
             }
         }
@@ -204,7 +220,18 @@ struct StructureView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 10) {
-            if let grid { TableModePicker(grid: grid) }
+            if let grid {
+                TableModePicker(grid: grid)
+            } else {
+                // A table that is still being made has no rows to show yet.
+                Picker("View", selection: $model.section) {
+                    Text("Structure").tag(StructureModel.Section.columns)
+                    Text("Index").tag(StructureModel.Section.indexes)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
             if model.isLoading, !model.isFirstLoad || model.isCommitting {
                 ProgressView().controlSize(.small)
             }
@@ -214,9 +241,9 @@ struct StructureView: View {
             .disabled(!model.isEditable)
             .help(model.readOnlyReason ?? (model.section == .columns ? "Add a column (⌘I)" : "Add an index (⌘I)"))
             .uiID("structure.add")
-            if let triggers = model.triggers, !model.isFirstLoad, model.error == nil {
+            if model.section == .columns, let triggers = model.triggers, !model.isFirstLoad, model.error == nil {
                 let title = triggers.triggers.isEmpty ? "Triggers" : "Triggers (\(triggers.triggers.count))"
-                Button(title) { model.showsTriggers = true }
+                Button("Triggers") { model.showsTriggers = true }
                     .help("See, add, change and delete the triggers of \(model.table)")
                     .uiID("structure.triggers", text: title)
             }
@@ -333,14 +360,23 @@ struct StructureView: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(width: Width.type, alignment: .leading)
-                Toggle("Nullable", isOn: $row.isNullable)
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    // The primary key is never NULL.
-                    .disabled(row.isPrimaryKey)
-                    .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
-                    .padding(.horizontal, 8)
-                    .frame(width: Width.nullable, alignment: .leading)
+                Menu {
+                    Button("YES") { row.isNullable = true }
+                    Button("NO") { row.isNullable = false }
+                } label: {
+                    Text(row.isNullable ? "YES" : "NO")
+                        .foregroundStyle(style.foreground.color)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                // The primary key is never NULL.
+                .disabled(row.isPrimaryKey)
+                .help("Whether the column may be empty (NULL)")
+                .accessibilityLabel("Nullable")
+                .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
+                .padding(.horizontal, 8)
+                .frame(width: Width.nullable, alignment: .leading)
                 field("No default", $row.defaultText, Width.value, "structure.default.\(index)")
                 if model.isNew {
                     // While the table is being made, the key is chosen here.
@@ -361,16 +397,17 @@ struct StructureView: View {
                     .uiID("structure.key.\(index)", text: keyText)
                     .padding(.horizontal, 8)
                     .frame(width: Width.key, alignment: .leading)
-                } else {
-                    Text(keyText)
+                } else if model.hasAutoIncrement {
+                    // "auto_increment", "on update CURRENT_TIMESTAMP": what the server says besides the type.
+                    Text(extraText)
                         .font(.callout)
                         .foregroundStyle(style.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(keyText)
+                        .help(extraText)
                         .padding(.horizontal, 8)
                         .frame(width: Width.key, alignment: .leading)
-                        .uiID("structure.key.\(index)", text: keyText)
+                        .uiID("structure.key.\(index)", text: extraText)
                 }
                 foreignKeyCell
                 if model.hasColumnComments {
@@ -439,6 +476,11 @@ struct StructureView: View {
             }
         }
 
+        private var extraText: String {
+            if let extra = row.original?.extra, !extra.isEmpty { return extra }
+            return row.isAutoIncrement ? "auto_increment" : ""
+        }
+
         private var keyText: String {
             var parts: [String] = []
             if row.isPrimaryKey { parts.append("PRIMARY") }
@@ -465,29 +507,33 @@ struct StructureView: View {
         var body: some View {
             let locked = !model.isEditable || row.isDeleted || row.isPrimary
             HStack(spacing: 0) {
-                Text("\(index + 1)")
-                    .font(.caption)
-                    .foregroundStyle(style.secondary)
-                    .monospacedDigit()
-                    .frame(width: Width.number - 16, alignment: .trailing)
-                    .padding(.horizontal, 8)
-                    .uiID("index.row.\(index)", text: row.state.rawValue)
                 TextField("Name", text: $row.name)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
                     .frame(width: Width.name + 60, alignment: .leading)
                     .uiID("index.name.\(index)")
-                Toggle("Unique", isOn: $row.isUnique)
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .uiID("index.unique.\(index)", text: row.isUnique ? "YES" : "NO")
-                    .padding(.horizontal, 8)
-                    .frame(width: Width.nullable, alignment: .leading)
-                Text(row.original?.method ?? "")
+                Text((row.original?.method ?? "").uppercased())
                     .font(.callout)
                     .foregroundStyle(style.secondary)
                     .padding(.horizontal, 8)
-                    .frame(width: 120, alignment: .leading)
+                    .frame(width: 120, height: 26, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .uiID("index.row.\(index)", text: row.state.rawValue)
+                Menu {
+                    Button("TRUE") { row.isUnique = true }
+                    Button("FALSE") { row.isUnique = false }
+                } label: {
+                    Text(row.isUnique ? "TRUE" : "FALSE")
+                        .foregroundStyle(style.foreground.color)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Whether the index allows each value once only")
+                .accessibilityLabel("Unique")
+                .uiID("index.unique.\(index)", text: row.isUnique ? "YES" : "NO")
+                .padding(.horizontal, 8)
+                .frame(width: Width.nullable, alignment: .leading)
                 TextField("Columns, with commas between them", text: $row.columnsText)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
