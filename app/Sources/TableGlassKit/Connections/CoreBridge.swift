@@ -684,10 +684,54 @@ extension DocumentBackend: DatabaseSwitching {
         try await translating { try await link.listDatabases() }.map { DatabaseEntry(name: $0.name, isCurrent: $0.name == database) }
     }
 
-    // MongoDB makes a database when its first collection is made.
-    var managesDatabases: Bool { false }
-    func createDatabase(named name: String) async throws {}
-    func dropDatabase(named name: String) async throws {}
+    var managesDatabases: Bool { true }
+
+    /// MongoDB keeps a database once it has a collection, so the first one is made with it.
+    static let firstCollection = "default"
+    var newDatabaseNote: String { "MongoDB keeps a database once it has a collection, so an empty collection \"\(Self.firstCollection)\" is made in it." }
+
+    func databaseStatement(creating: Bool, _ name: String) -> String {
+        "db.getSiblingDB(\(JSONValue.string(name).text))." + (creating ? "createCollection(\"\(Self.firstCollection)\")" : "dropDatabase()")
+    }
+
+    func createDatabase(named name: String) async throws {
+        if name.count > 63 || name.contains(where: { "/\\. \"$*<>:|?".contains($0) }) {
+            throw ConnectionFailure("\"\(name)\" cannot be the name of a database: at most 63 characters, without spaces, dots and / \\ \" $ * < > : | ?")
+        }
+        guard !(try await listDatabases().contains { $0.name.lowercased() == name.lowercased() }) else { throw ConnectionFailure("There is already a database \"\(name)\".") }
+        _ = try await CoreMongo(link: link, databaseName: name).command(JSONValue.object(["create": .string(Self.firstCollection)]).text, admin: false)
+    }
+
+    func dropDatabase(named name: String) async throws {
+        guard !["admin", "config", "local"].contains(name) else { throw ConnectionFailure("\"\(name)\" belongs to the server itself and is not dropped here.") }
+        _ = try await CoreMongo(link: link, databaseName: name).command(JSONValue.object(["dropDatabase": .number("1")]).text, admin: false)
+    }
+}
+
+extension DocumentBackend: StructureEditing {
+    func definition(table: String, schema: String?) async throws -> TableDefinition { try await structure.definition(table: table, schema: schema) }
+    func previewStructure(table: String, schema: String?, edits: [StructureEdit]) throws -> [String] {
+        try structure.previewStructure(table: table, schema: schema, edits: edits)
+    }
+    func applyStructure(table: String, schema: String?, edits: [StructureEdit]) async throws {
+        try await structure.applyStructure(table: table, schema: schema, edits: edits)
+    }
+    var dataTypes: [String] { structure.dataTypes }
+    var hasColumnComments: Bool { false }
+    var changesForeignKeys: Bool { false }
+    var changesChecks: Bool { false }
+    var defaultChoices: [String] { [] }
+    var columnsAreFields: Bool { true }
+    // With no database chosen there is no place for a collection.
+    var canCreateTables: Bool { !database.isEmpty }
+}
+
+extension DocumentBackend: ItemManaging {
+    func previewItemOperations(_ operations: [ItemOperationRequest]) throws -> [String] { try structure.previewItemOperations(operations) }
+    func applyItemOperations(_ operations: [ItemOperationRequest]) async throws { try await structure.applyItemOperations(operations) }
+    var itemOptions: ItemOptions { ItemOptions() }
+    func quotedName(of item: SidebarItem) -> String { structure.quotedName(of: item) }
+    func selectStatement(for item: SidebarItem) -> String { structure.selectStatement(for: item) }
 }
 
 extension SQLBackend: SchemaListing {
@@ -1259,12 +1303,15 @@ struct DocumentBackend: WorkspaceBackend {
     let database: String
     let rows: MongoBrowser
     let statements: MongoRunner
+    let structure: MongoStructure
 
     init(link: DocumentConnection, database: String) {
         self.link = link
         self.database = database
         let mongo = CoreMongo(link: link, databaseName: database)
-        rows = MongoBrowser(link: mongo)
+        let rows = MongoBrowser(link: mongo)
+        self.rows = rows
+        structure = MongoStructure(link: mongo) { rows.forget($0) }
         statements = MongoRunner(link: mongo)
     }
 

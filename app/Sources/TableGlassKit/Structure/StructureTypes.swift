@@ -122,6 +122,10 @@ public protocol StructureEditing: Sendable {
     var defaultChoices: [String] { get }
     /// Whether a default can come from a sequence (PostgreSQL).
     var hasSequences: Bool { get }
+    /// Whether the "columns" are the fields found in the documents (MongoDB): they have no type of their own to change.
+    var columnsAreFields: Bool { get }
+    /// Whether there is a database to make a table in.
+    var canCreateTables: Bool { get }
 }
 
 extension StructureEditing {
@@ -130,5 +134,7 @@ extension StructureEditing {
     public var changesChecks: Bool { true }
     public var defaultChoices: [String] { ["CURRENT_TIMESTAMP"] }
     public var hasSequences: Bool { false }
+    public var columnsAreFields: Bool { false }
+    public var canCreateTables: Bool { true }
     public var foreignKeyActions: [String] { ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"] }
 }

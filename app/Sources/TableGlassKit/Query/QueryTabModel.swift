@@ -390,11 +390,19 @@ public final class QueryTabModel {
     /// Whether the text is SQL: only then can it be laid out (Beautify), explained and completed.
     public var isSQL: Bool { (runner?.language ?? .sql) == .sql }
 
+    /// MongoDB: whether the text is command documents ("Mongo Command") and not the shell's JavaScript.
+    public var usesCommands = false { didSet { if usesCommands != oldValue { onSyntax?(usesCommands) } } }
+    @ObservationIgnored public var onSyntax: ((Bool) -> Void)?
+    /// `use name` of the shell.
+    @ObservationIgnored public var onUseDatabase: ((String) async -> Void)?
+    public var isMongo: Bool { runner?.language == .mongo }
+
     /// What an empty editor says.
     public var placeholder: String {
         switch runner?.language ?? .sql {
         case .sql: "Type SQL here. ⌘↩ runs the statement at the caret, ⇧⌘↩ runs all."
         case .redis: "Type commands here, one per line: GET user:1. ⌘↩ runs the line at the caret, ⇧⌘↩ runs all."
+        case .mongo where usesCommands: "Type command documents here: {find: \"orders\", limit: 10}. ⌘↩ runs the one at the caret, ⇧⌘↩ runs all."
         case .mongo: "Type statements here: db.orders.find({status: \"paid\"}).limit(10). ⌘↩ runs the one at the caret, ⇧⌘↩ runs all."
         }
     }
@@ -514,11 +522,17 @@ public final class QueryTabModel {
         let limit = rowLimit
         var failures = 0
         var stopped = false
+        var opened: String?
         for (position, sql) in statements.enumerated() {
             if cancelRequested { stopped = true; break }
             runningStatement = sql
             let watch = watchTime()
-            let outcome = await runner.run(sql: sql, maxRows: limit)
+            let outcome: QueryOutcome
+            if usesCommands, !sql.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                outcome = QueryOutcome(failure: "The syntax is Mongo Command: a document such as {ping: 1}. Choose Mongo Shell under the editor for db.orders.find().")
+            } else {
+                outcome = await runner.run(sql: sql, maxRows: limit)
+            }
             watch?.cancel()
             waitedSeconds = nil
             for result in outcome.results {
@@ -536,6 +550,12 @@ public final class QueryTabModel {
             } else {
                 onStatement?(sql, outcome.results.last.map { summary(of: $0) } ?? "Done")
             }
+            if let name = outcome.opensDatabase {
+                // The statements after it are for the other database, so they wait for the next run there.
+                stopped = position < statements.count - 1
+                opened = name
+                break
+            }
         }
         isRunning = false
         let elapsed = Date().timeIntervalSince(began) * 1000
@@ -549,6 +569,10 @@ public final class QueryTabModel {
             status = "\(only.summary) · \(Self.time(elapsed))"
         } else {
             status = "\(statements.count) statements · \(Self.time(elapsed))"
+        }
+        if let opened {
+            status = "Switched to \(opened)." + (stopped ? " Run the statements after it now: they were not sent." : "")
+            await onUseDatabase?(opened)
         }
     }
 

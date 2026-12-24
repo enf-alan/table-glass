@@ -220,6 +220,12 @@ public final class StructureModel {
     public var canChangeChecks: Bool { isNew || backend.changesChecks }
     public var defaultChoices: [String] { backend.defaultChoices }
     public var hasSequences: Bool { backend.hasSequences }
+    public var columnsAreFields: Bool { backend.columnsAreFields }
+    /// What a line of the first list is, and what the whole is, in the words of this database.
+    public var columnWord: String { columnsAreFields ? "field" : "column" }
+    public var tableWord: String { columnsAreFields ? "collection" : "table" }
+    /// A new collection has no documents yet, so it has no fields to add.
+    public var canAdd: Bool { isEditable && !(isNew && columnsAreFields && section == .columns) }
 
     public var visibleColumns: [ColumnRow] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -319,12 +325,12 @@ public final class StructureModel {
 
     /// Adds a line to the list on screen: a column or an index.
     public func add() {
-        guard isEditable else { return }
+        guard canAdd else { return }
         problem = nil
         search = ""
         switch section {
         case .columns:
-            columns.append(row(for: StructureColumn(name: freeName("new_column", among: columns.map(\.name)), dataType: dataTypes.first ?? ""), original: nil))
+            columns.append(row(for: StructureColumn(name: freeName("new_\(columnWord)", among: columns.map(\.name)), dataType: dataTypes.first ?? ""), original: nil))
         case .indexes:
             indexes.append(row(for: StructureIndex(name: freeName("\(isNew ? (newName.isEmpty ? "table" : newName) : table)_index", among: indexes.map(\.name)), columns: []), original: nil))
         }

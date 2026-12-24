@@ -20,6 +20,14 @@ public final class MongoBrowser: DocumentBrowsing, @unchecked Sendable {
 
     public var fieldsAreOpen: Bool { true }
 
+    /// The structure changed: fields that were renamed or deleted are not offered any more.
+    public func forget(_ table: String) {
+        locked {
+            ids[table] = nil
+            kinds[table] = nil
+        }
+    }
+
     public func jsonValue(of cell: GridValue, table: String, column: String) throws -> JSONValue {
         try MongoText.value(cell, as: locked { kinds[table]?[column] } ?? .unknown, field: column)
     }
@@ -116,6 +124,21 @@ public struct MongoRunner: QueryRunning {
                 result = QueryResult(columns: [GridColumn(name: "count", typeName: "")], rows: [[.number(String(count))]])
             case .command(let json, let admin):
                 result = try MongoText.result(ofReply: try await link.command(json, admin: admin))
+            case .commands(let all):
+                var changed = 0
+                for (index, json) in all.enumerated() {
+                    do {
+                        changed += try MongoText.result(ofReply: try await link.command(json, admin: false)).rowsAffected ?? 0
+                    } catch {
+                        // The server stops at the first that fails, too.
+                        throw ConnectionFailure("Entry \(index + 1) of \(all.count): \(error.localizedDescription)" + (index == 0 ? "" : " The \(index) before it \(index == 1 ? "was" : "were") made."))
+                    }
+                }
+                result = QueryResult(rowsAffected: changed)
+            case .output(let text):
+                result = QueryResult(columns: [GridColumn(name: "output", typeName: "")], rows: [[.text(text)]])
+            case .use(let name):
+                return QueryOutcome(results: [QueryResult(columns: [GridColumn(name: "output", typeName: "")], rows: [[.text("switched to db \(name)")]])], opensDatabase: name)
             case .collections:
                 result = QueryResult(columns: [GridColumn(name: "collection", typeName: "")], rows: try await link.collectionNames().map { [.text($0)] })
             case .databases:

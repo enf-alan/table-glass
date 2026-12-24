@@ -41,6 +41,12 @@ public protocol ItemManaging: Sendable {
     var itemOptions: ItemOptions { get }
     /// A name written the way this database quotes names.
     func quotedName(of item: SidebarItem) -> String
+    /// A statement that reads the first 100 rows.
+    func selectStatement(for item: SidebarItem) -> String
+}
+
+extension ItemManaging {
+    public func selectStatement(for item: SidebarItem) -> String { "SELECT * FROM \(quotedName(of: item)) LIMIT 100;" }
 }
 
 /// The window that asks before a table is deleted, emptied or copied.
@@ -194,7 +200,7 @@ extension WorkspaceModel {
         let text: String
         switch script {
         case .selectTop100:
-            text = items.filter(\.hasRows).map { "SELECT * FROM \(manager.quotedName(of: $0)) LIMIT 100;" }.joined(separator: "\n")
+            text = items.filter(\.hasRows).map(manager.selectStatement).joined(separator: "\n")
         case .drop:
             text = ((try? manager.previewItemOperations(items.map { ItemOperationRequest(item: $0, action: .delete(cascade: false, ignoreForeignKeys: false)) })) ?? []).joined(separator: "\n")
         case .truncate:
@@ -261,7 +267,7 @@ struct ItemDialogView: View {
                         .onSubmit { Task { await model.confirmItemDialog() } }
                         .uiID("itemDialog.name")
                 }
-                Toggle("Duplicate table content", isOn: $model.cloneWithRows)
+                Toggle(model.tableWord == "Table" ? "Duplicate table content" : "Duplicate the documents", isOn: $model.cloneWithRows)
                     .uiID("itemDialog.withRows")
             }
             if let problem = model.itemDialogProblem {
@@ -293,7 +299,7 @@ struct ItemDialogView: View {
         case .function: dialog.item.group == "Procedures" ? "procedure" : "function"
         case .sequence: "sequence"
         case .type: "type"
-        default: "table"
+        default: model.tableWord.lowercased()
         }
     }
 
@@ -307,21 +313,23 @@ struct ItemDialogView: View {
         return (shown + (dialog.items.count > 8 ? ["and \(dialog.items.count - 8) more"] : [])).joined(separator: "\n")
     }
 
+    private var word: String { model.tableWord.lowercased() }
+
     private var title: String {
         switch dialog.kind {
         case .delete where isSeveral: "Delete \(dialog.items.count) items?"
-        case .truncate where isSeveral: "Truncate \(dialog.items.count) tables?"
+        case .truncate where isSeveral: "Truncate \(dialog.items.count) \(word)s?"
         case .delete: "Delete the \(what) \"\(dialog.item.name)\"?"
-        case .truncate: "Truncate the table \"\(dialog.item.name)\"?"
-        case .clone: "Clone the table \"\(dialog.item.name)\""
+        case .truncate: "Truncate the \(word) \"\(dialog.item.name)\"?"
+        case .clone: "Clone the \(word) \"\(dialog.item.name)\""
         }
     }
 
     private var explanation: String {
         switch dialog.kind {
         case .delete: "\(isSeveral ? "They are" : "It is") marked in the list and deleted when you commit (⌘S). Discard (⇧⌘⌫) keeps \(isSeveral ? "them" : "it")."
-        case .truncate: "All \(isSeveral ? "their" : "its") rows are removed when you commit (⌘S). Discard (⇧⌘⌫) keeps them."
-        case .clone: "A new table with the same columns is made at once."
+        case .truncate: "All \(isSeveral ? "their" : "its") \(word == "table" ? "rows" : "documents") are removed when you commit (⌘S). Discard (⇧⌘⌫) keeps them."
+        case .clone: word == "table" ? "A new table with the same columns is made at once." : "A new collection with the same indexes is made at once."
         }
     }
 }

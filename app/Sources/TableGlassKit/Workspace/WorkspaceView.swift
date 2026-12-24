@@ -316,11 +316,11 @@ struct WorkspaceSidebar: View {
                         Image(systemName: "plus")
                     }
                     .buttonStyle(.borderless)
-                    .help("New Table")
-                    .accessibilityLabel("New Table")
+                    .help("New \(model.tableWord)")
+                    .accessibilityLabel("New \(model.tableWord)")
                     .uiID("sidebar.newTable")
                     Menu {
-                        Button("New Table") { model.newTable() }
+                        Button("New \(model.tableWord)") { model.newTable() }
                         ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
                             Button("New \(WorkspaceModel.newItemTitle(group))") { model.newItem(group: group) }
                         }
@@ -979,7 +979,7 @@ struct ItemMenu: View {
         }
         Divider()
         Menu("New") {
-            Button("Table") { model.newTable() }.disabled(!model.canCreateTable)
+            Button(model.tableWord) { model.newTable() }.disabled(!model.canCreateTable)
             ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
                 Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
             }

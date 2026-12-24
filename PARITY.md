@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1002 built, 65 partly, 114 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1011 built, 57 partly, 113 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -119,6 +119,10 @@ Compared so far:
 - 2026-12-24, Json and Tree views: a MongoDB collection and a Redis key tab can be shown as Json or as a tree, and changed
   there. Chosen here: + Row, Delete and the tree's Delete also work on Redis keys; the fields key, value, type and ttl of a
   Redis row are fixed; Structure and Index are not shown for Redis. How TablePlus does these on Redis is still to be compared.
+- 2026-12-24, MongoDB structure: a collection has Structure (its fields, read from the first 1,000 documents) and Index;
+  collections and databases are made, renamed, copied, emptied and dropped as tables are. Chosen here: the type of a field
+  that exists is shown and not changed; a new database gets an empty collection "default", because MongoDB keeps no empty
+  database; `use` ends the run it is in. How TablePlus words these screens is still to be compared.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1502,10 +1506,10 @@ The connection form is in CONN. The Json and Tree views are documented; the rest
 | MONGO-03 | Show documents in a grid, one column per top level field (how nested values and missing fields look ?) | Bottom bar "Data" ? | Mongo | open, built |
 | MONGO-04 | Switch a collection tab between the views Data, Json and Tree | Bottom bar: "Json" and "Tree" next to "Data" | Mongo | open, built |
 | MONGO-05 | Filter documents (which operators ?) | Filter bar ? | Mongo | open, built |
-| MONGO-06 | Create, rename and drop a collection (steps ?) | Item list ? | Mongo | open, partly: Collections are created renamed and dropped only by shell statements in the editor; the item list has no such commands for MongoDB |
-| MONGO-07 | Create and drop a database ? | ⌘K ? | Mongo | open, partly: db.dropDatabase() runs in the editor; the database picker cannot create or drop a MongoDB database |
-| MONGO-08 | List, create and drop indexes of a collection (which view ?) | Segment "Index" ? | Mongo | open, partly: Indexes are listed created and dropped only by shell statements (getIndexes createIndex dropIndex); there is no Index view for a collection |
-| MONGO-09 | Structure view of a collection ? | Segment "Structure" ? | Mongo | open, not built: A collection has no Structure view; the segment is disabled |
+| MONGO-06 | Create, rename and drop a collection (steps ?) | Item list ? | Mongo | open, built |
+| MONGO-07 | Create and drop a database ? | ⌘K ? | Mongo | open, built |
+| MONGO-08 | List, create and drop indexes of a collection (which view ?) | Segment "Index" ? | Mongo | open, built |
+| MONGO-09 | Structure view of a collection ? | Segment "Structure" ? | Mongo | open, built |
 | MONGO-10 | Tell the user to switch the dialect when the server is older than 4.2 | Error message at connect | Mongo | open, not built: There is no message about switching the dialect for a server older than 4.2 |
 
 ### Json and Tree views
@@ -1533,14 +1537,14 @@ The docs describe these two views for MongoDB and Redis together (and for two en
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| MONGO-25 | Choose the editor syntax: shell style JavaScript or a command document | Syntax menu under the editor: "Mongo Shell (Javascript)", "Mongo Command" | Mongo | open, partly: Both syntaxes are accepted (text starting with a brace is a command document) but there is no syntax menu under the editor |
+| MONGO-25 | Choose the editor syntax: shell style JavaScript or a command document | Syntax menu under the editor: "Mongo Shell (Javascript)", "Mongo Command" | Mongo | open, built |
 | MONGO-26 | Run a command document (input form and result layout ?) | Syntax "Mongo Command", then ⌘↩ | Mongo | open, built |
 | MONGO-27 | Suggest collection names and shell methods while typing | Type in the editor | Mongo | open, built |
 | MONGO-28 | Shell: read with find, findOne, aggregate, count, distinct, estimatedDocumentCount ? | Editor, shell syntax | Mongo | open, built |
-| MONGO-29 | Shell: cursor helpers sort, limit, skip, hint, pretty, explain ? | Editor, shell syntax | Mongo | open, partly: sort limit skip and pretty are handled; hint and explain are refused as not known |
-| MONGO-30 | Shell: write with updateOne, updateMany, replaceOne, deleteOne, deleteMany, bulkWrite ? | Editor, shell syntax | Mongo | open, partly: updateOne updateMany replaceOne deleteOne and deleteMany are handled; bulkWrite is not |
-| MONGO-31 | Shell: manage with createCollection, renameCollection, createIndexes, dropIndexes, dropDatabase, createUser, dropUser ? | Editor, shell syntax | Mongo | open, partly: createCollection renameCollection createIndex dropIndex and dropDatabase are handled; createIndexes dropIndexes createUser and dropUser are not |
-| MONGO-32 | Shell: helpers use, show, print, printjson, version ? | Editor, shell syntax | Mongo | open, partly: show and db.version() work; use is refused with a pointer to Command-K; print and printjson are not known |
+| MONGO-29 | Shell: cursor helpers sort, limit, skip, hint, pretty, explain ? | Editor, shell syntax | Mongo | open, built |
+| MONGO-30 | Shell: write with updateOne, updateMany, replaceOne, deleteOne, deleteMany, bulkWrite ? | Editor, shell syntax | Mongo | open, built |
+| MONGO-31 | Shell: manage with createCollection, renameCollection, createIndexes, dropIndexes, dropDatabase, createUser, dropUser ? | Editor, shell syntax | Mongo | open, built |
+| MONGO-32 | Shell: helpers use, show, print, printjson, version ? | Editor, shell syntax | Mongo | open, built |
 | MONGO-33 | Shell: value constructors ObjectId, ISODate, NumberLong, NumberInt, NumberDecimal, UUID, BinData, Timestamp ? | Editor, shell syntax | Mongo | open, built |
 | MONGO-34 | Show the result of a query in the result pane (grid, JSON, or both ?) | Result pane | Mongo | open, built |
 

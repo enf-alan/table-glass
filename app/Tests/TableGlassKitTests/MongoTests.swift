@@ -241,8 +241,8 @@ struct MongoTests {
         #expect(try request(#"db.a.renameCollection("b")"#) == .command(#"{"renameCollection": "shop.a", "to": "shop.b"}"#, admin: true))
         #expect(try command(#"db.createCollection("logs", {capped: true, size: 1000})"#) == #"{"create": "logs", "capped": true, "size": 1000}"#)
         for (text, words) in [
-            ("db.a.fly()", "is not known here"), ("db.a.find({x: )", "closing bracket"), ("use other", "⌘K"), ("select 1", "db.collection.method"),
-            ("db.a.updateOne({n: 1}, {x: 2})", "replaceOne"), ("db.a.replaceOne({n: 1}, {$set: {x: 2}})", "not operators"), ("db.a.find().explain()", "not known after find"),
+            ("db.a.fly()", "is not known here"), ("db.a.find({x: )", "closing bracket"), ("select 1", "db.collection.method"),
+            ("db.a.updateOne({n: 1}, {x: 2})", "replaceOne"), ("db.a.replaceOne({n: 1}, {$set: {x: 2}})", "not operators"),
             ("db.a", "method is missing"), ("db.a.deleteMany()", "takes a filter"), ("db.a.insertMany([])", "no document"), ("db.a.find(5)", "must be a document"),
             ("db.a.find().limit('x')", "takes a number"), ("show me", "collections or dbs"), ("db.a.aggregate({})", "list of stages"), ("db.fly()", "is not known here"),
             ("db.a.drop().x()", "cannot follow"),

@@ -42,8 +42,14 @@ public enum MongoRequest: Equatable, Sendable {
     case find(collection: String, filter: String?, projection: String?, sort: String?, skip: Int, limit: Int?)
     case count(collection: String, filter: String?)
     case command(String, admin: Bool)
+    /// Several commands of one statement, one after the other; what they changed is added up.
+    case commands([String])
     case collections
     case databases
+    /// `use name`: go on with another database.
+    case use(String)
+    /// print and printjson.
+    case output(String)
 }
 
 /// One change of the grid: the command that makes it, and how it reads in a shell.
@@ -454,7 +460,16 @@ public enum MongoText {
             default: throw ConnectionFailure("show takes collections or dbs.")
             }
         }
-        if words.first == "use" { throw ConnectionFailure("Switch to another database with ⌘K. A statement works on the database that is open.") }
+        if words.first == "use" {
+            let name = text.dropFirst(3).trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\"'"))
+            guard !name.isEmpty, !name.contains(where: \.isWhitespace) else { throw ConnectionFailure("use takes the name of a database.") }
+            return .use(name)
+        }
+        for printer in ["printjson", "print"] where text.hasPrefix(printer + "(") && text.hasSuffix(")") {
+            let values = try JSONValue.list(parsing: String(text.dropFirst(printer.count + 1).dropLast()))
+            return .output(values.map { printer == "printjson" ? $0.prettyText : $0.stringValue ?? $0.text }.joined(separator: " "))
+        }
+        if text == "version()" { return .command(#"{"buildInfo": 1}"#, admin: false) }
         guard text == "db" || text.hasPrefix("db.") || text.hasPrefix("db ") else {
             throw ConnectionFailure("A statement reads db.collection.method(...), show collections, or a command document such as {ping: 1}.")
         }
@@ -473,6 +488,20 @@ public enum MongoText {
             chain = chain.dropFirst()
         } else if !names.isEmpty {
             collection = names.joined(separator: ".")
+        }
+        // db.orders.explain().find(...) asks for the plan of what follows.
+        var verbosity: String?
+        func plan(_ call: Call) throws -> String {
+            switch try JSONValue.list(parsing: call.arguments ?? "").first {
+            case nil, .bool(false): return "queryPlanner"
+            case .bool(true): return "allPlansExecution"
+            case .string(let name) where ["queryPlanner", "executionStats", "allPlansExecution"].contains(name): return name
+            default: throw ConnectionFailure("explain takes \"queryPlanner\", \"executionStats\" or \"allPlansExecution\".")
+            }
+        }
+        if collection != nil, let first = chain.first, first.name == "explain" {
+            verbosity = try plan(first)
+            chain = chain.dropFirst()
         }
         guard let method = chain.first else { throw ConnectionFailure("A method is missing: \(text).find() for example.") }
         let arguments = try JSONValue.list(parsing: method.arguments ?? "")
@@ -493,12 +522,29 @@ public enum MongoText {
                 guard let name = argument(0)?.stringValue else { throw ConnectionFailure("createCollection takes a name in quotes.") }
                 return .command(JSONValue.object([JSONField("create", .string(name))] + (try object(argument(1), "The options").fields ?? [])).text, admin: false)
             case "dropDatabase": return .command(JSONValue.object(["dropDatabase": .number("1")]).text, admin: false)
+            case "createUser":
+                guard let user = argument(0)?["user"]?.stringValue else { throw ConnectionFailure("createUser takes {user: \"name\", pwd: \"...\", roles: [...]}.") }
+                let rest = (argument(0)?.fields ?? []).filter { $0.name != "user" }
+                let roles = rest.contains { $0.name == "roles" } ? [] : [JSONField("roles", .array([]))]
+                return .command(JSONValue.object([JSONField("createUser", .string(user))] + rest + roles).text, admin: false)
+            case "dropUser":
+                guard let user = argument(0)?.stringValue else { throw ConnectionFailure("dropUser takes the user's name in quotes.") }
+                return .command(JSONValue.object(["dropUser": .string(user)]).text, admin: false)
+            case "getUsers": return .command(JSONValue.object(["usersInfo": .number("1")]).text, admin: false)
+            case "getName": return .output(database)
             case "stats": return .command(JSONValue.object(["dbStats": .number("1")]).text, admin: false)
             case "version": return .command(JSONValue.object(["buildInfo": .number("1")]).text, admin: false)
             default: throw ConnectionFailure("db.\(method.name)() is not known here.")
             }
         }
         let name = JSONValue.string(collection)
+        func explained(_ command: JSONValue, _ verbosity: String) -> MongoRequest {
+            .command(JSONValue.object(["explain": command, "verbosity": .string(verbosity)]).text, admin: false)
+        }
+        if verbosity != nil, !["find", "aggregate", "count", "countDocuments", "distinct", "updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany", "update", "remove"].contains(method.name) {
+            throw ConnectionFailure("explain has no plan for \(method.name)().")
+        }
+        func made(_ command: JSONValue) -> MongoRequest { verbosity.map { explained(command, $0) } ?? .command(command.text, admin: false) }
         func filterText(_ value: JSONValue?) throws -> String? {
             guard let value else { return nil }
             let document = try object(value, "The filter")
@@ -510,6 +556,7 @@ public enum MongoText {
             var skip = 0
             var limit: Int? = method.name == "findOne" ? 1 : nil
             var counts = false
+            var hint: JSONValue?
             for call in rest {
                 let values = try JSONValue.list(parsing: call.arguments ?? "")
                 switch call.name {
@@ -521,23 +568,49 @@ public enum MongoText {
                     guard let number = values.first?.intValue, number >= 0 else { throw ConnectionFailure("skip takes a number.") }
                     skip = number
                 case "count", "countDocuments": counts = true
+                case "hint":
+                    guard let index = values.first else { throw ConnectionFailure("hint takes the name of an index or its fields.") }
+                    hint = index
+                case "explain": verbosity = try plan(call)
                 case "pretty", "toArray": break
                 default: throw ConnectionFailure(".\(call.name)() is not known after find().")
                 }
+            }
+            if counts, verbosity != nil || hint != nil {
+                var command = [JSONField("count", name), JSONField("query", try object(argument(0), "The filter"))]
+                if let hint { command.append(JSONField("hint", hint)) }
+                return made(.object(command))
+            }
+            if verbosity != nil || hint != nil {
+                var command = [JSONField("find", name), JSONField("filter", try object(argument(0), "The filter"))]
+                if let projection = argument(1) { command.append(JSONField("projection", try object(projection, "The projection"))) }
+                if let sort { command.append(JSONField("sort", try JSONValue(parsing: sort))) }
+                if skip > 0 { command.append(JSONField("skip", .number(String(skip)))) }
+                if let limit { command.append(JSONField("limit", .number(String(limit)))) }
+                if let hint { command.append(JSONField("hint", hint)) }
+                if verbosity == nil { command.append(JSONField("batchSize", batch["batchSize"] ?? .number("1000"))) }
+                return made(.object(command))
             }
             if counts { return .count(collection: collection, filter: try filterText(argument(0))) }
             return .find(collection: collection, filter: try filterText(argument(0)), projection: try filterText(argument(1)), sort: sort, skip: skip, limit: limit)
         case "countDocuments", "count", "estimatedDocumentCount":
             try noChain()
+            if verbosity != nil { return made(JSONValue.object(["count": name, "query": try object(argument(0), "The filter")])) }
             return .count(collection: collection, filter: try filterText(argument(0)))
         case "aggregate":
-            try noChain()
+            if rest.count == 1, let last = rest.first, last.name == "explain" {
+                verbosity = try plan(last)
+            } else if rest.contains(where: { !["pretty", "toArray"].contains($0.name) }) {
+                try noChain()
+            }
+            if argument(1)?["explain"] == .bool(true) { verbosity = verbosity ?? "queryPlanner" }
+            let options = try object(argument(1), "The options").fields?.filter { $0.name != "explain" && $0.name != "cursor" } ?? []
             guard case .array = argument(0) ?? .array([]) else { throw ConnectionFailure("aggregate takes a list of stages: [{$match: {...}}, {$group: {...}}].") }
-            return .command(JSONValue.object(["aggregate": name, "pipeline": argument(0) ?? .array([]), "cursor": batch]).text, admin: false)
+            return made(.object([JSONField("aggregate", name), JSONField("pipeline", argument(0) ?? .array([])), JSONField("cursor", verbosity == nil ? batch : .object([]))] + options))
         case "distinct":
             try noChain()
             guard let field = argument(0)?.stringValue else { throw ConnectionFailure("distinct takes a field name in quotes.") }
-            return .command(JSONValue.object(["distinct": name, "key": .string(field), "query": try object(argument(1), "The filter")]).text, admin: false)
+            return made(JSONValue.object(["distinct": name, "key": .string(field), "query": try object(argument(1), "The filter")]))
         case "insertOne", "insertMany", "insert":
             try noChain()
             let documents: [JSONValue]
@@ -561,24 +634,29 @@ public enum MongoText {
             let options = try object(argument(2), "The options")
             if method.name == "updateMany" || options["multi"] == .bool(true) { entry.append(JSONField("multi", .bool(true))) }
             if options["upsert"] == .bool(true) { entry.append(JSONField("upsert", .bool(true))) }
-            return .command(JSONValue.object(["update": name, "updates": .array([.object(entry)])]).text, admin: false)
+            return made(JSONValue.object(["update": name, "updates": .array([.object(entry)])]))
+        case "bulkWrite":
+            try noChain()
+            guard case .array(let items)? = argument(0), !items.isEmpty else { throw ConnectionFailure("bulkWrite takes a list: [{insertOne: {document: {...}}}, {deleteOne: {filter: {...}}}].") }
+            return .commands(try items.map { try bulkCommand($0, on: name) })
         case "deleteOne", "deleteMany", "remove":
             try noChain()
             guard let filter = argument(0) else { throw ConnectionFailure("\(method.name) takes a filter; {} for every document.") }
             let one = method.name == "deleteOne"
-            return .command(JSONValue.object(["delete": name, "deletes": .array([.object(["q": try object(filter, "The filter"), "limit": .number(one ? "1" : "0")])])]).text, admin: false)
+            return made(JSONValue.object(["delete": name, "deletes": .array([.object(["q": try object(filter, "The filter"), "limit": .number(one ? "1" : "0")])])]))
         case "drop":
             try noChain()
             return .command(JSONValue.object(["drop": name]).text, admin: false)
         case "createIndex":
             try noChain()
-            let keys = try object(argument(0), "The index keys")
-            guard let fields = keys.fields, !fields.isEmpty else { throw ConnectionFailure("createIndex takes the fields: createIndex({email: 1}).") }
-            let options = try object(argument(1), "The options").fields ?? []
-            let standard = fields.map { "\($0.name)_\($0.value.stringValue ?? $0.value.text)" }.joined(separator: "_")
-            var index = [JSONField("key", keys)]
-            if !options.contains(where: { $0.name == "name" }) { index.append(JSONField("name", .string(standard))) }
-            return .command(JSONValue.object(["createIndexes": name, "indexes": .array([.object(index + options)])]).text, admin: false)
+            return .command(JSONValue.object(["createIndexes": name, "indexes": .array([try indexDocument(argument(0), options: argument(1))])]).text, admin: false)
+        case "createIndexes":
+            try noChain()
+            guard case .array(let keys)? = argument(0), !keys.isEmpty else { throw ConnectionFailure("createIndexes takes a list of keys: createIndexes([{email: 1}, {name: 1}]).") }
+            return .command(JSONValue.object(["createIndexes": name, "indexes": .array(try keys.map { try indexDocument($0, options: argument(1)) })]).text, admin: false)
+        case "dropIndexes":
+            try noChain()
+            return .command(JSONValue.object(["dropIndexes": name, "index": argument(0) ?? .string("*")]).text, admin: false)
         case "dropIndex":
             try noChain()
             guard let index = argument(0) else { throw ConnectionFailure("dropIndex takes the name of the index.") }
@@ -595,6 +673,45 @@ public enum MongoText {
             return .command(JSONValue.object(["collStats": name]).text, admin: false)
         default:
             throw ConnectionFailure("\(method.name)() is not known here. Read with find, findOne, aggregate, countDocuments, distinct; write with insertOne, insertMany, updateOne, updateMany, replaceOne, deleteOne, deleteMany.")
+        }
+    }
+
+    private static func indexDocument(_ keys: JSONValue?, options: JSONValue?) throws -> JSONValue {
+        let keys = try object(keys, "The index keys")
+        guard let fields = keys.fields, !fields.isEmpty else { throw ConnectionFailure("createIndex takes the fields: createIndex({email: 1}).") }
+        let options = try object(options, "The options").fields ?? []
+        let standard = fields.map { "\($0.name)_\($0.value.stringValue ?? $0.value.text)" }.joined(separator: "_")
+        var index = [JSONField("key", keys)]
+        if !options.contains(where: { $0.name == "name" }) { index.append(JSONField("name", .string(standard))) }
+        return .object(index + options)
+    }
+
+    /// One entry of bulkWrite as the command that does it.
+    private static func bulkCommand(_ item: JSONValue, on name: JSONValue) throws -> String {
+        guard let field = item.fields?.first, item.fields?.count == 1 else { throw ConnectionFailure("Each entry of bulkWrite has one name: insertOne, updateOne, updateMany, replaceOne, deleteOne or deleteMany.") }
+        let value = try object(field.value, field.name)
+        func filter() throws -> JSONValue {
+            guard let filter = value["filter"] else { throw ConnectionFailure("\(field.name) in bulkWrite needs a filter; {} for every document.") }
+            return try object(filter, "The filter")
+        }
+        switch field.name {
+        case "insertOne":
+            guard let document = value["document"] else { throw ConnectionFailure("insertOne in bulkWrite reads {insertOne: {document: {...}}}.") }
+            return JSONValue.object(["insert": name, "documents": .array([try object(document, "The document")])]).text
+        case "updateOne", "updateMany", "replaceOne":
+            guard let change = value[field.name == "replaceOne" ? "replacement" : "update"] else {
+                throw ConnectionFailure("\(field.name) in bulkWrite needs \(field.name == "replaceOne" ? "a replacement" : "an update").")
+            }
+            if case .object = change, (change.fields?.contains { $0.name.hasPrefix("$") } ?? false) == (field.name == "replaceOne") {
+                throw ConnectionFailure(field.name == "replaceOne" ? "replaceOne takes the new document, not operators such as $set." : "\(field.name) takes operators such as {$set: {...}}.")
+            }
+            var entry = [JSONField("q", try filter()), JSONField("u", change)]
+            if field.name == "updateMany" { entry.append(JSONField("multi", .bool(true))) }
+            if value["upsert"] == .bool(true) { entry.append(JSONField("upsert", .bool(true))) }
+            return JSONValue.object(["update": name, "updates": .array([.object(entry)])]).text
+        case "deleteOne", "deleteMany":
+            return JSONValue.object(["delete": name, "deletes": .array([.object(["q": try filter(), "limit": .number(field.name == "deleteOne" ? "1" : "0")])])]).text
+        default: throw ConnectionFailure("\(field.name) is not known in bulkWrite.")
         }
     }
 
