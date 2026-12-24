@@ -470,6 +470,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.listsProcesses
         case #selector(AppCommands.showDiagram(_:)):
             return model.hasDiagram
+        case #selector(AppCommands.showMetricsBoard(_:)):
+            return model.link == .connected && model.backend?.runner != nil
         case #selector(AppCommands.searchInDatabase(_:)):
             return model.searchesDatabase
         case #selector(AppCommands.goBack(_:)):
@@ -554,6 +556,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
     @objc func showDiagram(_ sender: Any?) { model.openDiagram() }
+    @objc func showMetricsBoard(_ sender: Any?) { MetricsWindowController.show(from: model) }
     @objc func searchInDatabase(_ sender: Any?) { model.openDatabaseSearch() }
     @objc func newSQLViewer(_ sender: Any?) { SQLViewerWindows.choose(style: style) }
 
@@ -608,6 +611,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Open a Database...", "⌘K", #selector(AppCommands.openDatabase(_:))),
         AnythingCommand("Workspace Overview", "⇧⌘\\", #selector(AppCommands.showWorkspaces(_:))),
         AnythingCommand("Diagram", "", #selector(AppCommands.showDiagram(_:))),
+        AnythingCommand("Metrics Board", "", #selector(AppCommands.showMetricsBoard(_:))),
         AnythingCommand("New SQL Query", "⌘E", #selector(AppCommands.newQueryTab(_:))),
         AnythingCommand("Close All Tabs", "", #selector(AppCommands.closeAllTabs(_:))),
         AnythingCommand("Reload Workspace", "⌘R", #selector(AppCommands.reloadWorkspace(_:))),

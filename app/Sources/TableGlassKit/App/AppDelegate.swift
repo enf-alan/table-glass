@@ -293,12 +293,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else {
             makeWindow(for: model)
         }
+        prepareBoards(libraryFolder)
         model.checkHistory()
         for file in waitingFiles { model.openFile(file) }
         waitingFiles = []
         followConnections()
         welcomeWindow?.close()
         return nil
+    }
+
+    /// What the Metrics Board needs: the saved connections, and links of its own to them.
+    private func prepareBoards(_ folder: URL) {
+        guard MetricsWindowController.environment == nil else { return }
+        MetricsWindowController.appearance = appearanceStore
+        MetricsWindowController.store = MetricsStore(folder: folder.appendingPathComponent("boards", isDirectory: true))
+        MetricsWindowController.environment = MetricsEnvironment(
+            connections: { [weak self] in self?.welcomeModel.store.allConnections ?? [] },
+            open: { [weak self] connection, database in
+                let model = WorkspaceModel(connection: connection, connector: self?.connector)
+                let secrets = self?.secrets
+                model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
+                model.settings = AppSettings.shared
+                model.openedDatabase = database
+                model.otherWorkspaces = { self?.openModels ?? [] }
+                return model
+            },
+            show: { [weak self] in self?.bringForward($0) }
+        )
     }
 
     private func makeWindow(for model: WorkspaceModel) {

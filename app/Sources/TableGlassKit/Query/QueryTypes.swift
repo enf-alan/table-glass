@@ -92,6 +92,9 @@ public final class ResultRows: TableBrowsing, @unchecked Sendable {
         kept = rows
     }
 
+    /// The same query gave these rows now.
+    func replace(_ rows: [[GridValue]]) { lock.withLock { kept = rows } }
+
     public static let readOnlyReason = "This result cannot be changed here: only the rows of one table can, when the query reads its primary key too."
 
     public func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] { target?.info ?? [] }
