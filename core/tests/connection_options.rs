@@ -48,8 +48,11 @@ async fn postgres_with_a_client_certificate() {
             .starts_with("PostgreSQL ")
     );
 
+    check_late_cancel(connect_sql(config.clone()).await.unwrap(), 40).await;
+
     let mut direct = config.clone();
     direct.tls_direct = true;
+    check_late_cancel(connect_sql(direct.clone()).await.unwrap(), 40).await;
     assert!(
         test_connection(direct)
             .await

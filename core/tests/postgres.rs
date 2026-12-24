@@ -335,6 +335,12 @@ async fn cancel_a_slow_query() {
 }
 
 #[tokio::test]
+async fn a_late_cancel_does_not_stop_the_next_query() {
+    let Some(f) = ready().await else { return };
+    check_late_cancel(f.connect().await, 300).await;
+}
+
+#[tokio::test]
 async fn several_statements() {
     let Some(f) = ready().await else { return };
     check_multiple_statements(&f).await;

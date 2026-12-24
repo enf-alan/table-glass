@@ -848,6 +848,29 @@ pub async fn check_cancel(f: &Flavor) {
     assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
 }
 
+/// Stop works on this PostgreSQL connection, and one that comes when the query has just ended
+/// does not stop the next one.
+#[allow(dead_code)]
+pub async fn check_late_cancel(conn: Arc<SqlConnection>, rounds: usize) {
+    let runner = Arc::clone(&conn);
+    let slow = tokio::spawn(async move {
+        runner
+            .run_query("SELECT pg_sleep(20)".to_string(), None)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    conn.cancel().await.unwrap();
+    assert!(slow.await.unwrap().failure.is_some_and(|f| f.cancelled));
+    // Well under the limit after which a server that never hangs up is left alone.
+    assert!(started.elapsed() < Duration::from_secs(5));
+    for round in 0..rounds {
+        conn.cancel().await.unwrap();
+        let run = conn.run_query("SELECT 1".to_string(), None).await;
+        assert!(run.failure.is_none(), "round {round}: {:?}", run.failure);
+    }
+}
+
 pub async fn check_multiple_statements(f: &Flavor) {
     let conn = f.connect().await;
     let table = sqlgen_quote(f, "tg_multi");

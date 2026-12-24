@@ -10,12 +10,14 @@ use async_trait::async_trait;
 use bytes::BytesMut;
 use futures_util::{StreamExt, pin_mut};
 use postgres_native_tls::MakeTlsConnector;
+use tokio::sync::Mutex;
 use tokio_postgres::error::{DbError, SqlState};
 use tokio_postgres::types::{Format, IsNull, Kind, ToSql, Type, to_sql_checked};
 use tokio_postgres::{CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::config::{ConnectionConfig, TlsMode};
 use crate::error::{CoreError, Result};
+use crate::pg_cancel::Place;
 use crate::split::split_statements;
 use crate::sql::SqlDriver;
 use crate::sql::run::{Collector, affected_result, rows_result};
@@ -31,6 +33,9 @@ pub(crate) struct PostgresDriver {
     system_schemas: bool,
     client: Client,
     cancel: CancelToken,
+    place: Place,
+    /// Held while a cancel is on its way; the next statement waits for it.
+    cancelling: Mutex<()>,
     tls: Option<MakeTlsConnector>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -206,6 +211,8 @@ impl PostgresDriver {
 
         Ok(PostgresDriver {
             cancel: client.cancel_token(),
+            place: Place::of(config),
+            cancelling: Mutex::new(()),
             client,
             tls,
             task,
@@ -213,8 +220,14 @@ impl PostgresDriver {
         })
     }
 
+    /// Waits until a cancel that is on its way has arrived, so it cannot stop what comes next.
+    async fn settled(&self) {
+        drop(self.cancelling.lock().await);
+    }
+
     /// Runs a statement with bound parameters whose result columns are all text.
     async fn query_text(&self, statement: &Statement) -> Result<Vec<Vec<Option<String>>>> {
+        self.settled().await;
         let params = text_params(statement);
         let stream = self
             .client
@@ -242,9 +255,8 @@ impl PostgresDriver {
 
     /// The column types of a statement, without running it.
     async fn describe(&self, sql: &str) -> Option<Vec<Type>> {
-        // A cancel that was sent while nothing ran can reach the server late and stop this
-        // question instead; asked once more, it is answered. Without the types every value
-        // would be shown as text.
+        // Stop can be pressed during this question; asked once more, it is answered. Without the
+        // types every value would be shown as text.
         let statement = match self.client.prepare(sql).await {
             Ok(statement) => statement,
             Err(e) if e.code() == Some(&SqlState::QUERY_CANCELED) => {
@@ -844,6 +856,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn run(&self, sql: &str, max_rows: Option<u64>) -> QueryRun {
+        self.settled().await;
         let mut out = Collector::new();
         for (index, statement) in split_statements(sql).iter().enumerate() {
             out.start_statement();
@@ -855,6 +868,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn page(&self, request: &PageRequest) -> Result<ResultSet> {
+        self.settled().await;
         let table = quote_table(Dialect::Postgres, &request.table);
         let described = self
             .client
@@ -921,6 +935,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn apply(&self, statements: &[Statement], commit: bool) -> Result<Vec<u64>> {
+        self.settled().await;
         self.client.batch_execute("BEGIN").await.map_err(map_err)?;
         let mut affected = Vec::with_capacity(statements.len());
         let mut outcome = Ok(());
@@ -955,11 +970,8 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn cancel(&self) -> Result<()> {
-        let result = match &self.tls {
-            Some(tls) => self.cancel.cancel_query(tls.clone()).await,
-            None => self.cancel.cancel_query(NoTls).await,
-        };
-        result.map_err(|e| CoreError::database(format!("Could not cancel the query: {e}")))
+        let _on_its_way = self.cancelling.lock().await;
+        crate::pg_cancel::cancel(&self.cancel, &self.place, self.tls.as_ref()).await
     }
 
     async fn close(&self) {

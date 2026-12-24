@@ -19,6 +19,7 @@ mod error;
 mod keyvalue;
 mod mongo;
 mod mysql;
+mod pg_cancel;
 mod pg_objects;
 mod postgres;
 mod split;
