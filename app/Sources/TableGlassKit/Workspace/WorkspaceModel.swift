@@ -1248,6 +1248,7 @@ public final class WorkspaceModel {
     public func disconnect() async {
         attempt += 1
         MetricsWindowController.workspaceClosed(self)
+        AgentDesk.shared?.workspaceClosed(self)
         schemaLoad?.cancel()
         schemas = []
         otherSchemas = [:]

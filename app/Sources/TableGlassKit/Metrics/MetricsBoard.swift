@@ -298,7 +298,10 @@ public enum BoardQuery {
         guard language == .sql else { return SafeGate.isReadOnly(statement, language: language) }
         let text = statement as NSString
         // Words outside quotes and comments. "replace(" is a function that reads.
-        let words = SQLScanner.tokens(in: statement, backslashEscapes: backslashEscapes)
+        let tokens = SQLScanner.tokens(in: statement, backslashEscapes: backslashEscapes)
+        // MySQL and MariaDB run what is in "/*! ... */" and "/*M! ... */".
+        if tokens.contains(where: { $0.kind == .comment && ["/*!", "/*M!"].contains(where: text.substring(with: $0.range).hasPrefix) }) { return false }
+        let words = tokens
             .filter { $0.kind != .comment && $0.kind != .string && $0.kind != .quotedName }
             .map { token in
                 let next = NSMaxRange(token.range)

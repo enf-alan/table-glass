@@ -218,11 +218,31 @@ public final class MetricsBoardModel {
         other.showsGrid = now.showsGrid
         other.showsLinks = now.showsLinks
         to.append(now)
+        put(other, for: now)
+    }
+
+    /// Shows another version of the board, and runs what is different in it.
+    private func put(_ other: MetricsBoard, for now: MetricsBoard) {
         store.save(other)
         draft = nil
         if let selected, other[selected] == nil { self.selected = nil } else { draft = selected.flatMap { other[$0] } }
-        for object in other.objects where now[object.id].map({ Self.runsAnew($0, object) }) ?? true { restart(object.id) }
+        for object in other.objects {
+            guard let old = now[object.id] else { restart(object.id); continue }
+            // What it is given by others is different too.
+            let gets = { (board: MetricsBoard) in Set(board.links.filter { $0.to == object.id }.map(\.from)) }
+            if Self.runsAnew(old, object) || gets(now) != gets(other) { restart(object.id) } else if old != object { redraw(object.id) }
+        }
         for object in now.objects where other[object.id] == nil { drop(object.id) }
+    }
+
+    /// The changes of an AI agent, as one step of undo.
+    func replace(_ new: MetricsBoard) {
+        keepDraft()
+        guard let old = board, !old.isLocked, new != old else { return }
+        undoes.append(old)
+        if undoes.count > 100 { undoes.removeFirst() }
+        redoes = []
+        put(new, for: old)
     }
 
     /// Settings of the view, which are no edits: they work on a locked board, and undo leaves them.
@@ -569,6 +589,9 @@ public final class MetricsBoardModel {
         }
     }
 
+    /// Set while an AI agent runs an item: asks the user in its name.
+    @TaskLocal static var agentGate: (@MainActor @Sendable (WorkspaceModel, [String]) async throws -> Bool)?
+
     /// The rows of the last statement; `nil` when Safe Mode's question was answered with no.
     private func result(of object: BoardObject, asked: Bool, limit: Int?) async throws -> QueryResult? {
         let source = try await source(for: object.id)
@@ -589,6 +612,8 @@ public final class MetricsBoardModel {
                 if SafeGate.asks(workspace.connection.safeMode, for: statements, language: language) {
                     throw BoardWaits(reason: "The Safe Mode of this connection (\(workspace.connection.safeMode.label)) asks before this query. Click Refresh to run it.")
                 }
+            } else if let gate = Self.agentGate {
+                guard try await gate(workspace, statements) else { return nil }
             } else if await !workspace.confirmSending(statements) {
                 return nil
             }

@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.appearance = appearanceStore.mode.appearance
         startLock()
         startTasks()
+        startAgents()
         if !startedForTasks, !lock.isLocked { showWelcomeWindow(); reopenWorkspaces() }
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
@@ -194,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         for model in openModels { model.keepAllTexts() }
+        mcp?.close()
         // Before they were opened again there is nothing new to remember.
         if hasReopened { OpenWorkspaces.keep(workspaces.map { $0.workspaces.all.map { ($0.connection.id, $0.openedDatabase) } }) }
     }
@@ -371,15 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         MetricsWindowController.store = MetricsStore(folder: folder.appendingPathComponent("boards", isDirectory: true))
         MetricsWindowController.environment = MetricsEnvironment(
             connections: { [weak self] in self?.welcomeModel.store.allConnections ?? [] },
-            open: { [weak self] connection, database in
-                let model = WorkspaceModel(connection: connection, connector: self?.connector)
-                let secrets = self?.secrets
-                model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
-                model.settings = AppSettings.shared
-                model.openedDatabase = database
-                model.otherWorkspaces = { self?.openModels ?? [] }
-                return model
-            },
+            open: { [weak self] in self?.hiddenLink($0, $1) ?? WorkspaceModel(connection: $0) },
             show: { [weak self] in self?.bringForward($0) }
         )
     }
@@ -726,6 +720,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    // MARK: AI agents
+
+    private var desk: AgentDesk?
+    private var mcp: MCPCenter?
+    private var activityWindow: ActivityWindowController?
+
+    /// A link to a database of its own, without a window.
+    private func hiddenLink(_ connection: SavedConnection, _ database: String?) -> WorkspaceModel {
+        let model = WorkspaceModel(connection: connection, connector: connector)
+        model.passwordReader = { [weak self] in self?.storedPassword(connection) }
+        model.settings = AppSettings.shared
+        model.openedDatabase = database
+        model.otherWorkspaces = { [weak self] in self?.openModels ?? [] }
+        return model
+    }
+
+    private func startAgents() {
+        let store = welcomeModel.store
+        var environment = AgentEnvironment(
+            connections: { store.allConnections },
+            workspaces: { [weak self] in self?.openModels ?? [] },
+            open: { [weak self] connection, database, newWindow in
+                guard let self else { return "" }
+                let host = newWindow ? nil : workspaces.first { $0.window?.isMainWindow == true } ?? workspaces.last
+                return await openWorkspace(connection, database: database, in: host)
+            },
+            close: { [weak self] in self?.closeForAgent($0) },
+            link: { [weak self] in self?.hiddenLink($0, $1) ?? WorkspaceModel(connection: $0) },
+            show: { [weak self] model in
+                self?.bringForward(model)
+                #if DEBUG
+                if DebugDriver.keepsWindowsHidden { return }
+                #endif
+                NSApp.activate()
+            }
+        )
+        environment.groups = { id in
+            var groups: [(id: UUID, name: String)] = [], at = store.parent(of: id)
+            while let group = at, groups.count < 50 {
+                groups.insert((group, store.group(group)?.name ?? ""), at: 0)
+                at = store.parent(of: group)
+            }
+            return groups
+        }
+        environment.isLocked = { [weak self] in self?.lock.isLocked ?? true }
+        let desk = AgentDesk(environment: environment)
+        self.desk = desk
+        // Always on this Mac: tokens and the log belong to it, not to a synced folder.
+        let folder = DataFolders().standard(.others).appendingPathComponent("mcp", isDirectory: true)
+        let secrets: NamedSecrets = UserDefaults.standard.bool(forKey: "secrets.memory") ? MemoryNamedSecrets() : KeychainNamedSecrets()
+        let center = MCPCenter(desk: desk, folder: folder, secrets: secrets)
+        mcp = center
+        // An app started for its tasks quits again; the server is for one that stays.
+        if !startedForTasks { center.start() }
+        prepareBoards(DataFolders.running[.others] ?? QueryLibrary.standardFolder())
+    }
+
+    private func closeForAgent(_ model: WorkspaceModel) {
+        guard let window = workspaces.first(where: { $0.workspaces.contains(model) }) else { return }
+        if window.workspaces.remove(model) { Task { await model.disconnect() } } else { window.window?.close() }
+    }
+
+    @objc func showMCPServer(_ sender: Any?) {
+        showPreferences(sender)
+        settingsWindow?.model.search = ""
+        settingsWindow?.model.pane = .mcp
+    }
+
+    @objc func showMCPActivity(_ sender: Any?) {
+        guard let mcp else { return }
+        let controller = activityWindow ?? ActivityWindowController(center: mcp)
+        activityWindow = controller
+        show(controller.window)
+    }
+
     @objc func backupDatabase(_ sender: Any?) { showBackup(.backup) }
     @objc func restoreDatabase(_ sender: Any?) { showBackup(.restore) }
 
@@ -739,6 +808,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(appearanceStore: appearanceStore, lock: lock)
             settingsWindow?.model.connections = welcomeModel
+            if let mcp {
+                let pane = MCPPaneModel(center: mcp)
+                pane.showActivity = { [weak self] in self?.showMCPActivity(nil) }
+                settingsWindow?.model.mcp = pane
+            }
         }
         show(settingsWindow?.window)
     }
