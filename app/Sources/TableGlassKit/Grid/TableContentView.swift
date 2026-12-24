@@ -36,7 +36,7 @@ struct TableContentView: View {
         } else {
             ZStack(alignment: .top) {
                 TableGridView(
-                    model: model, style: style, revision: model.revision, editRevision: model.editRevision, sorts: model.sorts,
+                    model: model, style: style, revision: model.revision, editRevision: model.editRevision, columnRequestRevision: model.columnRequestRevision, sorts: model.sorts,
                     run: { action in Task { await action(model) } },
                     copy: { text in
                         NSPasteboard.general.clearContents()
@@ -133,6 +133,26 @@ struct TableContentView: View {
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .uiID("grid.pending", text: "\(model.changeCount)")
+            }
+            Menu {
+                Button("Columns to Show...") { model.showsColumnChooser = true }
+                Button("Jump to Column...") { model.showsColumnJump = true }
+                Divider()
+                Button("Expand columns to fit the content") { model.fitColumnsToContent() }
+                Button("Reset column positions") { model.resetColumnPositions() }
+            } label: {
+                Label("Columns", systemImage: "rectangle.split.3x1")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(model.columns.isEmpty)
+            .help("Choose the columns to show, or jump to one")
+            .uiID("grid.columns")
+            .popover(isPresented: $model.showsColumnChooser, arrowEdge: .top) {
+                ColumnListPopover(model: model, style: style, jumps: false)
+            }
+            .popover(isPresented: $model.showsColumnJump, arrowEdge: .top) {
+                ColumnListPopover(model: model, style: style, jumps: true)
             }
             Spacer()
             if !model.hiddenColumns.isEmpty {
@@ -254,5 +274,102 @@ struct TableContentView: View {
 
     private func go() {
         Task { await model.applyPageSettings() }
+    }
+}
+
+/// The Columns button's two lists: tick the columns to show, or pick one to scroll to.
+struct ColumnListPopover: View {
+    @Bindable var model: TableGridModel
+    let style: AppStyle
+    let jumps: Bool
+    @FocusState private var searching: Bool
+
+    private var matches: [GridColumn] {
+        let query = model.columnSearch.trimmingCharacters(in: .whitespaces).lowercased()
+        return query.isEmpty ? model.columns : model.columns.filter { $0.name.lowercased().contains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(jumps ? "Jump to Column" : "Columns to Show")
+                .font(.headline)
+            TextField("Search for column...", text: $model.columnSearch)
+                .textFieldStyle(.roundedBorder)
+                .focused($searching)
+                .onSubmit {
+                    // Return goes to the first match.
+                    if jumps, let first = matches.first { model.jump(to: first.name) }
+                }
+                .uiID("columns.search")
+            if matches.isEmpty {
+                Text("No column has \"\(model.columnSearch)\" in its name.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+                    .uiID("columns.none")
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(matches, id: \.name) { column in
+                            if jumps {
+                                Button { model.jump(to: column.name) } label: {
+                                    HStack {
+                                        Text(column.name)
+                                        Spacer()
+                                        Text(column.typeName).foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.vertical, 2)
+                                .uiID("columns.jump.\(column.name)")
+                            } else {
+                                // The whole line is the tick box, so a click anywhere on it counts.
+                                let shown = !model.hiddenColumns.contains(column.name)
+                                Button { model.setColumn(column.name, visible: !shown) } label: {
+                                    HStack {
+                                        Image(systemName: shown ? "checkmark.square.fill" : "square")
+                                            .foregroundStyle(shown ? style.accent.color : .secondary)
+                                        Text(column.name)
+                                        Spacer()
+                                        Text(column.typeName).foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.vertical, 2)
+                                // The last visible column cannot be unticked.
+                                .disabled(model.visibleColumns.count == 1 && shown)
+                                .accessibilityLabel(column.name)
+                                .accessibilityValue(shown ? "shown" : "hidden")
+                                .uiID("columns.show.\(column.name)")
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 260)
+            }
+            if !jumps {
+                HStack {
+                    Text("\(model.visibleColumns.count) of \(model.columns.count) shown")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .uiID("columns.count", text: "\(model.visibleColumns.count) of \(model.columns.count)")
+                    Spacer()
+                    Button("Show All") { model.showAllColumns() }
+                        .disabled(model.hiddenColumns.isEmpty)
+                        .uiID("columns.all")
+                    Button("Done") { model.showsColumnChooser = false }
+                        .keyboardShortcut(.defaultAction)
+                        .uiID("columns.done")
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 300)
+        .onAppear {
+            model.columnSearch = ""
+            searching = true
+        }
     }
 }

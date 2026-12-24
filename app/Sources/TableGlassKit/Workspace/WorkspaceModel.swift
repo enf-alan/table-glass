@@ -187,10 +187,30 @@ public final class WorkspaceModel {
                 guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
                 self.tabs[index].hasPendingChanges = pending
             }
+            grid.onFollow = { [weak self] reference, value in
+                self?.openReference(reference, value: value, from: item)
+            }
             grids[tab] = grid
         } else {
             grids[tab] = nil
         }
+    }
+
+    /// Why a foreign key could not be followed; shown as an alert.
+    public var followProblem: String?
+
+    /// Opens the table a foreign key points at, in a new tab, filtered to the referenced row.
+    public func openReference(_ reference: GridReference, value: GridValue, from source: SidebarItem) {
+        let candidates = sections.flatMap(\.items).filter { $0.hasRows && $0.name == reference.table }
+        // Same schema as the key says; without one, the schema of the table the key is in.
+        guard let target = candidates.first(where: { $0.schema == (reference.schema ?? source.schema) }) ?? candidates.first else {
+            followProblem = "The table \"\(reference.table)\" is not in the list of this database."
+            return
+        }
+        newTab(.item(name: target.name))
+        guard let tab = selectedTabID else { return }
+        attachGrid(to: tab, target)
+        grids[tab]?.presetFilter(column: reference.column, value: value)
     }
 
     /// Forgets the grids of tabs that are gone or no longer show an item.

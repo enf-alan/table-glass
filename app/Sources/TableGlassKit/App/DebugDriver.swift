@@ -209,6 +209,14 @@ final class DebugDriver: NSObject {
             }
             table.scrollRowToVisible(row)
             table.scrollColumnToVisible(column)
+            if command["follow"] as? Bool == true {
+                // The arrow of a foreign key cell.
+                guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: true) as? GridCellView,
+                      let follow = cell.follow, !follow.isHidden
+                else { throw Failure(description: "that cell has no foreign key arrow") }
+                follow.performClick(nil)
+                return "followed the foreign key"
+            }
             let rect = table.frameOfCell(atColumn: column, row: row)
             if !path.isEmpty {
                 pendingMenuPath = path

@@ -40,6 +40,14 @@ struct WorkspaceView: View {
         .foregroundStyle(style.foreground.color)
         .tint(style.accent.color)
         .frame(minWidth: 760, minHeight: 440)
+        .alert("The referenced row cannot be opened", isPresented: Binding(
+            get: { model.followProblem != nil },
+            set: { if !$0 { model.followProblem = nil } }
+        )) {
+            Button("OK", role: .cancel) { model.followProblem = nil }
+        } message: {
+            Text(model.followProblem ?? "")
+        }
         .alert("Close this tab and lose its changes?", isPresented: Binding(
             get: { model.closeToConfirm != nil },
             set: { if !$0 { model.closeToConfirm = nil } }

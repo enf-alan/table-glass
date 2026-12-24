@@ -78,6 +78,8 @@ for pair in sys.argv[1:]:
     key, value = pair.split("=", 1)
     if key in ("index", "count", "row", "column"):
         out[key] = int(value)
+    elif key == "follow":
+        out[key] = True
     elif key in ("modifiers", "path"):
         out[key] = json.loads(value)
     else:
@@ -123,6 +125,9 @@ case "$OP" in
         [ $# -ge 2 ] || usage; R="$1"; C="$2"; shift 2
         if [ "${1:-}" = menu ]; then
             shift; send "$(json op=cell row="$R" column="$C" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)"
+        elif [ "${1:-}" = follow ]; then
+            # cell <row> <column> follow                click the arrow of a foreign key cell
+            send "$(json op=cell row="$R" column="$C" follow=yes)"
         else
             send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
         fi
