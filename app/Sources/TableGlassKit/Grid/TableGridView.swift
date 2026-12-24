@@ -249,6 +249,8 @@ struct TableGridView: NSViewRepresentable {
                 add("Remove sort") { self.parent.run { await $0.removeSort(name) } }
             }
             menu.addItem(.separator())
+            add("Filter with column") { self.model.startFilter(on: name) }
+            menu.addItem(.separator())
             if model.visibleColumns.count > 1 {
                 add("Hide this column") { self.model.hideColumn(name) }
             }

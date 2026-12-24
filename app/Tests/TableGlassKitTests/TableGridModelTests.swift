@@ -8,17 +8,22 @@ private final class FakeTable: TableBrowsing, @unchecked Sendable {
     var total: Int
     var failure: String?
     private(set) var requests: [(sorts: [GridSort], limit: Int, offset: Int)] = []
+    private(set) var filters: [[GridFilter]] = []
+    /// A condition the fake server refuses.
+    var refused: String?
     private(set) var counts = 0
 
     init(total: Int) {
         self.total = total
     }
 
-    func fetchPage(table: String, schema: String?, sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
         requests.append((sorts, limit, offset))
+        self.filters.append(filters)
         if let failure { throw ConnectionFailure(failure) }
+        if let refused, filters.contains(GridFilter(.rawSQL(refused))) { throw ConnectionFailure("syntax error") }
         let descending = sorts.first?.descending ?? false
-        let ids = (0..<total).map { descending ? total - $0 : $0 + 1 }
+        let ids = (0..<matching(filters)).map { descending ? total - $0 : $0 + 1 }
         let rows = ids.dropFirst(offset).prefix(limit).map { id -> [GridValue] in
             [.number(String(id)), .text("row \(id)"), id % 2 == 0 ? .null : .text("")]
         }
@@ -28,9 +33,16 @@ private final class FakeTable: TableBrowsing, @unchecked Sendable {
         )
     }
 
-    func countRows(table: String, schema: String?) async throws -> Int {
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
         counts += 1
-        return total
+        return matching(filters)
+    }
+
+    /// With a filter the first rows match: as many as the first value of the first condition says, else 2.
+    private func matching(_ filters: [GridFilter]) -> Int {
+        guard let first = filters.first else { return total }
+        if case .compare(_, _, let values) = first.condition, let count = values.first.flatMap(Int.init) { return min(count, total) }
+        return min(2, total)
     }
 }
 
@@ -221,6 +233,178 @@ struct TableGridModelTests {
         #expect(model.countText == "Rows 1–7 of 7")
         #expect(model.selectedRows.isEmpty)
         #expect(table.counts == 2)
+    }
+}
+
+@MainActor
+@Suite("Data grid: filter bar")
+struct TableGridFilterTests {
+    private func grid(_ total: Int = 1000) async -> (TableGridModel, FakeTable) {
+        let table = FakeTable(total: total)
+        let model = TableGridModel(table: "orders", schema: nil, browser: table)
+        await model.load()
+        return (model, table)
+    }
+
+    @Test("Opening the bar gives one line on the first column; closing keeps the lines")
+    func toggle() async {
+        let (model, _) = await grid()
+        model.toggleFilterBar()
+        #expect(model.showsFilterBar)
+        #expect(model.filterLines.map(\.column) == ["id"])
+        #expect(model.filterLines[0].op == .equal)
+        model.filterLines[0].value = "7"
+        model.toggleFilterBar()
+        #expect(!model.showsFilterBar)
+        model.toggleFilterBar()
+        #expect(model.filterLines.map(\.value) == ["7"])
+    }
+
+    @Test("Apply on a line filters by that line alone, from the first page, and counts again")
+    func applyOne() async {
+        let (model, table) = await grid()
+        await model.nextPage()
+        model.toggleFilterBar()
+        model.filterLines[0].value = "5"
+        let id = model.filterLines[0].id
+        await model.applyFilter(id)
+        #expect(table.filters.last == [GridFilter(.compare(column: "id", .equal, values: ["5"]))])
+        #expect(model.offset == 0)
+        #expect(model.countText == "Rows 1–5 of 5")
+        #expect(model.isApplied(model.filterLines[0]))
+        model.filterLines[0].value = "6"
+        #expect(!model.isApplied(model.filterLines[0]))
+    }
+
+    @Test("Apply All joins the checked lines and skips the others")
+    func applyAll() async {
+        let (model, table) = await grid()
+        model.toggleFilterBar()
+        model.filterLines[0].value = "9"
+        model.addFilterLine(after: model.filterLines[0].id)
+        #expect(model.filterLines.map(\.value) == ["9", "9"])
+        model.filterLines[1].column = "label"
+        model.filterLines[1].op = .contains
+        model.filterLines[1].value = "row"
+        model.addFilterLine(after: model.filterLines[1].id)
+        model.filterLines[2].isOn = false
+        await model.applyAllFilters()
+        #expect(table.filters.last == [
+            GridFilter(.compare(column: "id", .equal, values: ["9"])),
+            GridFilter(.compare(column: "label", .contains, values: ["row"])),
+        ])
+        #expect(model.isApplied(model.filterLines[0]))
+        #expect(model.isApplied(model.filterLines[1]))
+        #expect(!model.isApplied(model.filterLines[2]))
+        model.filterLines[0].isOn = false
+        model.filterLines[1].isOn = false
+        await model.applyAllFilters()
+        #expect(model.filterProblem == "No filter line is checked.")
+        #expect(model.appliedFilters.count == 2)
+    }
+
+    @Test("Each operator takes its values from the line")
+    func lineConditions() throws {
+        var line = TableGridModel.FilterLine(column: "amount")
+        line.op = .isNull
+        line.value = "ignored"
+        #expect(try line.filter() == GridFilter(.compare(column: "amount", .isNull, values: [])))
+        line.op = .inList
+        line.value = " 1, 2 ,,3 "
+        #expect(try line.filter() == GridFilter(.compare(column: "amount", .inList, values: ["1", "2", "3"])))
+        line.value = " , "
+        #expect(throws: TableGridModel.FilterProblem("IN on amount needs a list of values, separated by commas.")) { try line.filter() }
+        line.op = .between
+        line.value = "1"
+        #expect(throws: TableGridModel.FilterProblem("BETWEEN on amount needs two values.")) { try line.filter() }
+        line.secondValue = "9"
+        #expect(try line.filter() == GridFilter(.compare(column: "amount", .between, values: ["1", "9"])))
+        line.op = .equal
+        line.value = ""
+        #expect(try line.filter() == GridFilter(.compare(column: "amount", .equal, values: [""])))
+        var raw = TableGridModel.FilterLine(column: nil)
+        #expect(throws: TableGridModel.FilterProblem("Type the condition for the Raw SQL line.")) { try raw.filter() }
+        raw.value = "  amount > 1 "
+        #expect(try raw.filter() == GridFilter(.rawSQL("amount > 1")))
+    }
+
+    @Test("A line that cannot be used is reported and nothing is read")
+    func wrongLine() async {
+        let (model, table) = await grid()
+        model.toggleFilterBar()
+        model.filterLines[0].op = .between
+        let asked = table.requests.count
+        await model.applyFilter(model.filterLines[0].id)
+        #expect(model.filterProblem == "BETWEEN on id needs two values.")
+        #expect(table.requests.count == asked)
+        #expect(model.appliedFilters.isEmpty)
+    }
+
+    @Test("A condition the server refuses is reported in the bar; the rows and the old filter stay")
+    func refused() async {
+        let (model, table) = await grid()
+        table.refused = "amount >"
+        model.toggleFilterBar()
+        model.filterLines[0].value = "4"
+        await model.applyFilter(model.filterLines[0].id)
+        model.addFilterLine(after: model.filterLines[0].id)
+        model.filterLines[1].column = nil
+        model.filterLines[1].value = "amount >"
+        await model.applyFilter(model.filterLines[1].id)
+        #expect(model.filterProblem == "syntax error")
+        #expect(model.error == nil)
+        #expect(model.rows.count == 4)
+        #expect(model.appliedFilters == [GridFilter(.compare(column: "id", .equal, values: ["4"]))])
+        #expect(model.isApplied(model.filterLines[0]))
+    }
+
+    @Test("Clear shows the whole table again and keeps the lines")
+    func clear() async {
+        let (model, _) = await grid()
+        model.toggleFilterBar()
+        model.filterLines[0].value = "3"
+        await model.applyAllFilters()
+        #expect(model.countText == "Rows 1–3 of 3")
+        await model.clearFilters()
+        #expect(model.appliedFilters.isEmpty)
+        #expect(model.countText == "Rows 1–300 of 1,000")
+        #expect(model.filterLines.count == 1)
+        #expect(!model.isApplied(model.filterLines[0]))
+    }
+
+    @Test("Removing an applied line reads the table without it; removing the last line closes the bar")
+    func remove() async {
+        let (model, _) = await grid()
+        model.toggleFilterBar()
+        model.filterLines[0].value = "3"
+        await model.applyAllFilters()
+        await model.removeFilterLine(model.filterLines[0].id)
+        #expect(model.filterLines.isEmpty)
+        #expect(!model.showsFilterBar)
+        #expect(model.appliedFilters.isEmpty)
+        #expect(model.countText == "Rows 1–300 of 1,000")
+    }
+
+    @Test("Filter with column reuses an empty first line, else adds a line")
+    func startOnColumn() async {
+        let (model, _) = await grid()
+        model.startFilter(on: "label")
+        #expect(model.showsFilterBar)
+        #expect(model.filterLines.map(\.column) == ["label"])
+        #expect(model.focusedLineID == model.filterLines[0].id)
+        model.filterLines[0].value = "x"
+        model.startFilter(on: "note")
+        #expect(model.filterLines.map(\.column) == ["label", "note"])
+    }
+
+    @Test("A filter that matches nothing says so")
+    func noMatch() async {
+        let (model, _) = await grid()
+        model.toggleFilterBar()
+        model.filterLines[0].value = "0"
+        await model.applyAllFilters()
+        #expect(model.rows.isEmpty)
+        #expect(model.countText == "No rows match the filter")
     }
 }
 

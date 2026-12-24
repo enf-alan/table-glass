@@ -25,6 +25,20 @@ public final class TableGridModel {
     public private(set) var revision = 0
 
     public var selectedRows = IndexSet()
+
+    // The filter bar.
+    public var showsFilterBar = false
+    public var filterLines: [FilterLine] = []
+    /// The conditions the rows on screen were read with.
+    public private(set) var appliedFilters: [GridFilter] = []
+    /// The lines those conditions came from; their button reads "Applied".
+    public private(set) var appliedLineIDs: Set<UUID> = []
+    /// Those lines as they were when applied, to tell when one was changed since.
+    @ObservationIgnored private var appliedLines: [UUID: FilterLine] = [:]
+    /// Why the filter could not be applied.
+    public private(set) var filterProblem: String?
+    /// The line whose value field should take the keyboard.
+    public var focusedLineID: UUID?
     public private(set) var hiddenColumns: Set<String> = []
 
     // The page settings popover.
@@ -57,7 +71,7 @@ public final class TableGridModel {
         isLoading = true
         error = nil
         do {
-            let page = try await browser.fetchPage(table: table, schema: schema, sorts: sorts, limit: limit, offset: offset)
+            let page = try await browser.fetchPage(table: table, schema: schema, filters: appliedFilters, sorts: sorts, limit: limit, offset: offset)
             guard mine == attempt else { return }
             columns = page.columns
             rows = page.rows
@@ -67,7 +81,7 @@ public final class TableGridModel {
             isLoading = false
             isFirstLoad = false
             if total == nil || countIsStale {
-                let count = try? await browser.countRows(table: table, schema: schema)
+                let count = try? await browser.countRows(table: table, schema: schema, filters: appliedFilters)
                 guard mine == attempt else { return }
                 total = count
                 countIsStale = false
@@ -140,8 +154,10 @@ public final class TableGridModel {
         if error != nil, columns.isEmpty { return "" }
         let all = total.map { Self.grouped($0) }
         guard !rows.isEmpty else {
-            if let total, total > 0 { return "No rows on this page · \(Self.grouped(total)) in the table" }
-            return "No rows"
+            if let total, total > 0 {
+                return "No rows on this page · \(Self.grouped(total)) \(appliedFilters.isEmpty ? "in the table" : "match the filter")"
+            }
+            return appliedFilters.isEmpty ? "No rows" : "No rows match the filter"
         }
         let range = "\(Self.grouped(offset + 1))–\(Self.grouped(offset + rows.count))"
         return all.map { "Rows \(range) of \($0)" } ?? "Rows \(range) · counting…"
@@ -153,6 +169,160 @@ public final class TableGridModel {
         formatter.groupingSeparator = ","
         formatter.usesGroupingSeparator = true
         return formatter.string(from: NSNumber(value: number)) ?? String(number)
+    }
+
+    // MARK: Filters
+
+    /// One line of the filter bar.
+    public struct FilterLine: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        /// Lines that are not checked are left out by "Apply All".
+        public var isOn = true
+        /// The column's name; `nil` for a condition written by hand ("Raw SQL").
+        public var column: String?
+        public var op: GridFilterOperator = .equal
+        public var value = ""
+        /// The upper end of BETWEEN.
+        public var secondValue = ""
+
+        public init(id: UUID = UUID(), column: String?) {
+            self.id = id
+            self.column = column
+        }
+
+        /// The condition of this line, or why it cannot be used.
+        public func filter() throws -> GridFilter {
+            guard let column else {
+                let sql = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !sql.isEmpty else { throw FilterProblem("Type the condition for the Raw SQL line.") }
+                return GridFilter(.rawSQL(sql))
+            }
+            switch op {
+            case .isNull, .isNotNull:
+                return GridFilter(.compare(column: column, op, values: []))
+            case .between, .notBetween:
+                guard !value.isEmpty, !secondValue.isEmpty else {
+                    throw FilterProblem("\(op.rawValue) on \(column) needs two values.")
+                }
+                return GridFilter(.compare(column: column, op, values: [value, secondValue]))
+            case .inList, .notInList:
+                let items = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                guard !items.isEmpty else { throw FilterProblem("\(op.rawValue) on \(column) needs a list of values, separated by commas.") }
+                return GridFilter(.compare(column: column, op, values: items))
+            default:
+                return GridFilter(.compare(column: column, op, values: [value]))
+            }
+        }
+    }
+
+    public struct FilterProblem: LocalizedError, Equatable {
+        public let message: String
+        public init(_ message: String) { self.message = message }
+        public var errorDescription: String? { message }
+    }
+
+    /// True while the rows on screen are filtered by this line as it reads now.
+    public func isApplied(_ line: FilterLine) -> Bool {
+        guard appliedLineIDs.contains(line.id), var applied = appliedLines[line.id] else { return false }
+        applied.isOn = line.isOn
+        return applied == line
+    }
+
+    /// Shows or hides the filter bar. A hidden bar keeps its lines and the filter stays in effect.
+    public func toggleFilterBar() {
+        showsFilterBar.toggle()
+        if showsFilterBar, filterLines.isEmpty {
+            filterLines = [FilterLine(column: columns.first?.name)]
+        }
+        filterProblem = nil
+    }
+
+    /// Opens the filter bar with a line for this column, ready for its value.
+    public func startFilter(on column: String) {
+        if let index = filterLines.firstIndex(where: { $0.column == column && $0.value.isEmpty && !appliedLineIDs.contains($0.id) }) {
+            focusedLineID = filterLines[index].id
+        } else if filterLines.count == 1, filterLines[0].value.isEmpty, appliedLineIDs.isEmpty, filterLines[0].op.fieldCount > 0 {
+            filterLines[0].column = column
+            focusedLineID = filterLines[0].id
+        } else {
+            let line = FilterLine(column: column)
+            filterLines.append(line)
+            focusedLineID = line.id
+        }
+        showsFilterBar = true
+        filterProblem = nil
+    }
+
+    /// The + button: a copy of the line, under it.
+    public func addFilterLine(after id: UUID) {
+        guard let index = filterLines.firstIndex(where: { $0.id == id }) else { return }
+        var copy = FilterLine(column: filterLines[index].column)
+        copy.op = filterLines[index].op
+        copy.value = filterLines[index].value
+        copy.secondValue = filterLines[index].secondValue
+        filterLines.insert(copy, at: index + 1)
+        focusedLineID = copy.id
+    }
+
+    /// The − button. Taking the last line away closes the bar and removes the filter.
+    public func removeFilterLine(_ id: UUID) async {
+        guard let index = filterLines.firstIndex(where: { $0.id == id }) else { return }
+        let wasApplied = appliedLineIDs.contains(id)
+        filterLines.remove(at: index)
+        if filterLines.isEmpty {
+            showsFilterBar = false
+            filterProblem = nil
+        }
+        if wasApplied {
+            await apply(lines: filterLines.filter { appliedLineIDs.contains($0.id) })
+        }
+    }
+
+    /// "Apply" on one line: that line alone filters the table.
+    public func applyFilter(_ id: UUID) async {
+        guard let line = filterLines.first(where: { $0.id == id }) else { return }
+        await apply(lines: [line])
+    }
+
+    /// "Apply All": every checked line, joined with AND.
+    public func applyAllFilters() async {
+        let lines = filterLines.filter(\.isOn)
+        guard !lines.isEmpty else {
+            filterProblem = "No filter line is checked."
+            return
+        }
+        await apply(lines: lines)
+    }
+
+    /// "Clear": the table without a filter. The lines stay, to be changed and applied again.
+    public func clearFilters() async {
+        filterProblem = nil
+        guard !appliedFilters.isEmpty else { return }
+        await apply(lines: [])
+    }
+
+    private func apply(lines: [FilterLine]) async {
+        let filters: [GridFilter]
+        do {
+            filters = try lines.map { try $0.filter() }
+        } catch {
+            filterProblem = error.localizedDescription
+            return
+        }
+        filterProblem = nil
+        let before = (appliedFilters, appliedLineIDs, offset, appliedLines)
+        appliedFilters = filters
+        appliedLineIDs = Set(lines.map(\.id))
+        appliedLines = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        offset = 0
+        countIsStale = true
+        await load()
+        if let error, !filters.isEmpty {
+            // The server refused the condition: say so in the bar and keep the rows and the filter as they were.
+            filterProblem = error
+            self.error = nil
+            (appliedFilters, appliedLineIDs, offset, appliedLines) = before
+        }
     }
 
     // MARK: Order

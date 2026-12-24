@@ -254,6 +254,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
             return model.tabs.indices.contains(item.tag - 1)
+        case #selector(NSResponder.performTextFinderAction(_:)):
+            return item.tag == NSTextFinder.Action.showFindInterface.rawValue && model.currentGrid?.columns.isEmpty == false
         default:
             break
         }
@@ -264,6 +266,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
             return model.tabs.count > 1
+        case #selector(AppCommands.toggleFilterBar(_:)):
+            return model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
             return model.currentGrid != nil
         case #selector(AppCommands.reloadWorkspace(_:)):
@@ -319,6 +323,16 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func reloadWorkspace(_ sender: Any?) {
         let model = model
         Task { await model.reloadItems() }
+    }
+
+    /// Edit > Find > Find… (⌘F) on a table tab shows or hides the filter bar, as in TablePlus.
+    @objc override func performTextFinderAction(_ sender: Any?) {
+        guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
+        model.currentGrid?.toggleFilterBar()
+    }
+
+    @objc func toggleFilterBar(_ sender: Any?) {
+        model.currentGrid?.toggleFilterBar()
     }
 
     @objc func reloadCurrentTab(_ sender: Any?) {

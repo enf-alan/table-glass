@@ -61,6 +61,7 @@ import AppKit
     func runAllQueries(_ sender: Any?)
     func reloadWorkspace(_ sender: Any?)
     func reloadCurrentTab(_ sender: Any?)
+    func toggleFilterBar(_ sender: Any?)
     func reconnect(_ sender: Any?)
     func disconnect(_ sender: Any?)
 

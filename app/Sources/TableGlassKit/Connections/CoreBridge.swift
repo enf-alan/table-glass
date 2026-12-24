@@ -201,9 +201,9 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing {
 
     var browser: TableBrowsing? { self }
 
-    func fetchPage(table: String, schema: String?, sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
         let request = PageRequest(
-            table: TableRef(schema: schema, name: table), filters: [],
+            table: TableRef(schema: schema, name: table), filters: filters.map(Filter.init),
             sorts: sorts.map { Sort(column: $0.column, descending: $0.descending) },
             limit: UInt32(clamping: limit), offset: UInt64(clamping: offset)
         )
@@ -214,8 +214,8 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing {
         )
     }
 
-    func countRows(table: String, schema: String?) async throws -> Int {
-        let count = try await translating { try await link.countRows(table: TableRef(schema: schema, name: table), filters: []) }
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
+        let count = try await translating { try await link.countRows(table: TableRef(schema: schema, name: table), filters: filters.map(Filter.init)) }
         return Int(clamping: count)
     }
 
@@ -325,5 +325,38 @@ extension GridValue {
         formatter.maximumSignificantDigits = 17
         formatter.usesSignificantDigits = true
         return formatter.string(from: NSNumber(value: value)) ?? text
+    }
+}
+
+extension Filter {
+    /// A filter line of the grid, as the database core takes it. Values travel as
+    /// text; the server compares them with the column in the column's own type.
+    init(_ filter: GridFilter) {
+        switch filter.condition {
+        case .rawSQL(let sql):
+            self.init(column: "", operator: .rawSql, values: [], rawSql: sql)
+        case .compare(let column, let op, let values):
+            let core: FilterOperator = switch op {
+            case .equal: .equal
+            case .notEqual: .notEqual
+            case .less: .less
+            case .greater: .greater
+            case .lessOrEqual: .lessOrEqual
+            case .greaterOrEqual: .greaterOrEqual
+            case .inList: .in
+            case .notInList: .notIn
+            case .isNull: .isNull
+            case .isNotNull: .isNotNull
+            case .between: .between
+            case .notBetween: .notBetween
+            case .like: .like
+            case .notLike: .notLike
+            case .contains: .contains
+            case .notContains: .notContains
+            case .hasPrefix: .hasPrefix
+            case .hasSuffix: .hasSuffix
+            }
+            self.init(column: column, operator: core, values: values.map { Value.text(value: $0) }, rawSql: nil)
+        }
     }
 }
