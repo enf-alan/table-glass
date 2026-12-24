@@ -16,6 +16,9 @@ struct TableContentView: View {
             Divider()
             bottomBar
         }
+        .sheet(isPresented: Binding(get: { model.preview != nil }, set: { if !$0 { model.preview = nil } })) {
+            previewSheet
+        }
         .task(id: ObjectIdentifier(model)) {
             if model.isFirstLoad {
                 await model.load()
@@ -33,21 +36,35 @@ struct TableContentView: View {
         } else {
             ZStack(alignment: .top) {
                 TableGridView(
-                    model: model, style: style, revision: model.revision, sorts: model.sorts,
+                    model: model, style: style, revision: model.revision, editRevision: model.editRevision, sorts: model.sorts,
                     run: { action in Task { await action(model) } },
                     copy: { text in
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                 )
-                if model.rows.isEmpty, model.error == nil, !model.isLoading {
+                if model.displayRowCount == 0, model.error == nil, !model.isLoading {
                     Text(model.offset > 0 ? "No rows on this page" : model.appliedFilters.isEmpty ? "This table has no rows" : "No rows match the filter")
                         .font(.callout)
                         .foregroundStyle(style.secondary)
                         .padding(.top, 70)
                         .uiID("grid.empty")
                 }
-                if let error = model.error {
+                if let problem = model.editProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
+                        // At the bottom, so that it does not cover the rows being changed.
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .onTapGesture { model.editProblem = nil }
+                        .help("Click to hide")
+                        .uiID("grid.editProblem", text: problem)
+                } else if let error = model.error {
                     // The rows on screen stay; the failed reload is reported over them.
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
@@ -105,6 +122,18 @@ struct TableContentView: View {
             .disabled(model.columns.isEmpty)
             .help(model.showsFilterBar ? "Hide the filter bar (⌘F)" : "Show the filter bar (⌘F)")
             .uiID("grid.filters", text: model.appliedFilters.isEmpty ? "Filters" : "Filters (\(model.appliedFilters.count))")
+            Button { model.addRow() } label: {
+                Label("Row", systemImage: "plus")
+            }
+            .disabled(!model.isEditable)
+            .help(model.readOnlyReason ?? "Add a row (⌘I)")
+            .uiID("grid.addRow")
+            if model.hasChanges {
+                Text(model.changeCount == 1 ? "1 row changed · ⌘S commits" : "\(model.changeCount) rows changed · ⌘S commits")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .uiID("grid.pending", text: "\(model.changeCount)")
+            }
             Spacer()
             if !model.hiddenColumns.isEmpty {
                 Button("\(model.hiddenColumns.count) hidden") { model.showAllColumns() }
@@ -144,6 +173,45 @@ struct TableContentView: View {
         .controlSize(.small)
         .padding(.horizontal, 10)
         .frame(height: 30)
+    }
+
+    /// The statements Commit would run.
+    private var previewSheet: some View {
+        // One statement a line, each ending in one semicolon.
+        let text = (model.preview ?? []).map { $0.hasSuffix(";") ? $0 : $0 + ";" }.joined(separator: "\n")
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Preview of the changes")
+                .font(.headline)
+            ScrollView {
+                Text(text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .uiID("preview.sql", text: text)
+            }
+            .frame(minHeight: 160)
+            .background(style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .uiID("preview.copy")
+                Spacer()
+                Button("Close") { model.preview = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .uiID("preview.close")
+                Button("Commit") {
+                    model.preview = nil
+                    Task { await model.commitChanges() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .uiID("preview.commit")
+            }
+        }
+        .padding(18)
+        .frame(width: 620, height: 340)
     }
 
     private var pageSettings: some View {

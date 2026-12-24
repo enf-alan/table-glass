@@ -179,7 +179,15 @@ public final class WorkspaceModel {
     private func attachGrid(to tab: UUID, _ item: SidebarItem) {
         tabItems[tab] = item
         if item.hasRows, let browser = backend?.browser {
-            grids[tab] = TableGridModel(table: item.name, schema: item.schema, browser: browser)
+            let grid = TableGridModel(
+                table: item.name, schema: item.schema, browser: browser,
+                readOnlyReason: item.kind == .view ? "The rows of a view cannot be changed here. Change them in the tables the view reads from." : nil
+            )
+            grid.onPendingChanged = { [weak self] pending in
+                guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+                self.tabs[index].hasPendingChanges = pending
+            }
+            grids[tab] = grid
         } else {
             grids[tab] = nil
         }
@@ -373,8 +381,18 @@ public final class WorkspaceModel {
     }
 
     /// Closes a tab. The tab to its right is shown next, or the one to its left when it was the last.
-    public func closeTab(_ id: UUID) {
+    /// The tab whose close waits for the user's word, because it has changes that are not committed.
+    public var closeToConfirm: UUID?
+
+    /// Closes a tab; one with changes that are not committed asks first (`closeToConfirm`).
+    public func closeTab(_ id: UUID, discardingChanges: Bool = false) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[index].hasPendingChanges, !discardingChanges {
+            selectedTabID = id
+            closeToConfirm = id
+            return
+        }
+        closeToConfirm = nil
         let wasSelected = selectedTabID == id
         tabs.remove(at: index)
         if wasSelected {

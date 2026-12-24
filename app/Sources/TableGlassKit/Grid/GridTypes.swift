@@ -120,8 +120,57 @@ public struct GridFilter: Equatable, Sendable {
     }
 }
 
-/// Reads the rows of tables, a page at a time.
+/// What the grid needs to know about a column to edit its cells.
+public struct GridColumnInfo: Equatable, Sendable {
+    public let name: String
+    public let isPrimaryKey: Bool
+    public let isNullable: Bool
+
+    public init(name: String, isPrimaryKey: Bool, isNullable: Bool) {
+        self.name = name
+        self.isPrimaryKey = isPrimaryKey
+        self.isNullable = isNullable
+    }
+}
+
+public struct GridCell: Equatable, Sendable {
+    public let column: String
+    public let value: GridValue
+
+    public init(_ column: String, _ value: GridValue) {
+        self.column = column
+        self.value = value
+    }
+}
+
+/// One change to a table that waits for Commit.
+public enum GridEdit: Equatable, Sendable {
+    /// `key` finds the row; `changes` are its new values.
+    case update(key: [GridCell], changes: [GridCell])
+    /// A new row. Columns that are left out take their default.
+    case insert(values: [GridCell])
+    case delete(key: [GridCell])
+}
+
+/// The changes of one table. `keyIsPrimary` is false when the table has no primary
+/// key and rows are found by all their values.
+public struct GridEditSet: Equatable, Sendable {
+    public var keyIsPrimary: Bool
+    public var edits: [GridEdit]
+
+    public init(keyIsPrimary: Bool, edits: [GridEdit]) {
+        self.keyIsPrimary = keyIsPrimary
+        self.edits = edits
+    }
+}
+
+/// Reads the rows of tables, a page at a time, and writes changes to them.
 public protocol TableBrowsing: Sendable {
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo]
+    /// The statements Commit would run, as text.
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String]
+    /// Runs the changes, all or none.
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws
     func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage
     func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int
 }

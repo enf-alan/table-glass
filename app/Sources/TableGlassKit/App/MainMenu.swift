@@ -42,7 +42,10 @@ enum MainMenu {
         _ menu: NSMenu, _ title: String, _ action: Selector?, _ key: String = "",
         _ modifiers: NSEvent.ModifierFlags = .command, tag: Int = 0
     ) -> NSMenuItem {
-        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        // A letter with Shift is written as a capital: AppKit takes a small letter with the Shift
+        // mask for the plain shortcut too, so ⇧⌘S "Save As..." would swallow ⌘S "Commit".
+        let shifted = modifiers.contains(.shift) && key.count == 1 && key.first?.isLetter == true
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: shifted ? key.uppercased() : key)
         item.keyEquivalentModifierMask = key.isEmpty ? [] : modifiers
         item.tag = tag
         return item

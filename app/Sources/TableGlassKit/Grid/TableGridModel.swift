@@ -26,6 +26,24 @@ public final class TableGridModel {
 
     public var selectedRows = IndexSet()
 
+    // Changes that wait for Commit.
+    /// New values of cells of the rows on screen: row, then column.
+    public private(set) var changedCells: [Int: [Int: GridValue]] = [:]
+    /// Rows on screen that Commit will delete.
+    public private(set) var deletedRows = IndexSet()
+    /// New rows, shown under the rows of the page. `nil` is "the column's default".
+    public private(set) var insertedRows: [[GridValue?]] = []
+    /// Goes up with every change to the three above, so the table view redraws without scrolling.
+    public private(set) var editRevision = 0
+    /// Why a change could not be made, previewed or committed.
+    public var editProblem: String?
+    /// The statements Commit would run, while the preview is shown.
+    public var preview: [String]?
+    public private(set) var isCommitting = false
+    /// Told when the tab starts or stops having changes that wait for Commit.
+    @ObservationIgnored public var onPendingChanged: ((Bool) -> Void)?
+    @ObservationIgnored private var columnInfo: [GridColumnInfo] = []
+
     // The filter bar.
     public var showsFilterBar = false
     public var filterLines: [FilterLine] = []
@@ -52,10 +70,23 @@ public final class TableGridModel {
     /// True when the rows should be counted again; the old count stays on screen until then.
     @ObservationIgnored private var countIsStale = false
 
-    public init(table: String, schema: String?, browser: TableBrowsing) {
+    /// Why the rows cannot be changed (a view), or `nil` when they can.
+    public let readOnlyReason: String?
+
+    public init(table: String, schema: String?, browser: TableBrowsing, readOnlyReason: String? = nil) {
         self.table = table
         self.schema = schema
         self.browser = browser
+        self.readOnlyReason = readOnlyReason
+    }
+
+    public var isEditable: Bool { readOnlyReason == nil && !columns.isEmpty }
+
+    /// Says why the rows cannot be changed, when they cannot.
+    private func refusedAsReadOnly() -> Bool {
+        guard let readOnlyReason else { return false }
+        editProblem = readOnlyReason
+        return true
     }
 
     public var visibleColumns: [(index: Int, column: GridColumn)] {
@@ -70,11 +101,17 @@ public final class TableGridModel {
         let mine = attempt
         isLoading = true
         error = nil
+        if columnInfo.isEmpty {
+            // Without it rows are found by all their values, which is slower but still right.
+            columnInfo = (try? await browser.columnInfo(table: table, schema: schema)) ?? []
+            guard mine == attempt else { return }
+        }
         do {
-            let page = try await browser.fetchPage(table: table, schema: schema, filters: appliedFilters, sorts: sorts, limit: limit, offset: offset)
+            let page = try await browser.fetchPage(table: table, schema: schema, filters: appliedFilters, sorts: effectiveSorts, limit: limit, offset: offset)
             guard mine == attempt else { return }
             columns = page.columns
             rows = page.rows
+            clearEdits()
             hiddenColumns.formIntersection(Set(page.columns.map(\.name)))
             selectedRows = IndexSet()
             revision += 1
@@ -94,8 +131,15 @@ public final class TableGridModel {
         }
     }
 
+    /// The order the page is read in: the user's, else by primary key, so that rows
+    /// keep their place from one read to the next (after a commit, between pages).
+    var effectiveSorts: [GridSort] {
+        sorts.isEmpty ? columnInfo.filter(\.isPrimaryKey).map { GridSort(column: $0.name, descending: false) } : sorts
+    }
+
     /// Reads the page again, and counts the rows again.
     public func reload() async {
+        guard !blockedByChanges() else { return }
         countIsStale = true
         await load()
     }
@@ -111,13 +155,13 @@ public final class TableGridModel {
     }
 
     public func nextPage() async {
-        guard canGoForward else { return }
+        guard canGoForward, !blockedByChanges() else { return }
         offset += limit
         await load()
     }
 
     public func previousPage() async {
-        guard canGoBack else { return }
+        guard canGoBack, !blockedByChanges() else { return }
         offset = max(0, offset - limit)
         await load()
     }
@@ -142,6 +186,7 @@ public final class TableGridModel {
         }
         pageError = nil
         showsPageSettings = false
+        guard !blockedByChanges() else { return false }
         limit = newLimit
         offset = newOffset
         await load()
@@ -169,6 +214,223 @@ public final class TableGridModel {
         formatter.groupingSeparator = ","
         formatter.usesGroupingSeparator = true
         return formatter.string(from: NSNumber(value: number)) ?? String(number)
+    }
+
+    // MARK: Changes
+
+    public enum RowState: Equatable, Sendable {
+        case normal, deleted, inserted
+    }
+
+    /// Rows of the page plus the new rows under them.
+    public var displayRowCount: Int { rows.count + insertedRows.count }
+
+    public var hasChanges: Bool { !changedCells.isEmpty || !deletedRows.isEmpty || !insertedRows.isEmpty }
+
+    /// How many rows Commit will touch.
+    public var changeCount: Int {
+        Set(changedCells.keys).union(deletedRows).count + insertedRows.count
+    }
+
+    public func rowState(_ row: Int) -> RowState {
+        if row >= rows.count { return .inserted }
+        return deletedRows.contains(row) ? .deleted : .normal
+    }
+
+    /// The value a cell shows: the changed one if there is one. `nil` is "the column's default".
+    public func displayValue(row: Int, column: Int) -> GridValue? {
+        if row >= rows.count {
+            let new = insertedRows[row - rows.count]
+            return column < new.count ? new[column] : nil
+        }
+        return changedCells[row]?[column] ?? rows[row][column]
+    }
+
+    public func isChanged(row: Int, column: Int) -> Bool {
+        row < rows.count && changedCells[row]?[column] != nil
+    }
+
+    /// Binary data is not edited as text in a cell.
+    public func canEdit(row: Int, column: Int) -> Bool {
+        guard readOnlyReason == nil, row < displayRowCount, column < columns.count, rowState(row) != .deleted else { return false }
+        if case .binary = displayValue(row: row, column: column) { return false }
+        return true
+    }
+
+    /// Puts a value in a cell. Back at its old value, the cell no longer counts as changed.
+    public func setValue(_ value: GridValue?, row: Int, column: Int) {
+        guard !refusedAsReadOnly(), row < displayRowCount, column < columns.count, rowState(row) != .deleted else { return }
+        if row >= rows.count {
+            insertedRows[row - rows.count][column] = value
+        } else {
+            // An existing row has no "default" to go back to.
+            guard let value else { return }
+            if value == rows[row][column] {
+                changedCells[row]?[column] = nil
+                if changedCells[row]?.isEmpty == true { changedCells[row] = nil }
+            } else {
+                changedCells[row, default: [:]][column] = value
+            }
+        }
+        edited()
+    }
+
+    /// Puts typed text in a cell, as the kind of value the column holds.
+    public func setText(_ text: String, row: Int, column: Int) {
+        guard !refusedAsReadOnly(), canEdit(row: row, column: column) else { return }
+        setValue(value(for: text, row: row, column: column), row: row, column: column)
+    }
+
+    /// The text a cell starts with when it is edited: nothing for NULL, empty text and the default.
+    public func editText(row: Int, column: Int) -> String {
+        guard let value = displayValue(row: row, column: column), !value.isPlaceholder else { return "" }
+        return value.copyText
+    }
+
+    private func value(for text: String, row: Int, column: Int) -> GridValue {
+        let old = row < rows.count ? rows[row][column] : (displayValue(row: row, column: column) ?? .null)
+        switch old {
+        case .number: return .number(text)
+        case .json: return .json(text)
+        case .moment: return .moment(text)
+        case .bool:
+            switch text.lowercased() {
+            case "true", "t", "1", "yes": return .bool(true)
+            case "false", "f", "0", "no": return .bool(false)
+            default: return .text(text)
+            }
+        case .text, .binary: return .text(text)
+        case .null:
+            // Nothing to go by in the cell: the other rows of the column say what it holds.
+            for other in rows {
+                switch other[column] {
+                case .number: return .number(text)
+                case .json: return .json(text)
+                case .moment: return .moment(text)
+                case .null: continue
+                default: return .text(text)
+                }
+            }
+            return Self.numericTypes.contains { columns[column].typeName.lowercased().contains($0) } ? .number(text) : .text(text)
+        }
+    }
+
+    private static let numericTypes = ["int", "serial", "numeric", "decimal", "real", "double", "float", "number"]
+
+    /// A new row under the others, every column at its default.
+    @discardableResult
+    public func addRow() -> Int? {
+        guard !refusedAsReadOnly(), !columns.isEmpty else { return nil }
+        insertedRows.append(Array(repeating: nil, count: columns.count))
+        selectedRows = [displayRowCount - 1]
+        edited()
+        return displayRowCount - 1
+    }
+
+    /// Copies of the selected rows as new rows; key columns take their default, so the copies get keys of their own.
+    public func duplicateSelectedRows() {
+        guard !refusedAsReadOnly() else { return }
+        let keys = Set(columnInfo.filter(\.isPrimaryKey).map(\.name))
+        let copies = selectedRows.filter { $0 < displayRowCount && rowState($0) != .deleted }.map { row in
+            columns.indices.map { keys.contains(columns[$0].name) ? nil : displayValue(row: row, column: $0) }
+        }
+        guard !copies.isEmpty else { return }
+        insertedRows.append(contentsOf: copies)
+        selectedRows = IndexSet(integersIn: (displayRowCount - copies.count)..<displayRowCount)
+        edited()
+    }
+
+    /// Marks the selected rows for deletion; new rows are simply taken away.
+    public func deleteSelectedRows() {
+        guard !selectedRows.isEmpty, !refusedAsReadOnly() else { return }
+        for row in selectedRows.reversed() where row < displayRowCount {
+            if row >= rows.count {
+                insertedRows.remove(at: row - rows.count)
+            } else {
+                deletedRows.insert(row)
+                changedCells[row] = nil
+            }
+        }
+        selectedRows = selectedRows.filteredIndexSet { $0 < displayRowCount }
+        edited()
+    }
+
+    public func discardChanges() {
+        guard hasChanges || editProblem != nil else { return }
+        clearEdits()
+        selectedRows = selectedRows.filteredIndexSet { $0 < displayRowCount }
+        editRevision += 1
+    }
+
+    /// The changes as the database takes them: updates, then deletes, then new rows.
+    public func editSet() -> GridEditSet {
+        let keyNames = columnInfo.filter(\.isPrimaryKey).map(\.name)
+        let keyIndexes = keyNames.compactMap { name in columns.firstIndex { $0.name == name } }
+        let hasKey = !keyNames.isEmpty && keyIndexes.count == keyNames.count
+        func key(_ row: Int) -> [GridCell] {
+            (hasKey ? keyIndexes : Array(columns.indices)).map { GridCell(columns[$0].name, rows[row][$0]) }
+        }
+        var edits: [GridEdit] = []
+        for row in changedCells.keys.sorted() {
+            let changes = changedCells[row, default: [:]].sorted { $0.key < $1.key }.map { GridCell(columns[$0.key].name, $0.value) }
+            edits.append(.update(key: key(row), changes: changes))
+        }
+        for row in deletedRows {
+            edits.append(.delete(key: key(row)))
+        }
+        for new in insertedRows {
+            edits.append(.insert(values: new.enumerated().compactMap { index, value in value.map { GridCell(columns[index].name, $0) } }))
+        }
+        return GridEditSet(keyIsPrimary: hasKey, edits: edits)
+    }
+
+    /// Shows the statements Commit would run.
+    public func previewChanges() {
+        guard hasChanges else { return }
+        do {
+            preview = try browser.previewEdits(table: table, schema: schema, edits: editSet())
+            editProblem = nil
+        } catch {
+            editProblem = error.localizedDescription
+        }
+    }
+
+    /// Writes the changes, all or none, then reads the page again.
+    public func commitChanges() async {
+        guard hasChanges, !isCommitting else { return }
+        isCommitting = true
+        defer { isCommitting = false }
+        do {
+            try await browser.applyEdits(table: table, schema: schema, edits: editSet())
+        } catch {
+            editProblem = error.localizedDescription
+            return
+        }
+        clearEdits()
+        countIsStale = true
+        await load()
+    }
+
+    private func blockedByChanges() -> Bool {
+        guard hasChanges else { return false }
+        editProblem = "Commit or discard the changes first."
+        return true
+    }
+
+    private func edited() {
+        editProblem = nil
+        editRevision += 1
+        onPendingChanged?(hasChanges)
+    }
+
+    private func clearEdits() {
+        let had = hasChanges
+        changedCells = [:]
+        deletedRows = IndexSet()
+        insertedRows = []
+        editProblem = nil
+        preview = nil
+        if had { onPendingChanged?(false) }
     }
 
     // MARK: Filters
@@ -302,6 +564,7 @@ public final class TableGridModel {
     }
 
     private func apply(lines: [FilterLine]) async {
+        guard !blockedByChanges() else { return }
         let filters: [GridFilter]
         do {
             filters = try lines.map { try $0.filter() }
@@ -333,6 +596,7 @@ public final class TableGridModel {
 
     /// A click on a column header: descending first, then ascending, then no order.
     public func cycleSort(_ column: String) async {
+        guard !blockedByChanges() else { return }
         switch sorts.count == 1 ? sort(of: column) : nil {
         case .none: sorts = [GridSort(column: column, descending: true)]
         case .some(let current) where current.descending: sorts = [GridSort(column: column, descending: false)]
@@ -344,6 +608,7 @@ public final class TableGridModel {
 
     /// Orders by this column alone, or adds it to the columns already ordered by.
     public func setSort(_ column: String, descending: Bool, adding: Bool = false) async {
+        guard !blockedByChanges() else { return }
         let new = GridSort(column: column, descending: descending)
         if adding {
             sorts.removeAll { $0.column == column }
@@ -356,7 +621,7 @@ public final class TableGridModel {
     }
 
     public func removeSort(_ column: String) async {
-        guard sort(of: column) != nil else { return }
+        guard sort(of: column) != nil, !blockedByChanges() else { return }
         sorts.removeAll { $0.column == column }
         offset = 0
         await load()
@@ -383,8 +648,8 @@ public final class TableGridModel {
     public func copyText() -> String? {
         guard !selectedRows.isEmpty else { return nil }
         let indexes = visibleColumns.map(\.index)
-        return selectedRows.filter { $0 < rows.count }.map { row in
-            indexes.map { Self.oneLine(rows[row][$0].copyText) }.joined(separator: "\t")
+        return selectedRows.filter { $0 < displayRowCount }.map { row in
+            indexes.map { Self.oneLine(displayValue(row: row, column: $0)?.copyText ?? "DEFAULT") }.joined(separator: "\t")
         }.joined(separator: "\n")
     }
 
@@ -395,7 +660,7 @@ public final class TableGridModel {
 
     /// The first selected row as pairs of column and value, for the row detail panel.
     public var detailRow: [(column: GridColumn, value: GridValue)]? {
-        guard let first = selectedRows.first, first < rows.count else { return nil }
-        return zip(columns, rows[first]).map { (column: $0, value: $1) }
+        guard let first = selectedRows.first, first < displayRowCount else { return nil }
+        return columns.enumerated().map { (column: $1, value: displayValue(row: first, column: $0) ?? .text("DEFAULT")) }
     }
 }

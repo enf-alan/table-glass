@@ -33,6 +33,34 @@ private final class FakeTable: TableBrowsing, @unchecked Sendable {
         )
     }
 
+    var keys = ["id"]
+    private(set) var applied: [GridEditSet] = []
+    var refuseEdits: String?
+
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
+        ["id", "label", "note"].map { GridColumnInfo(name: $0, isPrimaryKey: keys.contains($0), isNullable: $0 != "id") }
+    }
+
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] {
+        if let refuseEdits { throw ConnectionFailure(refuseEdits) }
+        return edits.edits.map { edit in
+            switch edit {
+            case .update: "UPDATE"
+            case .insert: "INSERT"
+            case .delete: "DELETE"
+            }
+        }
+    }
+
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {
+        if let refuseEdits { throw ConnectionFailure(refuseEdits) }
+        applied.append(edits)
+        for edit in edits.edits {
+            if case .insert = edit { total += 1 }
+            if case .delete = edit { total -= 1 }
+        }
+    }
+
     func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
         counts += 1
         return matching(filters)
@@ -155,6 +183,19 @@ struct TableGridModelTests {
         await model.cycleSort("label")
         #expect(model.sorts == [GridSort(column: "label", descending: true)])
         #expect(table.requests.last?.sorts == model.sorts)
+    }
+
+    @Test("With no order chosen the page is read in primary key order; a table without a key is read as it comes")
+    func defaultOrder() async {
+        let (model, table) = grid(10)
+        await model.load()
+        #expect(model.sorts.isEmpty)
+        #expect(table.requests.last?.sorts == [GridSort(column: "id", descending: false)])
+        let bare = FakeTable(total: 3)
+        bare.keys = []
+        let keyless = TableGridModel(table: "log", schema: nil, browser: bare)
+        await keyless.load()
+        #expect(bare.requests.last?.sorts == [])
     }
 
     @Test("Several columns can be ordered by, and one taken out again")
@@ -408,6 +449,189 @@ struct TableGridFilterTests {
     }
 }
 
+@MainActor
+@Suite("Data grid: changes that wait for Commit")
+struct TableGridEditTests {
+    private func grid(_ total: Int = 5, keys: [String] = ["id"]) async -> (TableGridModel, FakeTable) {
+        let table = FakeTable(total: total)
+        table.keys = keys
+        let model = TableGridModel(table: "orders", schema: nil, browser: table)
+        await model.load()
+        return (model, table)
+    }
+
+    @Test("A typed value is kept as a change; typed back, the cell is no longer changed")
+    func editCell() async {
+        let (model, _) = await grid()
+        var pending: [Bool] = []
+        model.onPendingChanged = { pending.append($0) }
+        model.setText("renamed", row: 1, column: 1)
+        #expect(model.isChanged(row: 1, column: 1))
+        #expect(model.displayValue(row: 1, column: 1) == .text("renamed"))
+        #expect(model.rows[1][1] == .text("row 2"))
+        #expect(model.hasChanges)
+        #expect(model.changeCount == 1)
+        model.setText("row 2", row: 1, column: 1)
+        #expect(!model.hasChanges)
+        #expect(pending == [true, false])
+    }
+
+    @Test("Typed text becomes the kind of value the column holds")
+    func typedKinds() async {
+        let (model, _) = await grid()
+        model.setText("42", row: 0, column: 0)
+        #expect(model.displayValue(row: 0, column: 0) == .number("42"))
+        // Row 2's note is NULL; the other rows of the column hold text.
+        model.setText("7", row: 1, column: 2)
+        #expect(model.displayValue(row: 1, column: 2) == .text("7"))
+        #expect(model.editText(row: 1, column: 2) == "7")
+        #expect(model.editText(row: 0, column: 2) == "")
+        model.setValue(.null, row: 0, column: 1)
+        #expect(model.displayValue(row: 0, column: 1) == .null)
+    }
+
+    @Test("Updates find the row by its primary key and carry only the changed cells")
+    func updateByKey() async {
+        let (model, table) = await grid()
+        model.setText("a", row: 0, column: 1)
+        model.setValue(.null, row: 0, column: 2)
+        model.setText("b", row: 2, column: 1)
+        #expect(model.editSet() == GridEditSet(keyIsPrimary: true, edits: [
+            .update(key: [GridCell("id", .number("1"))], changes: [GridCell("label", .text("a")), GridCell("note", .null)]),
+            .update(key: [GridCell("id", .number("3"))], changes: [GridCell("label", .text("b"))]),
+        ]))
+        await model.commitChanges()
+        #expect(table.applied.count == 1)
+        #expect(!model.hasChanges)
+        #expect(model.editProblem == nil)
+    }
+
+    @Test("Without a primary key a row is found by all its values")
+    func updateWithoutKey() async {
+        let (model, _) = await grid(keys: [])
+        model.setText("a", row: 1, column: 1)
+        #expect(model.editSet() == GridEditSet(keyIsPrimary: false, edits: [
+            .update(key: [GridCell("id", .number("2")), GridCell("label", .text("row 2")), GridCell("note", .null)], changes: [GridCell("label", .text("a"))]),
+        ]))
+    }
+
+    @Test("New rows start at the defaults, are shown under the page, and leave out what was not filled in")
+    func addRows() async {
+        let (model, table) = await grid()
+        let row = model.addRow()
+        #expect(row == 5)
+        #expect(model.displayRowCount == 6)
+        #expect(model.rowState(5) == .inserted)
+        #expect(model.displayValue(row: 5, column: 1) == nil)
+        #expect(model.selectedRows == [5])
+        model.setText("new", row: 5, column: 1)
+        model.setText("x", row: 5, column: 2)
+        model.setValue(nil, row: 5, column: 2)
+        #expect(model.editSet().edits == [.insert(values: [GridCell("label", .text("new"))])])
+        await model.commitChanges()
+        #expect(table.applied.last?.edits.count == 1)
+        #expect(model.countText == "Rows 1–6 of 6")
+    }
+
+    @Test("Duplicated rows copy the values but not the key")
+    func duplicate() async {
+        let (model, _) = await grid()
+        model.setText("edited", row: 0, column: 1)
+        model.selectedRows = [0, 1]
+        model.duplicateSelectedRows()
+        #expect(model.insertedRows.count == 2)
+        #expect(model.insertedRows[0] == [nil, .text("edited"), .text("")])
+        #expect(model.insertedRows[1] == [nil, .text("row 2"), .null])
+        #expect(model.selectedRows == [5, 6])
+    }
+
+    @Test("Deleting marks rows of the table and removes rows that are new")
+    func delete() async {
+        let (model, table) = await grid()
+        model.addRow()
+        model.setText("gone", row: 1, column: 1)
+        model.selectedRows = [1, 5]
+        model.deleteSelectedRows()
+        #expect(model.rowState(1) == .deleted)
+        #expect(model.insertedRows.isEmpty)
+        #expect(!model.isChanged(row: 1, column: 1))
+        #expect(!model.canEdit(row: 1, column: 1))
+        #expect(model.editSet().edits == [.delete(key: [GridCell("id", .number("2"))])])
+        await model.commitChanges()
+        #expect(table.total == 4)
+        #expect(model.rows.count == 4)
+    }
+
+    @Test("Discard puts everything back")
+    func discard() async {
+        let (model, _) = await grid()
+        model.setText("a", row: 0, column: 1)
+        model.addRow()
+        model.selectedRows = [2]
+        model.deleteSelectedRows()
+        model.discardChanges()
+        #expect(!model.hasChanges)
+        #expect(model.displayRowCount == 5)
+        #expect(model.rowState(2) == .normal)
+    }
+
+    @Test("Preview lists the statements; a refused commit keeps the changes and says why")
+    func previewAndRefusal() async {
+        let (model, table) = await grid()
+        model.setText("a", row: 0, column: 1)
+        model.addRow()
+        model.previewChanges()
+        #expect(model.preview == ["UPDATE", "INSERT"])
+        model.preview = nil
+        table.refuseEdits = "duplicate key value"
+        await model.commitChanges()
+        #expect(model.editProblem == "duplicate key value")
+        #expect(model.hasChanges)
+        #expect(table.applied.isEmpty)
+        model.previewChanges()
+        #expect(model.preview == nil)
+        #expect(model.editProblem == "duplicate key value")
+    }
+
+    @Test("A view's rows cannot be changed, and it says why")
+    func readOnly() async {
+        let model = TableGridModel(table: "totals", schema: nil, browser: FakeTable(total: 3), readOnlyReason: "A view.")
+        await model.load()
+        #expect(!model.isEditable)
+        #expect(!model.canEdit(row: 0, column: 1))
+        model.setText("x", row: 0, column: 1)
+        #expect(model.editProblem == "A view.")
+        model.editProblem = nil
+        #expect(model.addRow() == nil)
+        model.selectedRows = [0]
+        model.deleteSelectedRows()
+        model.duplicateSelectedRows()
+        #expect(!model.hasChanges)
+        #expect(model.editProblem == "A view.")
+    }
+
+    @Test("Paging, ordering, filtering and reloading wait while there are changes")
+    func blocked() async {
+        let (model, table) = await grid(1000)
+        model.setText("a", row: 0, column: 1)
+        let asked = table.requests.count
+        await model.nextPage()
+        #expect(model.editProblem == "Commit or discard the changes first.")
+        model.editProblem = nil
+        await model.cycleSort("id")
+        await model.reload()
+        model.toggleFilterBar()
+        await model.applyAllFilters()
+        #expect(table.requests.count == asked)
+        #expect(model.offset == 0)
+        #expect(model.sorts.isEmpty)
+        #expect(model.editProblem == "Commit or discard the changes first.")
+        model.discardChanges()
+        await model.nextPage()
+        #expect(model.offset == 300)
+    }
+}
+
 @Suite("Data grid: how values are shown")
 struct GridValueTests {
     @Test("NULL and empty values show a placeholder word")
@@ -510,6 +734,27 @@ struct WorkspaceGridTests {
         await model.connect()
         #expect(model.currentGrid?.table == "orders")
         #expect(model.currentGrid !== before)
+    }
+
+    @Test("A tab with changes that are not committed asks before it closes")
+    func closeWithChanges() async throws {
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: Connector())
+        await model.connect()
+        model.openItem(orders)
+        let grid = try #require(model.currentGrid)
+        let id = try #require(model.selectedTabID)
+        await grid.load()
+        grid.setText("x", row: 0, column: 1)
+        #expect(model.selectedTab?.hasPendingChanges == true)
+        model.closeTab(id)
+        #expect(model.tabs.count == 1)
+        #expect(model.closeToConfirm == id)
+        // A click on another item opens a new tab and leaves the changed one alone.
+        model.openItem(customers)
+        #expect(model.tabs.count == 2)
+        model.closeTab(id, discardingChanges: true)
+        #expect(model.tabs.count == 1)
+        #expect(model.closeToConfirm == nil)
     }
 
     @Test("An engine without table rows opens no grid")
