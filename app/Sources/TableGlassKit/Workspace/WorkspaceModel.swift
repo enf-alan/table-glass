@@ -380,6 +380,10 @@ public final class WorkspaceModel {
     }
     public internal(set) var users: UsersModel?
 
+    // MARK: Search in Database (see DatabaseSearch.swift)
+
+    public internal(set) var rowSearch: DatabaseSearchModel?
+
     // MARK: Diagram (see Diagram.swift)
 
     public internal(set) var diagrams: [UUID: DiagramModel] = [:]
@@ -797,6 +801,16 @@ public final class WorkspaceModel {
         guard let tab = selectedTabID else { return }
         attachGrid(to: tab, target)
         grids[tab]?.presetFilter(column: reference.column, value: value)
+    }
+
+    /// Opens an item in a new tab with its rows narrowed by a condition (a hit of "Search in Database").
+    public func openItemFiltered(_ item: SidebarItem, condition: String) {
+        guard item.hasRows else { return }
+        selectedItemID = item.id
+        newTab(.item(name: item.name))
+        guard let tab = selectedTabID else { return }
+        attachGrid(to: tab, item)
+        grids[tab]?.presetRawFilter(condition)
     }
 
     /// Forgets the grids of tabs that are gone or no longer show an item.

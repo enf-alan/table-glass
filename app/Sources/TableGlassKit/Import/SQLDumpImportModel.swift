@@ -173,6 +173,11 @@ public final class SQLDumpImportModel {
         errorCount = 0
         finishedWithErrors = false
         defer { isRunning = false }
+        let task = BackgroundTasks.shared.begin(
+            .import, "Import \(file.lastPathComponent)",
+            progress: { [weak self] in self.map { "\($0.done.formatted()) of \($0.total.formatted()) statements" } ?? "" }, stop: { [weak self] in self?.cancel() }
+        )
+        defer { BackgroundTasks.shared.end(task, result: result, problem: problem, stopped: cancelled && problem == nil) }
         // Safe mode is asked with the first statements of the file.
         var sample = Array(statements.prefix(20))
         if statements.count > sample.count { sample.append("-- and \((statements.count - sample.count).formatted()) more statements of \(file.lastPathComponent)") }

@@ -76,6 +76,11 @@ public final class TablesExportModel {
             current = ""
         }
         let ticked = items.filter(\.isOn)
+        let task = BackgroundTasks.shared.begin(
+            .export, "Export \(ticked.count) table\(ticked.count == 1 ? "" : "s") to \(folder.lastPathComponent)",
+            progress: { [weak self] in self.map { "\($0.current) · \($0.written.formatted()) rows" } ?? "" }, stop: { [weak self] in self?.cancel() }
+        )
+        defer { BackgroundTasks.shared.end(task, result: result, problem: problem, stopped: cancelled, folder: folder) }
         var files: [URL] = []
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

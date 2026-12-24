@@ -381,9 +381,10 @@ struct ItemGroupSheet: View {
 }
 
 /// A field of tokens, one for each item's name, that suggests the names of the database.
-private struct ItemTokenField: NSViewRepresentable {
+struct ItemTokenField: NSViewRepresentable {
     @Binding var tokens: [String]
     let names: [String]
+    var identifier = "group.items"
 
     @MainActor
     final class Coordinator: NSObject, NSTokenFieldDelegate {
@@ -424,7 +425,7 @@ private struct ItemTokenField: NSViewRepresentable {
         field.placeholderString = "orders, customers"
         field.cell?.wraps = true
         field.cell?.isScrollable = false
-        field.setAccessibilityIdentifier("group.items")
+        field.setAccessibilityIdentifier(identifier)
         return field
     }
 
