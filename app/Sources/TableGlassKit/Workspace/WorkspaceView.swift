@@ -149,6 +149,11 @@ struct WorkspaceView: View {
                     )
                         .id(ObjectIdentifier(query))
                 }
+            case .newTable:
+                if let structure = model.newTables[tab.id] {
+                    StructureView(model: structure, grid: nil, style: style)
+                        .id(ObjectIdentifier(structure))
+                }
             case .item(let name):
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
@@ -226,6 +231,15 @@ struct WorkspaceSidebar: View {
                     .focused($searchFocused)
                     .onExitCommand { model.sidebarSearch = "" }
                     .uiID("sidebar.search")
+                if model.sidebarMode == .items, model.canCreateTable {
+                    Button { model.newTable() } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("New Table")
+                    .accessibilityLabel("New Table")
+                    .uiID("sidebar.newTable")
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -500,6 +514,7 @@ private struct TabButton: View {
         case .empty: "square.dashed"
         case .query: "text.cursor"
         case .item: "tablecells"
+        case .newTable: "tablecells.badge.ellipsis"
         }
     }
 }
@@ -669,6 +684,12 @@ struct ItemMenu: View {
         Button("Copy name") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.name, forType: .string)
+        }
+        if model.canCreateTable {
+            Divider()
+            Menu("New") {
+                Button("Table") { model.newTable() }
+            }
         }
         if model.managesItems, item.hasRows {
             Divider()

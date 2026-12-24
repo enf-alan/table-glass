@@ -2,7 +2,17 @@ import Foundation
 import Testing
 @testable import TableGlassKit
 
-private final class ItemBackend: WorkspaceBackend, ItemManaging, @unchecked Sendable {
+private final class ItemBackend: WorkspaceBackend, ItemManaging, StructureEditing, @unchecked Sendable {
+    func definition(table: String, schema: String?) async throws -> TableDefinition {
+        TableDefinition(columns: [StructureColumn(name: "id", dataType: "integer")], indexes: [])
+    }
+    func previewStructure(table: String, schema: String?, edits: [StructureEdit]) throws -> [String] { ["CREATE \(table);"] }
+    func applyStructure(table: String, schema: String?, edits: [StructureEdit]) async throws {
+        if case .createTable? = edits.first { tables.append(table) }
+    }
+    var dataTypes: [String] { ["integer"] }
+    var hasColumnComments: Bool { false }
+
     var tables = ["orders", "customers", "notes"]
     var applied: [[ItemOperationRequest]] = []
     var failure: String?
@@ -123,6 +133,38 @@ struct ItemOperationsTests {
         #expect(model.itemDialog == nil)
         #expect(backend.applied.last == [ItemOperationRequest(item: item(model, "orders"), action: .clone(name: "orders_2", withRows: false))])
         #expect(model.selectedItem?.name == "orders_2")
+    }
+
+    @Test("New Table opens a tab that becomes the table's tab after the commit")
+    func newTable() async {
+        let (model, _) = await connected()
+        #expect(model.canCreateTable)
+        model.newTable()
+        #expect(model.selectedTab?.kind == .newTable)
+        #expect(model.selectedTab?.title == "New Table")
+        guard let structure = model.currentStructure else {
+            Issue.record("no structure")
+            return
+        }
+        #expect(structure.isNew)
+        structure.tableName = "fresh"
+        structure.add()
+        #expect(model.selectedTab?.hasPendingChanges == true)
+        await structure.commit()
+        #expect(model.selectedTab?.kind == .item(name: "fresh"))
+        #expect(model.selectedTab?.hasPendingChanges == false)
+        #expect(model.newTables.isEmpty)
+        // An unused new-table tab is taken by the next item that is opened.
+        model.newTable()
+        let tab = model.selectedTabID
+        model.openItem(item(model, "orders"))
+        #expect(model.selectedTabID == tab)
+        #expect(model.selectedTab?.kind == .item(name: "orders"))
+        #expect(model.newTables.isEmpty)
+        // Closing the tab forgets the table that was being made.
+        model.newTable()
+        model.closeTab(model.selectedTabID!)
+        #expect(model.newTables.isEmpty)
     }
 
     @Test("Only tables are emptied and copied; functions have no such windows; scripts go to the clipboard text")

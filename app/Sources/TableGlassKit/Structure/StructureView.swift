@@ -21,7 +21,8 @@ struct TableModePicker: View {
 /// The structure of a table: its name, its columns and its indexes, all changeable; Commit makes the changes.
 struct StructureView: View {
     @Bindable var model: StructureModel
-    @Bindable var grid: TableGridModel
+    /// The table's rows, for the Data | Structure switch; a table that is still to be made has none.
+    let grid: TableGridModel?
     let style: AppStyle
 
     private enum Width {
@@ -141,11 +142,17 @@ struct StructureView: View {
 
     @ViewBuilder private var emptyNote: some View {
         let searching = !model.search.trimmingCharacters(in: .whitespaces).isEmpty
-        let text: String? = switch model.section {
+        let existing: String? = switch model.section {
         case .columns where model.visibleColumns.isEmpty: searching ? "No column has \"\(model.search)\" in its name" : "This table has no columns"
         case .indexes where model.visibleIndexes.isEmpty: searching ? "No index has \"\(model.search)\" in its name" : "This table has no indexes"
         default: nil
         }
+        let fresh: String? = switch model.section {
+        case .columns where model.columns.isEmpty: "Type the table's name above, add its columns with + Column (⌘I), then commit with ⌘S"
+        case .indexes where model.indexes.isEmpty: "No indexes yet. Add one with + Index (⌘I)"
+        default: nil
+        }
+        let text = model.isNew && !searching ? fresh : existing
         if let text {
             Text(text)
                 .font(.callout)
@@ -189,7 +196,7 @@ struct StructureView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 10) {
-            TableModePicker(grid: grid)
+            if let grid { TableModePicker(grid: grid) }
             if model.isLoading, !model.isFirstLoad || model.isCommitting {
                 ProgressView().controlSize(.small)
             }
@@ -316,20 +323,41 @@ struct StructureView: View {
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     // The primary key is never NULL.
-                    .disabled(row.original?.isPrimaryKey == true)
+                    .disabled(row.isPrimaryKey)
                     .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
                     .padding(.horizontal, 8)
                     .frame(width: Width.nullable, alignment: .leading)
                 field("No default", $row.defaultText, Width.value, "structure.default.\(index)")
-                Text(keyText)
-                    .font(.callout)
-                    .foregroundStyle(style.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(keyText)
+                if model.isNew {
+                    // While the table is being made, the key is chosen here.
+                    Menu {
+                        Toggle("Primary key", isOn: $row.isPrimaryKey)
+                        if model.hasAutoIncrement {
+                            Toggle("Auto increment", isOn: $row.isAutoIncrement)
+                        }
+                    } label: {
+                        Text(keyText.isEmpty ? "None" : keyText)
+                            .font(.callout)
+                            .foregroundStyle(keyText.isEmpty ? style.secondary : style.foreground.color)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Primary key of the new table")
+                    .accessibilityLabel("Key")
+                    .uiID("structure.key.\(index)", text: keyText)
                     .padding(.horizontal, 8)
                     .frame(width: Width.key, alignment: .leading)
-                    .uiID("structure.key.\(index)", text: keyText)
+                } else {
+                    Text(keyText)
+                        .font(.callout)
+                        .foregroundStyle(style.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(keyText)
+                        .padding(.horizontal, 8)
+                        .frame(width: Width.key, alignment: .leading)
+                        .uiID("structure.key.\(index)", text: keyText)
+                }
                 if model.hasColumnComments {
                     field("", $row.comment, nil, "structure.comment.\(index)")
                 } else {
@@ -363,8 +391,8 @@ struct StructureView: View {
 
         private var keyText: String {
             var parts: [String] = []
-            if row.original?.isPrimaryKey == true { parts.append("PRIMARY") }
-            if row.original?.isAutoIncrement == true { parts.append("auto") }
+            if row.isPrimaryKey { parts.append("PRIMARY") }
+            if row.isAutoIncrement { parts.append("auto") }
             if let reference = row.original?.reference { parts.append("→ " + reference) }
             return parts.joined(separator: " · ")
         }

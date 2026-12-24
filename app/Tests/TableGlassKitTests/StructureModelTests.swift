@@ -29,7 +29,13 @@ private final class FakeStructure: StructureEditing, @unchecked Sendable {
     func applyStructure(table: String, schema: String?, edits: [StructureEdit]) async throws {
         if let failure { throw ConnectionFailure(failure) }
         applied.append(edits)
+        appliedTables.append(table)
+        if case .createTable(let columns, let indexes)? = edits.first {
+            definitionNow = TableDefinition(columns: columns, indexes: indexes)
+        }
     }
+
+    var appliedTables: [String] = []
 
     var dataTypes: [String] { ["integer", "text"] }
     var hasColumnComments: Bool { true }
@@ -43,6 +49,65 @@ struct StructureModelTests {
         let model = StructureModel(table: "t", schema: nil, backend: backend)
         await model.load()
         return (model, backend)
+    }
+
+    @Test("A new table: nothing waits at first; name, columns and key are made by one commit")
+    func newTable() async {
+        let backend = FakeStructure()
+        let model = StructureModel(newTableIn: "public", backend: backend)
+        var committed: [String?] = []
+        model.onCommitted = { committed.append($0) }
+        #expect(model.isNew && model.isEditable && !model.hasChanges)
+        #expect(model.columns.isEmpty)
+        // Reading does nothing: there is no table yet.
+        await model.load()
+        #expect(model.columns.isEmpty && model.error == nil)
+
+        model.add()
+        #expect(model.changeCount == 1)
+        model.tableName = " people "
+        model.columns[0].name = "id"
+        #expect(model.columns[0].isNullable)
+        model.columns[0].isPrimaryKey = true
+        // A key column is never NULL.
+        #expect(!model.columns[0].isNullable)
+        model.add()
+        model.columns[1].name = "name"
+        model.section = .indexes
+        model.add()
+        #expect(model.indexes[0].name == "people_index")
+        model.indexes[0].columnsText = "name"
+        #expect(model.changeCount == 4)
+
+        guard case .createTable(let columns, let indexes)? = model.edits().first else {
+            Issue.record("no create")
+            return
+        }
+        #expect(model.edits().count == 1)
+        #expect(columns.map(\.name) == ["id", "name"])
+        #expect(columns.map(\.isPrimaryKey) == [true, false])
+        #expect(indexes.map(\.columns) == [["name"]])
+
+        await model.commit()
+        #expect(backend.appliedTables == ["people"])
+        #expect(committed == ["people"])
+        #expect(!model.isNew && !model.hasChanges)
+        #expect(model.table == "people" && model.tableName == "people")
+        #expect(model.columns.count == 2)
+    }
+
+    @Test("A new table that the database refuses keeps what was typed; Discard empties it")
+    func newTableRefused() async {
+        let backend = FakeStructure()
+        backend.failure = "already exists"
+        let model = StructureModel(newTableIn: nil, backend: backend)
+        model.tableName = "t"
+        model.add()
+        await model.commit()
+        #expect(model.problem == "already exists")
+        #expect(model.isNew && model.columns.count == 1)
+        model.discard()
+        #expect(model.columns.isEmpty && model.tableName.isEmpty && !model.hasChanges)
     }
 
     @Test("A fresh structure has no changes")

@@ -221,6 +221,11 @@ extension StructureChange {
         case .changeIndex(let from, let to): self = .changeIndex(from: IndexSpec(from), to: IndexSpec(to))
         case .dropIndex(let name): self = .dropIndex(name: name)
         case .renameTable(let name): self = .renameTable(name: name)
+        case .createTable(let columns, let indexes):
+            self = .createTable(
+                columns: columns.map(ColumnSpec.init), primaryKey: columns.filter(\.isPrimaryKey).map(\.name),
+                indexes: indexes.map(IndexSpec.init)
+            )
         }
     }
 }
@@ -304,6 +309,7 @@ extension SQLBackend: StructureEditing {
     }
 
     var hasColumnComments: Bool { link.engine() != .sqlite }
+    var hasAutoIncrement: Bool { link.engine() == .mysql || link.engine() == .mariadb }
 
     var dataTypes: [String] {
         switch link.engine() {

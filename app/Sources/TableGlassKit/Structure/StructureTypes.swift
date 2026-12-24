@@ -67,6 +67,8 @@ public enum StructureEdit: Equatable, Sendable {
     case changeIndex(from: StructureIndex, to: StructureIndex)
     case dropIndex(String)
     case renameTable(String)
+    /// Makes the table itself, with its key (the columns marked as primary key) and its indexes.
+    case createTable(columns: [StructureColumn], indexes: [StructureIndex])
 }
 
 /// What the structure view needs from a database.
@@ -79,4 +81,10 @@ public protocol StructureEditing: Sendable {
     var dataTypes: [String] { get }
     /// Whether a column can carry a comment.
     var hasColumnComments: Bool { get }
+    /// Whether a column of a new table can be marked "auto increment" (MySQL). Elsewhere the type says it (serial, INTEGER PRIMARY KEY).
+    var hasAutoIncrement: Bool { get }
+}
+
+extension StructureEditing {
+    public var hasAutoIncrement: Bool { false }
 }
