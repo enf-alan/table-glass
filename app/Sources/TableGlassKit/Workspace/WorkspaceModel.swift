@@ -170,6 +170,8 @@ public final class WorkspaceModel {
 
     /// The item list of the open connection.
     public private(set) var sections: [SidebarSection] = []
+    /// The names of the tables in the item list, for lists that offer a table.
+    var tableNames: [String] { sections.flatMap(\.items).filter { $0.kind == .table }.map(\.name) }
     /// What the server said it is, such as "PostgreSQL 18.1"; empty while not connected.
     public private(set) var serverVersion = ""
     /// The item selected in the item list.
@@ -207,6 +209,7 @@ public final class WorkspaceModel {
                     readOnlyReason: item.kind == .view ? "The structure of a view cannot be changed here." : nil
                 )
                 structure.onPendingChanged = pendingChanged
+                structure.tableNames = { [weak self] in self?.tableNames ?? [] }
                 structure.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
                 structure.onCommitted = { [weak self, weak grid] newName in
                     self?.structureCommitted(tab: tab, item: item, newName: newName, grid: grid)
@@ -325,6 +328,7 @@ public final class WorkspaceModel {
         let structure = StructureModel(newTableIn: schema, backend: editor)
         let tab = newTab(.newTable)
         newTables[tab] = structure
+        structure.tableNames = { [weak self] in self?.tableNames ?? [] }
         structure.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
         structure.onPendingChanged = { [weak self] pending in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }

@@ -211,6 +211,15 @@ extension IndexSpec {
     }
 }
 
+extension ForeignKeyInfo {
+    init(_ key: StructureForeignKey) {
+        self.init(
+            name: key.name, columns: key.columns, referencedSchema: key.referencedSchema, referencedTable: key.referencedTable,
+            referencedColumns: key.referencedColumns, onUpdate: key.onUpdate, onDelete: key.onDelete
+        )
+    }
+}
+
 extension StructureChange {
     init(_ edit: StructureEdit) {
         switch edit {
@@ -221,10 +230,12 @@ extension StructureChange {
         case .changeIndex(let from, let to): self = .changeIndex(from: IndexSpec(from), to: IndexSpec(to))
         case .dropIndex(let name): self = .dropIndex(name: name)
         case .renameTable(let name): self = .renameTable(name: name)
-        case .createTable(let columns, let indexes):
+        case .addForeignKey(let key): self = .addForeignKey(key: ForeignKeyInfo(key))
+        case .dropForeignKey(let name): self = .dropForeignKey(name: name)
+        case .createTable(let columns, let indexes, let foreignKeys):
             self = .createTable(
                 columns: columns.map(ColumnSpec.init), primaryKey: columns.filter(\.isPrimaryKey).map(\.name),
-                indexes: indexes.map(IndexSpec.init)
+                indexes: indexes.map(IndexSpec.init), foreignKeys: foreignKeys.map(ForeignKeyInfo.init)
             )
         }
     }
@@ -357,6 +368,12 @@ extension SQLBackend: StructureEditing {
             },
             indexes: structure.indexes.map {
                 StructureIndex(name: $0.name, columns: $0.columns, isUnique: $0.isUnique, isPrimary: $0.isPrimary, method: $0.method)
+            },
+            foreignKeys: structure.foreignKeys.map {
+                StructureForeignKey(
+                    name: $0.name, columns: $0.columns, referencedSchema: $0.referencedSchema, referencedTable: $0.referencedTable,
+                    referencedColumns: $0.referencedColumns, onUpdate: $0.onUpdate, onDelete: $0.onDelete
+                )
             }
         )
     }
@@ -376,6 +393,11 @@ extension SQLBackend: StructureEditing {
 
     var hasColumnComments: Bool { link.engine() != .sqlite }
     var hasAutoIncrement: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+    var changesForeignKeys: Bool { link.engine() != .sqlite }
+    var foreignKeyActions: [String] {
+        // InnoDB has no SET DEFAULT.
+        hasAutoIncrement ? ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"] : ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"]
+    }
 
     var dataTypes: [String] {
         switch link.engine() {

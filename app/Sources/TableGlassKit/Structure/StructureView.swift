@@ -27,11 +27,12 @@ struct StructureView: View {
 
     private enum Width {
         static let number: CGFloat = 38
-        static let name: CGFloat = 160
-        static let type: CGFloat = 180
+        static let name: CGFloat = 140
+        static let type: CGFloat = 150
         static let nullable: CGFloat = 76
-        static let value: CGFloat = 160
-        static let key: CGFloat = 130
+        static let value: CGFloat = 130
+        static let key: CGFloat = 120
+        static let foreign: CGFloat = 140
     }
 
     var body: some View {
@@ -172,6 +173,7 @@ struct StructureView: View {
                 title("is_nullable", Width.nullable)
                 title("column_default", Width.value)
                 title("key", Width.key)
+                title("foreign_key", Width.foreign)
                 if model.hasColumnComments { title("comment", nil) } else { Spacer(minLength: 0) }
             case .indexes:
                 title("index_name", Width.name + 60)
@@ -358,6 +360,7 @@ struct StructureView: View {
                         .frame(width: Width.key, alignment: .leading)
                         .uiID("structure.key.\(index)", text: keyText)
                 }
+                foreignKeyCell
                 if model.hasColumnComments {
                     field("", $row.comment, nil, "structure.comment.\(index)")
                 } else {
@@ -389,11 +392,45 @@ struct StructureView: View {
             }
         }
 
+        /// The key this column points with; a click opens its popover.
+        private var foreignKeyCell: some View {
+            let key = model.foreignKey(of: row)
+            let text = model.referenceText(of: row)
+            let state = key?.state ?? .same
+            return Button {
+                model.openForeignKey(for: row)
+            } label: {
+                Text(text.isEmpty ? "None" : text)
+                    .font(.callout)
+                    .foregroundStyle(text.isEmpty ? style.secondary : style.foreground.color)
+                    .strikethrough(state == .deleted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(text.isEmpty ? "Add a foreign key from this column" : "Foreign key to \(text)")
+            .accessibilityLabel("Foreign key")
+            .uiID("structure.fk.\(index)", text: text.isEmpty ? "" : "\(text) \(state.rawValue)")
+            .padding(.horizontal, 8)
+            .frame(width: Width.foreign, height: 26, alignment: .leading)
+            .background(StructureView.tint(state))
+            .popover(
+                isPresented: Binding(
+                    get: { model.keyColumn == row.id },
+                    set: { shown in if !shown, model.keyColumn == row.id { model.closeForeignKey() } }
+                ),
+                arrowEdge: .bottom
+            ) {
+                ForeignKeyPopover(model: model)
+            }
+        }
+
         private var keyText: String {
             var parts: [String] = []
             if row.isPrimaryKey { parts.append("PRIMARY") }
             if row.isAutoIncrement { parts.append("auto") }
-            if let reference = row.original?.reference { parts.append("→ " + reference) }
             return parts.joined(separator: " · ")
         }
 

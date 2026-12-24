@@ -111,6 +111,17 @@ public final class StructureModel {
     public var section = Section.columns
     public private(set) var columns: [ColumnRow] = []
     public private(set) var indexes: [IndexRow] = []
+    public internal(set) var foreignKeys: [ForeignKeyRow] = []
+    /// The column whose foreign key popover is open, and the key it shows (`nil` for a new one).
+    public internal(set) var keyColumn: UUID?
+    public internal(set) var keyRow: UUID?
+    /// Editing a field takes the last complaint away.
+    public var keyDraft = ForeignKeyDraft() { didSet { if keyDraft != oldValue { keyProblem = nil } } }
+    public var keyProblem: String?
+    /// The columns of the table the open key points at.
+    public internal(set) var referencedColumnChoices: [String] = []
+    /// The tables of the database, for the list in the foreign key popover.
+    @ObservationIgnored public var tableNames: (() -> [String])?
     /// The table's name as typed in the field at the top.
     public var tableName: String { didSet { rowChanged() } }
     public var search = ""
@@ -158,6 +169,9 @@ public final class StructureModel {
     public var dataTypes: [String] { backend.dataTypes }
     public var hasColumnComments: Bool { backend.hasColumnComments }
     public var hasAutoIncrement: Bool { backend.hasAutoIncrement }
+    public var foreignKeyActions: [String] { backend.foreignKeyActions }
+    var backendChangesForeignKeys: Bool { backend.changesForeignKeys }
+    var structureBackend: StructureEditing { backend }
 
     public var visibleColumns: [ColumnRow] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -183,6 +197,8 @@ public final class StructureModel {
             guard mine == attempt else { return }
             columns = definition.columns.map { row(for: $0, original: $0) }
             indexes = definition.indexes.map { row(for: $0, original: $0) }
+            foreignKeys = definition.foreignKeys.map { row(for: $0) }
+            closeForeignKey()
             tableName = table
             error = nil
         } catch {
@@ -216,7 +232,15 @@ public final class StructureModel {
         return row
     }
 
+    private func row(for key: StructureForeignKey) -> ForeignKeyRow {
+        let row = ForeignKeyRow(original: key, value: key)
+        row.owner = self
+        return row
+    }
+
     // MARK: Changing
+
+    func keysChanged() { rowChanged() }
 
     fileprivate func rowChanged() {
         let pending = hasChanges
@@ -228,9 +252,10 @@ public final class StructureModel {
 
     public var changeCount: Int {
         if isNew {
-            return columns.count + indexes.count + (newName.isEmpty ? 0 : 1)
+            return columns.count + indexes.count + foreignKeys.count + (newName.isEmpty ? 0 : 1)
         }
-        return columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
+        return columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count
+            + foreignKeys.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
     }
 
     public var hasChanges: Bool { changeCount > 0 }
@@ -314,16 +339,22 @@ public final class StructureModel {
         problem = nil
         columns = columns.compactMap { $0.original.map { row(for: $0, original: $0) } }
         indexes = indexes.compactMap { $0.original.map { row(for: $0, original: $0) } }
+        foreignKeys = foreignKeys.compactMap { $0.original.map { row(for: $0) } }
+        closeForeignKey()
         tableName = table
         rowChanged()
     }
 
-    /// The changes in the order they are made: indexes that go, columns, indexes that come, the new name.
+    /// The changes in the order they are made: foreign keys and indexes that go, columns,
+    /// indexes and foreign keys that come, the new name. A changed key goes and comes again.
     public func edits() -> [StructureEdit] {
         if isNew {
-            return [.createTable(columns: columns.map(\.current), indexes: indexes.map(\.current))]
+            return [.createTable(columns: columns.map(\.current), indexes: indexes.map(\.current), foreignKeys: foreignKeys.map(\.value))]
         }
         var out: [StructureEdit] = []
+        for row in foreignKeys where row.state == .deleted || row.state == .changed {
+            out.append(.dropForeignKey(row.original?.name ?? row.value.name))
+        }
         for row in indexes where row.state == .deleted {
             out.append(.dropIndex(row.original?.name ?? row.name))
         }
@@ -345,6 +376,9 @@ public final class StructureModel {
             case .same, .deleted:
                 break
             }
+        }
+        for row in foreignKeys where row.state == .new || row.state == .changed {
+            out.append(.addForeignKey(row.value))
         }
         if isRenamed {
             out.append(.renameTable(tableName.trimmingCharacters(in: .whitespaces)))
