@@ -131,4 +131,35 @@ struct KeymapTests {
         model.search = "shortcut"
         #expect(model.items.contains(.shortcuts))
     }
+
+    @Test("The menu bar follows the reference app: Space on the right sidebar, braces on the workspace keys, the encoding lists")
+    @MainActor func menuBar() {
+        _ = NSApplication.shared
+        let menu = MainMenu.make()
+        MainMenu.apply(KeymapStore(defaults: UserDefaults(suiteName: "menu-\(UUID().uuidString)")!), to: menu)
+        func item(_ path: String...) -> NSMenuItem? {
+            var items = menu.items
+            var found: NSMenuItem?
+            for title in path {
+                found = items.first { $0.title == title }
+                items = found?.submenu?.items ?? []
+            }
+            return found
+        }
+        let right = item("View", "Toggle sidebars", "Toggle Right Sidebar")
+        #expect(right?.keyEquivalent == " " && right?.keyEquivalentModifierMask == [])
+        #expect(item("Navigate", "Select Next Workspace")?.keyEquivalent == "}")
+        #expect(item("Navigate", "Select Previous Workspace")?.keyEquivalent == "{")
+        #expect(item("Navigate", "Select Next Tab")?.keyEquivalent == "]")
+        #expect(item("Help", "Report bug & feedback")?.keyEquivalent == "")
+        // Space is shown but is not a fixed key of the menu, so it does not block the keymap.
+        #expect(!MainMenu.fixedShortcuts(in: menu).contains { $0.shortcut.key == " " })
+        let encodings = item("Connection", "View Using Encoding")?.submenu
+        #expect(encodings?.items.first?.title == "utf8mb4 - UTF8 Full Unicode" && encodings?.items.first?.state == .on)
+        EncodingList.fill(encodings!, for: .postgres)
+        #expect(encodings?.items.first?.title == "Default" && encodings?.items.filter { !$0.isSeparatorItem }.count == 33)
+        #expect(encodings?.items.allSatisfy { !$0.isEnabled || $0.isSeparatorItem } == true)
+        let titles = item("Tools")?.submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+        #expect(titles.suffix(5) == ["Search in Database...", "-", "Sync database...", "Backup database (Legacy)...", "Restore database (Legacy)..."])
+    }
 }

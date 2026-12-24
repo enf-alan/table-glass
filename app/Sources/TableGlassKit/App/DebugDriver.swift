@@ -519,11 +519,13 @@ final class DebugDriver: NSObject {
         // As the keyboard reports it: with Shift held, the letter "ignoring modifiers" is the capital.
         // A menu names the Delete key as backspace, and AppKit matches the two when the key comes from the keyboard.
         let plain = key.code == 51 && flags.contains(.command) ? "\u{8}" : key.characters
-        let shifted = flags.contains(.shift) ? plain.uppercased() : plain
+        // With Shift a sign key reports the sign above it (US layout): ⇧] is "}".
+        let signs = ["]": "}", "[": "{", ",": "<", ".": ">", "/": "?", "=": "+", "-": "_", "`": "~"]
+        let shifted = flags.contains(.shift) ? (signs[plain] ?? plain.uppercased()) : plain
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: flags.contains(.command) ? plain : shifted,
+                windowNumber: window.windowNumber, context: nil, characters: flags.contains(.command) && signs[plain] == nil ? plain : shifted,
                 charactersIgnoringModifiers: shifted, isARepeat: false, keyCode: key.code
             ) else { continue }
             DispatchQueue.main.async {
@@ -741,6 +743,8 @@ final class DebugDriver: NSObject {
     private func menu(_ path: [String]) throws -> String {
         guard !path.isEmpty, var menu = NSApp.mainMenu else { throw Failure(description: "give the menu path") }
         for (position, title) in path.enumerated() {
+            // A menu that fills itself when it opens does so here too.
+            menu.delegate?.menuNeedsUpdate?(menu)
             guard let item = menu.items.first(where: { $0.title == title }) else {
                 throw Failure(description: "no menu item \"\(title)\"; there are: \(menu.items.map(\.title).filter { !$0.isEmpty })")
             }

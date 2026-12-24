@@ -84,6 +84,7 @@ enum MainMenu {
         let recent = NSMenu(title: "Open Recent")
         add(recent, "Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)))
         menu.addItem(submenu(recent))
+        menu.addItem(.separator())
         add(menu, "Save As...", #selector(AppCommands.saveAs(_:)), "s", [.command, .shift])
         menu.addItem(.separator())
         add(menu, "New Workspace", #selector(AppCommands.newWorkspace(_:)), "n")
@@ -96,6 +97,7 @@ enum MainMenu {
         let `import` = NSMenu(title: "Import")
         add(`import`, "From CSV...", #selector(AppCommands.importCSV(_:)))
         add(`import`, "From JSON...", #selector(AppCommands.importJSON(_:)))
+        `import`.addItem(.separator())
         add(`import`, "From SQL Dump...", #selector(AppCommands.importSQLDump(_:)))
         menu.addItem(submenu(`import`))
         menu.addItem(.separator())
@@ -161,13 +163,14 @@ enum MainMenu {
         let menu = NSMenu(title: "View")
         let sidebars = NSMenu(title: "Toggle sidebars")
         add(sidebars, "Toggle Left Sidebar", #selector(AppCommands.toggleLeftSidebar(_:)), "0")
-        // The reference app shows Space as this item's key. Space is given to it by
-        // the data grid, not by the menu, so that a space can still be typed in a field.
-        add(sidebars, "Toggle Right Sidebar", #selector(AppCommands.toggleRightSidebar(_:)))
+        // The item shows Space as its key, as in the reference app. The key itself is given to it by
+        // the data grid, not by the menu (see `QuietSpace`), so that a space can still be typed in a field.
+        add(sidebars, "Toggle Right Sidebar", #selector(AppCommands.toggleRightSidebar(_:)), " ", [])
         add(sidebars, "Toggle Bottom Sidebar", #selector(AppCommands.toggleBottomSidebar(_:)), "c", [.command, .control])
+        sidebars.addItem(.separator())
         add(sidebars, "Toggle Query Results Pane", #selector(AppCommands.toggleQueryResultsPane(_:)), "`", [.control])
+        sidebars.delegate = QuietSpace.shared
         menu.addItem(submenu(sidebars))
-        menu.addItem(.separator())
         add(menu, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
         return menu
     }
@@ -180,8 +183,8 @@ enum MainMenu {
         add(menu, "User Management", #selector(AppCommands.showUserManagement(_:)))
         menu.addItem(.separator())
         add(menu, "Search in Database...", #selector(AppCommands.searchInDatabase(_:)))
-        add(menu, "Sync database...", #selector(AppCommands.syncDatabase(_:)))
         menu.addItem(.separator())
+        add(menu, "Sync database...", #selector(AppCommands.syncDatabase(_:)))
         add(menu, "Backup database (Legacy)...", #selector(AppCommands.backupDatabase(_:)))
         add(menu, "Restore database (Legacy)...", #selector(AppCommands.restoreDatabase(_:)))
         return menu
@@ -198,11 +201,16 @@ enum MainMenu {
         add(menu, "Run Current Query", #selector(AppCommands.runCurrentQuery(_:)), Key.enter)
         add(menu, "Run All Queries", #selector(AppCommands.runAllQueries(_:)), Key.enter, [.command, .shift])
         menu.addItem(.separator())
-        menu.addItem(submenu(NSMenu(title: "View Using Encoding")))
+        // The list is filled when the menu opens, for the engine of the front workspace (see `EncodingList`).
+        let encodings = NSMenu(title: "View Using Encoding")
+        encodings.delegate = EncodingList.shared
+        EncodingList.fill(encodings, for: nil)
+        menu.addItem(submenu(encodings))
         menu.addItem(.separator())
         add(menu, "Reload Workspace", #selector(AppCommands.reloadWorkspace(_:)), "r")
         add(menu, "Reload Current Tab", #selector(AppCommands.reloadCurrentTab(_:)), "r", [.command, .option])
         add(menu, "Reconnect", #selector(AppCommands.reconnect(_:)), "r", [.command, .shift])
+        menu.addItem(.separator())
         add(menu, "Disconnect", #selector(AppCommands.disconnect(_:)), ".", [.command, .option])
         return menu
     }
@@ -238,7 +246,6 @@ enum MainMenu {
         menu.addItem(.separator())
         add(menu, "Select Next Pane", #selector(AppCommands.selectNextPane(_:)), "]", [.command, .option])
         add(menu, "Select Previous Pane", #selector(AppCommands.selectPreviousPane(_:)), "[", [.command, .option])
-        menu.addItem(.separator())
         add(menu, "Go Back", #selector(AppCommands.goBack(_:)), Key.left, [.command, .control])
         add(menu, "Go Forward", #selector(AppCommands.goForward(_:)), Key.right, [.command, .control])
         menu.addItem(.separator())
@@ -269,7 +276,85 @@ enum MainMenu {
     private static func helpMenu() -> NSMenu {
         let menu = NSMenu(title: "Help")
         add(menu, "Changelogs", #selector(AppCommands.openChangelogs(_:)))
-        add(menu, "Report bug & feedback", #selector(AppCommands.reportBug(_:)), "?")
+        menu.addItem(.separator())
+        add(menu, "Report bug & feedback", #selector(AppCommands.reportBug(_:)))
         return menu
+    }
+}
+
+/// Lets a menu show Space as the key of an item without taking the key: a bare key press is never
+/// the menu's, so a space can be typed in any field. The other keys of the menu work as always.
+@MainActor
+final class QuietSpace: NSObject, NSMenuDelegate {
+    static let shared = QuietSpace()
+
+    func menuHasKeyEquivalent(
+        _ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>
+    ) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard !held.isEmpty, let typed = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        for item in menu.items where !item.keyEquivalent.isEmpty && item.keyEquivalentModifierMask == held && item.keyEquivalent.lowercased() == typed {
+            target.pointee = item.target as AnyObject?
+            action.pointee = item.action
+            return true
+        }
+        return false
+    }
+}
+
+/// The encodings of "Connection > View Using Encoding": the lists the reference app shows, in its order,
+/// for MySQL and for PostgreSQL. They have no action yet, so they are dimmed; the first one carries the check mark.
+@MainActor
+final class EncodingList: NSObject, NSMenuDelegate {
+    static let shared = EncodingList()
+
+    static let mysql: [[String]] = [
+        ["utf8mb4 - UTF8 Full Unicode", "utf8 - UTF8 Unicode BMP", "utf32 - UTF32 Unicode", "utf16le - UTF16 Unicode little-endian", "utf16 - UTF16 Unicode"],
+        ["ucs2 - UCS_2 Unicode", "macroma - Mac Roman", "latin1 - ISO Latin 1", "ascii - US ASCII"],
+        ["latin2 - ISO Latin 2", "cp1250 - Windows Latin 2"],
+        ["latin5 - ISO Turkish", "hebrew - ISO Hebrew", "greek - ISO Greek", "cp1256 - Windows Arabic"],
+        ["cp1257 - Windows Baltic", "cp1253 - Greek ANSI (WIN1253)", "cp1251 - Windows Cyrillic"],
+        ["ujis - EUC_JP Japanese", "sjis - Shift_JIS Japanese", "euckr - EUC_KR Korean", "big5 - Big5 Traditional Chinese"],
+    ]
+
+    static let postgres: [[String]] = [
+        ["Default"],
+        ["UTF8 - all"],
+        ["EUC_TW - Traditional Chinese, Taiwanese", "EUC_KR - Korean", "EUC_JP - Japanese", "EUC_JIS_2004 - Japanese", "EUC_CN - Simplified Chinese"],
+        ["ISO_8859_8 - Latin/Hebrew", "ISO_8859_7 - Latin/Greek", "ISO_8859_6 - Latin/Arabic", "ISO_8859_5 - Latin/Cyrillic"],
+        ["KOI8U - Cyrillic (Ukrainian)", "KOI8R - Cyrillic (Russian)"],
+        [
+            "LATIN9 - LATIN1 with Euro and accents", "LATIN8 - Celtic", "LATIN7 - Baltic", "LATIN6 - Nordic", "LATIN5 - Turkish", "LATIN4 - North European",
+            "LATIN3 - South European", "LATIN2 - Central European", "LATIN10 - Romanian", "LATIN1 - Western European",
+        ],
+        [
+            "WIN866 - Cyrillic", "WIN1258 - Vietnamese", "WIN1257 - Baltic", "WIN1256 - Arabic", "WIN1255 - Hebrew", "WIN1254 - Turkish", "WIN1253 - Greek",
+            "WIN1252 - Western European", "WIN1251 - Cyrillic", "WIN1250 - Central European",
+        ],
+    ]
+
+    /// The list for an engine; the MySQL one where the reference app's list is not known yet.
+    static func groups(for driver: Driver?) -> [[String]] {
+        driver == .postgres ? postgres : mysql
+    }
+
+    static func fill(_ menu: NSMenu, for driver: Driver?) {
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        for (index, group) in groups(for: driver).enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            for name in group {
+                let item = menu.addItem(withTitle: name, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                item.state = index == 0 && name == group[0] ? .on : .off
+            }
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        // In the background the app has no main window: the front workspace is then the first in window order.
+        let window = NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.windowController is WorkspaceWindowController }
+        let front = (window?.windowController as? WorkspaceWindowController)?.model.connection.driver
+        Self.fill(menu, for: front)
     }
 }
