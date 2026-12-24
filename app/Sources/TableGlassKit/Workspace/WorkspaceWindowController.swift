@@ -278,9 +278,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.count > 1
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
-            return pendingInFront || model.currentQuery != nil
+            return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations
         case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
-            return pendingInFront
+            return pendingInFront || model.hasPendingItemOperations
         case #selector(AppCommands.showTableData(_:)), #selector(AppCommands.showTableStructure(_:)):
             return model.currentGrid?.structure != nil
         case #selector(AppCommands.saveAs(_:)):
@@ -417,6 +417,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func commitChanges(_ sender: Any?) {
+        // Tables marked in the item list are deleted or emptied by Commit, whatever tab is in front.
+        if model.hasPendingItemOperations {
+            Task { await model.commitItemOperations() }
+            if model.currentQuery != nil { return }
+        }
         if model.currentQuery != nil {
             if !model.saveCurrentQuery() { saveAs(sender) }
             return
@@ -433,6 +438,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func discardChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
+        model.discardItemOperations()
         if let structure = model.currentStructure {
             structure.discard()
         } else {
@@ -442,7 +448,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func previewChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
-        if let structure = model.currentStructure {
+        if model.hasPendingItemOperations {
+            model.previewItemOperations()
+        } else if let structure = model.currentStructure {
             structure.showPreview()
         } else {
             model.currentGrid?.previewChanges()

@@ -100,6 +100,21 @@ struct WorkspaceView: View {
         } message: {
             Text("This cannot be undone. Saved queries are kept.")
         }
+        .sheet(isPresented: Binding(get: { model.itemDialog != nil }, set: { if !$0 { model.itemDialog = nil } })) {
+            if let dialog = model.itemDialog {
+                ItemDialogView(model: model, dialog: dialog)
+            }
+        }
+        .sheet(isPresented: Binding(get: { model.itemPreview != nil }, set: { if !$0 { model.itemPreview = nil } })) {
+            itemPreviewSheet
+        }
+        .alert("The change could not be made", isPresented: Binding(
+            get: { model.itemProblem != nil }, set: { if !$0 { model.itemProblem = nil } }
+        )) {
+            Button("OK") { model.itemProblem = nil }
+        } message: {
+            Text(model.itemProblem ?? "")
+        }
         .alert("Rename Tab", isPresented: Binding(
             get: { model.renaming != nil },
             set: { if !$0 { model.renaming = nil } }
@@ -254,24 +269,19 @@ struct WorkspaceSidebar: View {
                         .listRowBackground(Color.clear)
                     Group {
                         ForEach(section.items) { item in
+                            let waiting = model.pendingAction(for: item)
                             Label(item.name, systemImage: symbol(item.kind))
+                                // Red and struck through: deleted by Commit. Orange: emptied by Commit.
+                                .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
+                                .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
-                                .contextMenu {
-                                    Button("Open in new tab") { model.openItem(item, inNewTab: true) }
-                                    if item.hasRows, model.backendEditsStructure {
-                                        Button("Open structure") { model.openStructure(of: item) }
-                                    }
-                                    Button("Copy name") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(item.name, forType: .string)
-                                    }
-                                }
+                                .contextMenu { ItemMenu(model: model, item: item) }
                                 // A click on the item that is already selected shows its tab again.
                                 .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
-                                .uiID("item.\(item.name)")
+                                .uiID("item.\(item.name)", text: waiting.map { if case .delete = $0 { "delete" } else { "truncate" } } ?? "")
                                 .tag(item.id)
                                 .listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
@@ -294,6 +304,20 @@ struct WorkspaceSidebar: View {
                 }
             }
             .uiID("sidebar.items")
+            // The Delete key, with the list holding the keyboard.
+            .onDeleteCommand {
+                if let item = model.selectedItem { model.ask(.delete, for: item) }
+            }
+            if model.hasPendingItemOperations {
+                let count = model.pendingItemOperations.count
+                Text(count == 1 ? "1 item change · ⌘S commits" : "\(count) item changes · ⌘S commits")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+                    .uiID("items.pending", text: "\(count)")
+            }
         }
     }
 
@@ -589,5 +613,80 @@ struct RowDetailSidebar: View {
         // Below the toolbar, which the content runs under.
         .padding(.top, 8)
         .uiID("detail")
+    }
+}
+
+extension WorkspaceView {
+    /// The statements Commit would run for the items marked in the list.
+    var itemPreviewSheet: some View {
+        let text = (model.itemPreview ?? []).joined(separator: "\n")
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Preview of the changes")
+                .font(.headline)
+            ScrollView {
+                Text(text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .uiID("preview.sql", text: text)
+            }
+            .frame(minHeight: 160)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .uiID("preview.copy")
+                Spacer()
+                Button("Close") { model.itemPreview = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .uiID("preview.close")
+                Button("Commit") {
+                    model.itemPreview = nil
+                    Task { await model.commitItemOperations() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .uiID("preview.commit")
+            }
+        }
+        .padding(18)
+        .frame(width: 620, height: 340)
+    }
+}
+
+/// The right-click menu of an item in the list.
+struct ItemMenu: View {
+    let model: WorkspaceModel
+    let item: SidebarItem
+
+    var body: some View {
+        Button("Open in new tab") { model.openItem(item, inNewTab: true) }
+        if item.hasRows, model.backendEditsStructure {
+            Button("Open structure") { model.openStructure(of: item) }
+        }
+        Button("Copy name") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.name, forType: .string)
+        }
+        if model.managesItems, item.hasRows {
+            Divider()
+            Menu("Copy Script As") {
+                Button("Drop") { model.copyScript(.drop, for: item) }
+                if item.kind == .table {
+                    Button("Truncate") { model.copyScript(.truncate, for: item) }
+                }
+                Button("Select top 100") { model.copyScript(.selectTop100, for: item) }
+            }
+            if item.kind == .table {
+                Button("Clone...") { model.ask(.clone, for: item) }
+            }
+            Divider()
+            if item.kind == .table {
+                Button("Truncate...") { model.ask(.truncate, for: item) }
+            }
+            Button("Delete...") { model.ask(.delete, for: item) }
+        }
     }
 }

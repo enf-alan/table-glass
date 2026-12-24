@@ -401,10 +401,18 @@ final class DebugDriver: NSObject {
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: click, pressure: type == down ? 1 : 0
                 ) else { continue }
                 // Posted, not sent: a control's own tracking loop takes the "up" from the queue.
-                NSApp.postEvent(event, atStart: false)
+                NSApp.postEvent(Self.withRightButton(event), atStart: false)
             }
         }
         return "clicked \(element.line.trimmingCharacters(in: .whitespaces))"
+    }
+
+    /// `NSEvent.mouseEvent` makes right-button events with the left button's number, and SwiftUI's
+    /// lists read the number (they took such a right-click for a click). This puts the number right.
+    private static func withRightButton(_ event: NSEvent) -> NSEvent {
+        guard event.type == .rightMouseDown || event.type == .rightMouseUp, let cg = event.cgEvent else { return event }
+        cg.setIntegerValueField(.mouseEventButtonNumber, value: 1)
+        return NSEvent(cgEvent: cg) ?? event
     }
 
     /// Turns the scroll wheel over an element; a positive number scrolls down.
@@ -710,7 +718,7 @@ final class DebugDriver: NSObject {
                     with: type, location: place, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: click, pressure: type == down ? 1 : 0
                 ) else { continue }
-                NSApp.postEvent(event, atStart: false)
+                NSApp.postEvent(Self.withRightButton(event), atStart: false)
             }
         }
         return "pressed at \(Int(place.x)),\(Int(place.y))"

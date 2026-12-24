@@ -9,7 +9,7 @@ use crate::config::ConnectionConfig;
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{self, Dialect, Statement};
-use crate::structure::{self, StructureChange};
+use crate::structure::{self, ItemOperation, StructureChange};
 use crate::tunnel::Tunnel;
 use crate::types::{
     ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
@@ -217,12 +217,41 @@ impl SqlConnection {
         table: TableRef,
         changes: Vec<StructureChange>,
     ) -> Result<()> {
-        let dialect = self.driver.dialect();
-        let statements = structure::structure_statements(dialect, &table, &changes)?;
+        let statements = structure::structure_statements(self.driver.dialect(), &table, &changes)?;
+        self.run_all(&statements).await
+    }
+
+    /// The statements that drop, empty or copy the items. Nothing is run.
+    pub fn preview_item_operations(&self, operations: Vec<ItemOperation>) -> Result<Vec<String>> {
+        Ok(
+            structure::item_statements(self.driver.dialect(), &operations)?
+                .into_iter()
+                .map(|s| s + ";")
+                .collect(),
+        )
+    }
+
+    /// Drops, empties or copies the items, with the same all-or-none rule as
+    /// `apply_structure`.
+    pub async fn apply_item_operations(&self, operations: Vec<ItemOperation>) -> Result<()> {
+        let statements = structure::item_statements(self.driver.dialect(), &operations)?;
+        self.run_all(&statements).await
+    }
+
+    /// Closes the connection. The object cannot be used afterwards.
+    pub async fn disconnect(&self) {
+        self.driver.close().await;
+    }
+}
+
+impl SqlConnection {
+    /// Runs the statements: in one transaction where the engine can take
+    /// structure changes back, one by one on MySQL.
+    async fn run_all(&self, statements: &[String]) -> Result<()> {
         if statements.is_empty() {
             return Ok(());
         }
-        let in_transaction = dialect != Dialect::Mysql;
+        let in_transaction = self.driver.dialect() != Dialect::Mysql;
         if in_transaction {
             self.run_one("BEGIN").await?;
         }
@@ -231,6 +260,10 @@ impl SqlConnection {
                 if in_transaction {
                     let _ = self.run_one("ROLLBACK").await;
                     return Err(error);
+                }
+                // The checks are switched on again whatever happened.
+                if statements.iter().any(|s| s == "SET FOREIGN_KEY_CHECKS = 0") {
+                    let _ = self.run_one("SET FOREIGN_KEY_CHECKS = 1").await;
                 }
                 return Err(if index == 0 {
                     error
@@ -249,13 +282,6 @@ impl SqlConnection {
         Ok(())
     }
 
-    /// Closes the connection. The object cannot be used afterwards.
-    pub async fn disconnect(&self) {
-        self.driver.close().await;
-    }
-}
-
-impl SqlConnection {
     /// Runs one statement and gives its failure as an error.
     async fn run_one(&self, sql: &str) -> Result<()> {
         match self.driver.run(sql, Some(1)).await.failure {
