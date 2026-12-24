@@ -532,3 +532,140 @@ struct SQLDumpTests {
         #expect(SQLDump.body(of: "  # mysql comment\n/* a */ -- b\n SELECT 1") == "SELECT 1")
     }
 }
+
+@Suite("JSON tree")
+struct JSONTreeTests {
+    @Test("Reading and writing keeps key order, digits and escapes")
+    func roundTrip() throws {
+        let text = #"{"b":1,"a":[1.50,-2e10,12345678901234567890.123456,{"x":null}],"s":"Zoë \"q\" \\ \n \u00e9 \ud83d\ude00","t":true,"f":false,"e":{},"l":[]}"#
+        let node = try JSONTree.parse(text)
+        #expect(node.children.map(\.key) == ["b", "a", "s", "t", "f", "e", "l"])
+        #expect(node.children[2].text == "Zoë \"q\" \\ \n é 😀")
+        #expect(JSONTree.text(node, pretty: false) == #"{"b":1,"a":[1.50,-2e10,12345678901234567890.123456,{"x":null}],"s":"Zoë \"q\" \\ \n é 😀","t":true,"f":false,"e":{},"l":[]}"#)
+        let pretty = JSONTree.text(try JSONTree.parse(#"{"a":[1,{"b":null}],"c":{}}"#), pretty: true)
+        #expect(pretty == "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    }\n  ],\n  \"c\": {}\n}")
+        #expect(JSONTree.text(try JSONTree.parse(" 42 "), pretty: true) == "42")
+    }
+
+    @Test("Text that is not JSON is refused with the place", arguments: [
+        ("", "There is no JSON here: the value is empty."),
+        ("{\"a\": [1, 2", "Not valid JSON: the text ends inside an array at line 1, column 12."),
+        ("{\"a\": 1}\n x", "Not valid JSON: text after the end of the value at line 2, column 2."),
+        ("{a: 1}", "Not valid JSON: a key in quotes is missing at line 1, column 2."),
+        ("[1 2]", "Not valid JSON: a comma or the closing bracket is missing at line 1, column 4."),
+        ("[01]", "Not valid JSON: something that is not a value at line 1, column 2."),
+        ("\"open", "Not valid JSON: a quote is not closed at line 1, column 6."),
+    ])
+    func refused(text: String, message: String) {
+        #expect(throws: JSONTree.Failure(message: message)) { try JSONTree.parse(text) }
+    }
+}
+
+@Suite("Quick Look")
+@MainActor
+struct QuickLookTests {
+    private final class Written {
+        var texts: [String] = []
+    }
+
+    private func look(_ value: GridValue?, type: String = "text", lock: String? = nil) -> (QuickLookModel, Written) {
+        let written = Written()
+        let model = QuickLookModel(column: "c", typeName: type, rowNumber: 1, value: value, lockReason: lock) { written.texts.append($0) }
+        return (model, written)
+    }
+
+    @Test("The tabs fit the value")
+    func tabs() {
+        #expect(look(.text("plain")).0.tabs == [.text])
+        #expect(look(.number("5"), type: "int4").0.tabs == [.text])
+        #expect(look(.json("{}"), type: "jsonb").0.tabs == [.raw, .tree])
+        #expect(look(.text("{\"a\": 1}")).0.tabs == [.raw, .tree])
+        #expect(look(.text("{not json")).0.tabs == [.text])
+        #expect(look(.null, type: "json").0.tabs == [.raw, .tree])
+        #expect(look(.binary(Data([0, 1, 2]))).0.tabs == [.bytes])
+        #expect(look(.binary(Data("hello".utf8))).0.tabs == [.bytes, .text])
+        #expect(look(.binary(Data("%PDF-1.4 x".utf8))).0.tabs == [.pdf, .bytes, .text])
+        #expect(look(.binary(Data([0]))).0.lockReason == "Binary data is shown here but not edited.")
+    }
+
+    @Test("NULL, EMPTY and DEFAULT are named until something is typed, and opening changes nothing")
+    func placeholders() {
+        let (null, written) = look(.null)
+        #expect(null.placeholder == "NULL" && null.text.isEmpty)
+        #expect(look(.text("")).0.placeholder == "EMPTY")
+        #expect(look(nil).0.placeholder == "DEFAULT")
+        null.setText("")
+        #expect(written.texts.isEmpty)
+        null.setText("a")
+        #expect(written.texts == ["a"] && null.placeholder == nil)
+    }
+
+    @Test("A locked value is shown and not written")
+    func locked() {
+        let (model, written) = look(.json("{\"a\":1}"), lock: "A view.")
+        model.setText("x")
+        model.pretty()
+        #expect(model.text == "{\n  \"a\": 1\n}")
+        model.show(.tree)
+        model.add()
+        if let first = model.root?.children.first { model.remove(first) }
+        #expect(written.texts.isEmpty)
+        #expect(model.root?.children.count == 1)
+    }
+
+    @Test("PRETTY and MINIFY rewrite the text, and say why they cannot")
+    func reformat() {
+        let (model, written) = look(.json("{\"a\": [1, 2]}"))
+        model.minify()
+        #expect(written.texts == ["{\"a\":[1,2]}"])
+        model.pretty()
+        #expect(model.text == "{\n  \"a\": [\n    1,\n    2\n  ]\n}")
+        model.setText("{\"a\": ")
+        model.pretty()
+        #expect(model.problem == "Not valid JSON: the text ends where a value should be at line 1, column 7.")
+        #expect(model.text == "{\"a\": ")
+    }
+
+    @Test("The tree's edits go back to the cell as text")
+    func tree() throws {
+        let (model, written) = look(.json("{\"n\": 1, \"list\": [true], \"s\": \"x\"}"))
+        model.show(.tree)
+        let root = try #require(model.root)
+        #expect(model.lines.map(\.depth) == [0, 1, 1, 2, 1])
+        let n = root.children[0], list = root.children[1], s = root.children[2]
+        model.setValue("abc", of: n)
+        #expect(model.problem == "\"abc\" is not a number. Change the type to String to keep it as text.")
+        #expect(written.texts.isEmpty)
+        model.setValue("2.5", of: n)
+        #expect(written.texts.last == "{\n  \"n\": 2.5,\n  \"list\": [\n    true\n  ],\n  \"s\": \"x\"\n}")
+        model.setKey("s", of: n)
+        #expect(model.problem == "The object already has a key \"s\".")
+        model.setKey("m", of: n)
+        model.setKind(.string, of: n)
+        model.setKind(.number, of: list.children[0])
+        model.setKind(.null, of: s)
+        #expect(JSONTree.text(root, pretty: false) == "{\"m\":\"2.5\",\"list\":[1],\"s\":null}")
+        model.selectedNode = list.id
+        model.add()
+        #expect(list.children.count == 2 && list.children[1].kind == .string && list.children[1].key == nil)
+        model.selectedNode = n.id
+        model.add()
+        #expect(root.children.map(\.key) == ["m", "key", "list", "s"])
+        model.selectedNode = nil
+        model.add()
+        #expect(root.children.last?.key == "key2")
+        model.remove(list)
+        model.remove(root)
+        #expect(model.problem == "The top value cannot be removed. Set the cell to NULL in the grid instead.")
+        #expect(written.texts.last == "{\n  \"m\": \"2.5\",\n  \"key\": \"\",\n  \"s\": null,\n  \"key2\": \"\"\n}")
+        model.toggle(root)
+        #expect(model.lines.count == 1)
+    }
+
+    @Test("Bytes are listed sixteen to a line")
+    func bytes() {
+        let (model, _) = look(.binary(Data([0, 1, 2, 3, 0xFF, 0xFE, 0x41, 0x42, 0x43, 0x44])))
+        #expect(model.bytesText == "00000000  00 01 02 03 FF FE 41 42 43 44                    ......ABCD")
+        #expect(model.size == "10 bytes")
+    }
+}

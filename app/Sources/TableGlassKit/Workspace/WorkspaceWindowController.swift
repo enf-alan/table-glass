@@ -700,6 +700,10 @@ final class WorkspaceWindow: NSWindow {
             // ⇧⌘I: Uglify, in an editor.
             if NSApp.sendAction(#selector(AppCommands.uglifyQuery(_:)), to: nil, from: self) { return true }
         }
+        // ⌘↩ with the keyboard in a data grid is the Quick Look Editor of the current cell, not a run key.
+        if keys == .command, event.keyCode == 36, let grid = firstResponder as? GridTableView, grid.performKeyEquivalent(with: event) {
+            return true
+        }
         // Run Current Query and Run All Queries (⌘↩ and ⇧⌘↩ unless changed in Preferences > Keymap) are taken here:
         // the menu cannot tell Return with Shift from Return without it.
         if let pressed = Shortcut(event: event) {

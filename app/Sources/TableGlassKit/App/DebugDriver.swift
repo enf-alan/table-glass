@@ -76,6 +76,11 @@ final class DebugDriver: NSObject {
     private let hidesWindows = !UserDefaults.standard.bool(forKey: "debug.onscreen")
     static let hiddenLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
 
+    /// True while a driver runs and keeps the windows out of sight: a new window starts there, so that it never flashes up.
+    @MainActor static var keepsWindowsHidden: Bool {
+        sharedFolder != nil && !UserDefaults.standard.bool(forKey: "debug.onscreen")
+    }
+
     private func hideWindows() {
         guard hidesWindows else { return }
         for window in NSApp.windows where window.isVisible && window.level != Self.hiddenLevel {
