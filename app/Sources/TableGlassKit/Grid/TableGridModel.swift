@@ -1629,19 +1629,17 @@ public final class TableGridModel {
     public func presetFilter(column: String, value: GridValue) {
         var line = FilterLine(column: column)
         line.value = value.copyText
-        guard let filter = try? line.filter() else { return }
-        filterLines = [line]
-        appliedFilters = [filter]
-        appliedLineIDs = [line.id]
-        appliedLines = [line.id: line]
-        showsFilterBar = true
-        offset = 0
+        preset(line)
     }
 
     /// Starts the grid with one condition written as SQL, shown as a "Raw SQL" line of the filter bar.
     public func presetRawFilter(_ condition: String) {
         var line = FilterLine(column: nil)
         line.value = condition
+        preset(line)
+    }
+
+    func preset(_ line: FilterLine) {
         guard let filter = try? line.filter() else { return }
         filterLines = [line]
         appliedFilters = [filter]

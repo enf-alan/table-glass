@@ -64,7 +64,7 @@ extension WorkspaceModel {
     /// then suggests them behind "schema.", and changing the schema shows them at once.
     func loadOtherSchemas() {
         schemaLoad?.cancel()
-        guard let lister = schemaLister, !SidebarSettings.shared.lazyLoadsSchemas else {
+        guard let lister = schemaLister, !SidebarSettings.shared.lazyLoadsSchemas, !loadsLazily else {
             otherSchemas = [:]
             return
         }

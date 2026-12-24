@@ -114,6 +114,11 @@ public final class WelcomeModel {
         }
     }
 
+    /// The form for a connection that was opened by a link: saving puts it in the list.
+    public func keep(_ connection: SavedConnection, password: String?, sshPassword: String?) {
+        openForm(connection, isNew: true, group: nil, password: password, sshPassword: sshPassword)
+    }
+
     private func openForm(
         _ connection: SavedConnection, isNew: Bool, group: UUID?,
         password: String? = nil, sshPassword: String? = nil

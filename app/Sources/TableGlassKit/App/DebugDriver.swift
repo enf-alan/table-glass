@@ -314,6 +314,11 @@ final class DebugDriver: NSObject {
             return "closed \(window.title)"
         case "alert":
             return try answerAlert(target)
+        case "open":
+            // As if another app or Finder asked to open this link or file.
+            guard let url = target.hasPrefix("/") ? URL(fileURLWithPath: target) : URL(string: target) else { throw Failure(description: "not a URL") }
+            NSApp.delegate?.application?(NSApp, open: [url])
+            return "asked to open it"
         default:
             throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, pasteboard, menu, grid, cell, header, close or alert")
         }

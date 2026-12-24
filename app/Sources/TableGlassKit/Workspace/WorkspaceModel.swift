@@ -268,6 +268,8 @@ public final class WorkspaceModel {
     /// The schema that was chosen; `nil` is the one the connection starts in.
     var shownSchema: String?
     var otherSchemas: [String: [SidebarSection]] = [:]
+    /// Opened by a link with `lazyload`: the other schemas are read only when they are opened.
+    @ObservationIgnored public var loadsLazily = false
     @ObservationIgnored var schemaLoad: Task<Void, Never>?
     public var showsNewSchema = false
     public var newSchemaName = ""
