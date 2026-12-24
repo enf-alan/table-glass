@@ -726,24 +726,86 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, QueryRunning {
     }
 }
 
+/// The core's Redis and Valkey connection, as the key browser and the editor ask it.
+struct CoreRedis: RedisCommanding {
+    let link: KeyValueConnection
+
+    static func value(_ reply: RedisReply) -> RedisValue {
+        switch reply {
+        case .nil: .null
+        case .int(let value): .int(value)
+        case .double(let value): .double(value)
+        case .bool(let value): .bool(value)
+        case .status(let value): .status(value)
+        case .text(let value): .text(value)
+        case .bytes(let value): .bytes(value)
+        case .array(let items): .array(items.map(value))
+        }
+    }
+
+    func send(_ words: [String]) async throws -> RedisValue {
+        try await translating { Self.value(try await link.runCommand(arguments: words.map { Data($0.utf8) }).reply) }
+    }
+
+    func scan(cursor: UInt64, pattern: String?, type: String?) async throws -> (keys: [RedisKey], next: UInt64) {
+        let page = try await translating { try await link.scanKeys(cursor: cursor, pattern: pattern, count: 1000, keyType: type) }
+        let keys = page.keys.map { RedisKey(name: $0.name, type: $0.keyType, ttl: $0.ttlMs.map { Int(($0 + 999) / 1000) }) }
+        return (keys, page.nextCursor)
+    }
+
+    func transact(_ commands: [[String]]) async throws -> [RedisValue] {
+        try await translating { try await link.runTransaction(commands: commands.map { $0.map { Data($0.utf8) } }).map(Self.value) }
+    }
+
+    func cancel() {
+        link.cancel()
+    }
+}
+
 struct KeyValueBackend: WorkspaceBackend {
     let link: KeyValueConnection
+    let rows: RedisBrowser
+    let commands: RedisRunner
+
+    init(link: KeyValueConnection) {
+        self.link = link
+        let redis = CoreRedis(link: link)
+        rows = RedisBrowser(link: redis)
+        commands = RedisRunner(link: redis) { line in
+            // The core splits the line the way redis-cli does.
+            try await translating { CoreRedis.value(try await link.runCommandLine(line: line).reply) }
+        }
+    }
+
+    var browser: TableBrowsing? { rows }
+    var runner: QueryRunning? { commands }
 
     func serverVersion() async throws -> String {
         try await translating { try await link.serverVersion() }
     }
 
+    /// "All keys", then one entry per prefix that several keys share.
     func loadItems() async throws -> [SidebarSection] {
-        // The first keys only; the key browser pages through the rest.
-        let page = try await translating { try await link.scanKeys(cursor: 0, pattern: nil, count: 500, keyType: nil) }
-        let items = page.keys.map { SidebarItem(name: $0.name, kind: .key, group: "Keys") }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return items.isEmpty ? [] : [SidebarSection(title: "Keys", items: items)]
+        let names = try await rows.allNames()
+        return [SidebarSection(title: "Keys", items: RedisText.groups(of: names).map { SidebarItem(name: $0, kind: .key, group: "Keys") })]
     }
 
     func disconnect() async {
         await link.disconnect()
     }
+}
+
+extension KeyValueBackend: DatabaseSwitching {
+    func listDatabases() async throws -> [DatabaseEntry] {
+        try await translating { try await link.listDatabases() }.map {
+            DatabaseEntry(name: String($0.index), isCurrent: $0.isCurrent, detail: $0.keyCount == 1 ? "1 key" : "\($0.keyCount.formatted()) keys")
+        }
+    }
+
+    // The numbered databases of a server are fixed.
+    var managesDatabases: Bool { false }
+    func createDatabase(named name: String) async throws {}
+    func dropDatabase(named name: String) async throws {}
 }
 
 struct DocumentBackend: WorkspaceBackend {
