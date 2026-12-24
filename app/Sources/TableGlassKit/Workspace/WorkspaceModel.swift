@@ -331,6 +331,9 @@ public final class WorkspaceModel {
     /// Whether this kind of database has table structures to show.
     public var backendEditsStructure: Bool { backend is StructureEditing }
 
+    /// What this connection's query tabs are written in.
+    public var queryLanguage: QueryLanguage { backend?.runner?.language ?? .sql }
+
     /// The structure of the tab in front, while that tab shows it.
     public var currentStructure: StructureModel? {
         if let id = selectedTabID, let new = newTables[id] { return new }

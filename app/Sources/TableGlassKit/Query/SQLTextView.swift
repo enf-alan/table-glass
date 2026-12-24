@@ -7,6 +7,8 @@ struct SQLTextView: NSViewRepresentable {
     @Binding var selection: NSRange
     let style: AppStyle
     let backslashEscapes: Bool
+    /// False for Redis commands and MongoDB statements: no SQL keywords are coloured or suggested.
+    var sql = true
     /// Counts up when the text was set from outside; the selection is then taken from the binding.
     var revision = 0
     /// A change to make through the text view (so it can be undone); made once per `editRevision`.
@@ -152,7 +154,7 @@ struct SQLTextView: NSViewRepresentable {
         private var forcedList = false
 
         func suggestions(forced: Bool) -> SQLCompleter.Suggestions? {
-            guard let view, view.selectedRange().length == 0 else { return nil }
+            guard parent.sql, let view, view.selectedRange().length == 0 else { return nil }
             return SQLCompleter.suggestions(
                 text: view.string, caret: view.selectedRange().location, catalog: parent.catalog(), options: parent.completion,
                 backslashEscapes: parent.backslashEscapes, forced: forced
@@ -230,7 +232,7 @@ struct SQLTextView: NSViewRepresentable {
                 let colour: NSColor?
                 switch token.kind {
                 case .word:
-                    colour = SQLScanner.keywords.contains(text.substring(with: token.range).lowercased()) ? NSColor(style.keyword.color) : nil
+                    colour = parent.sql && SQLScanner.keywords.contains(text.substring(with: token.range).lowercased()) ? NSColor(style.keyword.color) : nil
                 case .string: colour = NSColor(style.string.color)
                 case .number: colour = NSColor(style.number.color)
                 case .comment: colour = NSColor(style.muted.color)

@@ -55,12 +55,73 @@ public enum SafeGate {
         return !words.contains("where")
     }
 
+    /// Redis commands that only read.
+    static let redisReads: Set<String> = [
+        "GET", "MGET", "GETRANGE", "STRLEN", "EXISTS", "TYPE", "TTL", "PTTL", "EXPIRETIME", "PEXPIRETIME", "SCAN", "KEYS", "RANDOMKEY", "DBSIZE",
+        "HGET", "HMGET", "HGETALL", "HKEYS", "HVALS", "HLEN", "HEXISTS", "HSTRLEN", "HSCAN", "HRANDFIELD",
+        "LRANGE", "LLEN", "LINDEX", "LPOS", "SMEMBERS", "SCARD", "SISMEMBER", "SMISMEMBER", "SRANDMEMBER", "SSCAN", "SINTER", "SUNION", "SDIFF",
+        "ZRANGE", "ZREVRANGE", "ZRANGEBYSCORE", "ZREVRANGEBYSCORE", "ZRANGEBYLEX", "ZCARD", "ZCOUNT", "ZSCORE", "ZMSCORE", "ZRANK", "ZREVRANK", "ZSCAN",
+        "XRANGE", "XREVRANGE", "XLEN", "XINFO", "BITCOUNT", "GETBIT", "PFCOUNT", "GEOPOS", "GEODIST", "JSON.GET", "JSON.MGET", "JSON.TYPE",
+        "INFO", "PING", "ECHO", "TIME", "LASTSAVE", "MEMORY", "OBJECT", "DUMP",
+    ]
+
+    /// MongoDB commands that only read.
+    static let mongoReads: Set<String> = [
+        "find", "count", "distinct", "listindexes", "listcollections", "listdatabases", "ping", "hello", "ismaster", "buildinfo",
+        "dbstats", "collstats", "serverstatus", "connectionstatus", "explain", "hostinfo", "datasize",
+    ]
+
+    /// The command a MongoDB statement sends, when it sends one; `nil` for a read, or text that is not a statement.
+    private static func mongoCommand(_ statement: String) -> JSONValue? {
+        guard case .command(let json, _)? = try? MongoText.request(statement, database: "db", rowLimit: nil) else { return nil }
+        return try? JSONValue(parsing: json)
+    }
+
+    /// Whether a statement only reads, in the language of its connection.
+    public static func isReadOnly(_ statement: String, language: QueryLanguage) -> Bool {
+        switch language {
+        case .sql:
+            return isReadOnly(statement)
+        case .redis:
+            let word = statement.split(whereSeparator: \.isWhitespace).first.map { $0.uppercased() } ?? ""
+            return redisReads.contains(word)
+        case .mongo:
+            guard let request = try? MongoText.request(statement, database: "db", rowLimit: nil) else { return false }
+            guard case .command(let json, _) = request else { return true }
+            guard let command = try? JSONValue(parsing: json), let name = command.fields?.first?.name.lowercased() else { return false }
+            if name == "aggregate" {
+                // A pipeline reads unless a stage writes its result somewhere.
+                let stages = command["pipeline"]?.items ?? []
+                return !stages.contains { stage in stage.fields?.contains { $0.name == "$out" || $0.name == "$merge" } ?? false }
+            }
+            return mongoReads.contains(name)
+        }
+    }
+
+    /// Whether a statement changes or deletes everything it could: an UPDATE or DELETE with no WHERE,
+    /// a MongoDB updateMany or deleteMany with an empty filter, a Redis FLUSHDB or FLUSHALL.
+    public static func sweeps(_ statement: String, language: QueryLanguage) -> Bool {
+        switch language {
+        case .sql:
+            return lacksWhere(statement)
+        case .redis:
+            let word = statement.split(whereSeparator: \.isWhitespace).first.map { $0.uppercased() } ?? ""
+            return word == "FLUSHDB" || word == "FLUSHALL"
+        case .mongo:
+            guard let command = mongoCommand(statement) else { return false }
+            let updates = command["updates"]?.items ?? []
+            let deletes = command["deletes"]?.items ?? []
+            return updates.contains { $0["q"]?.fields?.isEmpty == true && $0["multi"] == .bool(true) }
+                || deletes.contains { $0["q"]?.fields?.isEmpty == true && $0["limit"]?.intValue == 0 }
+        }
+    }
+
     /// Whether this level asks before these statements.
-    public static func asks(_ mode: SafeMode, for statements: [String]) -> Bool {
+    public static func asks(_ mode: SafeMode, for statements: [String], language: QueryLanguage = .sql) -> Bool {
         switch mode {
         case .silent: false
         case .alert1, .safe1: true
-        case .alert2, .safe2: !statements.allSatisfy(isReadOnly)
+        case .alert2, .safe2: !statements.allSatisfy { isReadOnly($0, language: language) }
         }
     }
 
@@ -94,6 +155,8 @@ public struct SafePrompt: Equatable, Sendable {
     public var withoutWhere = 0
     /// True when the question is asked only because of those (the connection's level would not ask).
     public var onlyWarns = false
+    /// What the statements are written in, for the wording of that warning.
+    public var language = QueryLanguage.sql
 }
 
 extension WorkspaceModel {
@@ -109,9 +172,11 @@ extension WorkspaceModel {
     /// Silent Mode never asks; Alert Mode shows the statements; Safe Mode also
     /// wants the connection's password (when the connection has one stored).
     public func confirmSending(_ statements: [String]) async -> Bool {
-        let risky = settings?.warnsWithoutWhere == true ? statements.filter(SafeGate.lacksWhere) : []
-        if SafeGate.asks(connection.safeMode, for: statements) {
+        let language = queryLanguage
+        let risky = settings?.warnsWithoutWhere == true ? statements.filter { SafeGate.sweeps($0, language: language) } : []
+        if SafeGate.asks(connection.safeMode, for: statements, language: language) {
             var prompt = SafePrompt(purpose: .send, statements: statements, needsPassword: isSafeLevel && storedPassword != nil)
+            prompt.language = language
             prompt.withoutWhere = risky.count
             return await ask(prompt)
         }
@@ -119,6 +184,7 @@ extension WorkspaceModel {
         // The level would not ask, but these change every row: show just them.
         var prompt = SafePrompt(purpose: .send, statements: risky, needsPassword: false)
         prompt.withoutWhere = risky.count
+        prompt.language = language
         prompt.onlyWarns = true
         return await ask(prompt)
     }
@@ -173,11 +239,7 @@ struct SafePromptView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if prompt.withoutWhere > 0, !prompt.onlyWarns {
-                let warning = prompt.statements.count == 1
-                    ? "It has no WHERE: it changes or deletes every row of its table."
-                    : prompt.withoutWhere == 1
-                        ? "One of them is an UPDATE or DELETE without WHERE: it changes every row of its table."
-                        : "\(prompt.withoutWhere) of them are an UPDATE or DELETE without WHERE: they change every row of their tables."
+                let warning = SafeWords.warning(prompt)
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -229,7 +291,7 @@ struct SafePromptView: View {
 
     private var title: String {
         switch prompt.purpose {
-        case .send: prompt.onlyWarns ? "No WHERE: every row is changed" : "\(level) is on"
+        case .send: prompt.onlyWarns ? SafeWords.title(prompt.language) : "\(level) is on"
         case .changeLevel(let mode): "Change \(level) to \(mode.label)?"
         }
     }
@@ -237,9 +299,7 @@ struct SafePromptView: View {
     private var explanation: String {
         switch prompt.purpose {
         case .send where prompt.onlyWarns:
-            return prompt.statements.count == 1
-                ? "This statement has no WHERE, so it changes or deletes every row of its table in \(model.connection.title). Send it anyway?"
-                : "These \(prompt.statements.count) statements have no WHERE, so each changes or deletes every row of its table in \(model.connection.title). Send them anyway?"
+            return SafeWords.question(prompt, connection: model.connection.title)
         case .send:
             let count = prompt.statements.count
             let what = count == 1 ? "This statement is" : "These \(count) statements are"
@@ -248,6 +308,54 @@ struct SafePromptView: View {
                 : "\(what) about to be sent to \(model.connection.title)."
         case .changeLevel:
             return "This lowers the protection of \(model.connection.title). Type the password of the connection to change it."
+        }
+    }
+}
+
+/// The words of the warning about a statement that changes everything, in each language.
+enum SafeWords {
+    static func title(_ language: QueryLanguage) -> String {
+        switch language {
+        case .sql: "No WHERE: every row is changed"
+        case .mongo: "Empty filter: every document is changed"
+        case .redis: "Every key is deleted"
+        }
+    }
+
+    /// The line under the statements when the level asks anyway.
+    static func warning(_ prompt: SafePrompt) -> String {
+        let one = prompt.statements.count == 1
+        let count = prompt.withoutWhere
+        switch prompt.language {
+        case .sql:
+            return one ? "It has no WHERE: it changes or deletes every row of its table."
+                : count == 1 ? "One of them is an UPDATE or DELETE without WHERE: it changes every row of its table."
+                : "\(count) of them are an UPDATE or DELETE without WHERE: they change every row of their tables."
+        case .mongo:
+            return one ? "Its filter is empty: it changes or deletes every document of its collection."
+                : count == 1 ? "One of them has an empty filter: it changes or deletes every document of its collection."
+                : "\(count) of them have an empty filter: they change or delete every document of their collections."
+        case .redis:
+            return one ? "It deletes every key." : count == 1 ? "One of them deletes every key." : "\(count) of them delete every key."
+        }
+    }
+
+    /// The question when the level would not ask but the statements change everything.
+    static func question(_ prompt: SafePrompt, connection: String) -> String {
+        let count = prompt.statements.count
+        switch prompt.language {
+        case .sql:
+            return count == 1
+                ? "This statement has no WHERE, so it changes or deletes every row of its table in \(connection). Send it anyway?"
+                : "These \(count) statements have no WHERE, so each changes or deletes every row of its table in \(connection). Send them anyway?"
+        case .mongo:
+            return count == 1
+                ? "This statement has an empty filter, so it changes or deletes every document of its collection in \(connection). Send it anyway?"
+                : "These \(count) statements have an empty filter, so each changes or deletes every document of its collection in \(connection). Send them anyway?"
+        case .redis:
+            return count == 1
+                ? "This command deletes every key of its database in \(connection). Send it anyway?"
+                : "These \(count) commands delete every key of their databases in \(connection). Send them anyway?"
         }
     }
 }
