@@ -81,14 +81,20 @@ public struct SidebarItem: Identifiable, Equatable, Sendable {
     public let kind: Kind
     /// The title of the section the item is listed under.
     public let group: String
+    /// The schema the item is in, where the engine has schemas.
+    public let schema: String?
 
     public var id: String { group + "/" + name }
 
-    public init(name: String, kind: Kind, group: String) {
+    public init(name: String, kind: Kind, group: String, schema: String? = nil) {
         self.name = name
         self.kind = kind
         self.group = group
+        self.schema = schema
     }
+
+    /// Whether the item has rows to show in the data grid.
+    public var hasRows: Bool { kind == .table || kind == .view }
 }
 
 public struct SidebarSection: Identifiable, Equatable, Sendable {
@@ -110,6 +116,12 @@ public protocol WorkspaceBackend: Sendable {
     /// The item list, in sections ("Tables", "Views", ...).
     func loadItems() async throws -> [SidebarSection]
     func disconnect() async
+    /// Reads table rows; `nil` for engines whose screens are not tables of rows.
+    var browser: TableBrowsing? { get }
+}
+
+extension WorkspaceBackend {
+    public var browser: TableBrowsing? { nil }
 }
 
 /// Opens connections for workspace windows.
@@ -124,7 +136,9 @@ public final class WorkspaceModel {
     public private(set) var connection: SavedConnection
     public var link: WorkspaceLink = .notConnected
 
-    public private(set) var tabs: [WorkspaceTab] = []
+    public private(set) var tabs: [WorkspaceTab] = [] {
+        didSet { if tabs.map(\.id) != oldValue.map(\.id) { pruneGrids() } }
+    }
     public private(set) var selectedTabID: UUID?
 
     /// The tab under the pointer, which shows its close button.
@@ -151,6 +165,32 @@ public final class WorkspaceModel {
     public var selectedItemID: String?
     /// True while the item list is being read.
     public private(set) var isLoadingItems = false
+
+    /// The data grid of each tab that shows a table or view.
+    public private(set) var grids: [UUID: TableGridModel] = [:]
+    /// The item each item tab shows, to open its grid again after a reconnect.
+    @ObservationIgnored private var tabItems: [UUID: SidebarItem] = [:]
+
+    /// The grid of the tab in front, if that tab shows rows.
+    public var currentGrid: TableGridModel? {
+        selectedTabID.flatMap { grids[$0] }
+    }
+
+    private func attachGrid(to tab: UUID, _ item: SidebarItem) {
+        tabItems[tab] = item
+        if item.hasRows, let browser = backend?.browser {
+            grids[tab] = TableGridModel(table: item.name, schema: item.schema, browser: browser)
+        } else {
+            grids[tab] = nil
+        }
+    }
+
+    /// Forgets the grids of tabs that are gone or no longer show an item.
+    private func pruneGrids() {
+        let itemTabs = Set(tabs.filter { if case .item = $0.kind { true } else { false } }.map(\.id))
+        grids = grids.filter { itemTabs.contains($0.key) }
+        tabItems = tabItems.filter { itemTabs.contains($0.key) }
+    }
 
     @ObservationIgnored private let connector: WorkspaceConnector?
     @ObservationIgnored private var backend: WorkspaceBackend?
@@ -189,6 +229,8 @@ public final class WorkspaceModel {
             backend = opened
             serverVersion = (try? await opened.serverVersion()) ?? ""
             link = .connected
+            // Tabs that were open before a reconnect read their rows over the new connection.
+            for (tab, item) in tabItems { attachGrid(to: tab, item) }
             log("-- Connected to \(connection.title)\(serverVersion.isEmpty ? "" : " (\(serverVersion))")")
             await reloadItems()
         } catch {
@@ -224,6 +266,7 @@ public final class WorkspaceModel {
         attempt += 1
         let old = backend
         backend = nil
+        grids = [:]
         sections = []
         serverVersion = ""
         selectedItemID = nil
@@ -260,6 +303,7 @@ public final class WorkspaceModel {
             case .empty, .item:
                 tabs[index].kind = .item(name: item.name)
                 tabs[index].customName = nil
+                attachGrid(to: tabs[index].id, item)
                 return
             case .query:
                 break
@@ -269,10 +313,14 @@ public final class WorkspaceModel {
             if let index = tabs.firstIndex(where: { $0.id == reusable.id }) {
                 tabs[index].kind = .item(name: item.name)
                 selectedTabID = reusable.id
+                attachGrid(to: reusable.id, item)
                 return
             }
         }
         newTab(.item(name: item.name))
+        if let id = selectedTabID {
+            attachGrid(to: id, item)
+        }
     }
 
     public var selectedTab: WorkspaceTab? {

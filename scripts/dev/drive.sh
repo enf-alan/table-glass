@@ -15,6 +15,9 @@
 #   scripts/dev/drive.sh scroll <target> [lines]     turn the scroll wheel over it; negative scrolls up
 #   scripts/dev/drive.sh value <target>             print a field's value
 #   scripts/dev/drive.sh menu <title> <title>...    run a menu bar item
+#   scripts/dev/drive.sh grid [rows]                the data grid: columns, selection, first rows
+#   scripts/dev/drive.sh cell <row> <col> [cmd|shift]  click a cell; "cell <row> <col> menu <item>..." for its menu
+#   scripts/dev/drive.sh header <column> [item...]  click a column header, or choose from its menu
 #   scripts/dev/drive.sh alert <button title>       answer the alert that is up
 #   scripts/dev/drive.sh close [window title]       close a window
 #   scripts/dev/drive.sh panel [path]               the file that open and save panels answer with; no path: real panels
@@ -34,7 +37,7 @@ DIR="$ROOT/build/dev/driver"
 BIN="$ROOT/build/dev"
 SRC="$ROOT/scripts/dev/src"
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -ge 1 ] || usage
 OP="$1"; shift
 
@@ -72,7 +75,7 @@ import json, sys
 out = {}
 for pair in sys.argv[1:]:
     key, value = pair.split("=", 1)
-    if key in ("index", "count"):
+    if key in ("index", "count", "row", "column"):
         out[key] = int(value)
     elif key in ("modifiers", "path"):
         out[key] = json.loads(value)
@@ -112,6 +115,27 @@ case "$OP" in
     scroll) [ $# -ge 1 ] || usage; send "$(json op=scroll target="$1" count="${2:-5}")" ;;
     value) [ $# -ge 1 ] || usage; send "$(json op=value target="$1")" ;;
     menu) [ $# -ge 1 ] || usage; send "$(json op=menu path="$(list "$@")")" ;;
+    grid) send "$(json op=grid count="${1:-5}")" ;;
+    cell)
+        # cell <row> <column> [modifier]            click a cell of the data grid
+        # cell <row> <column> menu <item> [sub...]  right-click it and choose from its menu
+        [ $# -ge 2 ] || usage; R="$1"; C="$2"; shift 2
+        if [ "${1:-}" = menu ]; then
+            shift; send "$(json op=cell row="$R" column="$C" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)"
+        else
+            send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
+        fi
+        ;;
+    header)
+        # header <column>                 click a column header of the data grid
+        # header <column> <item> [sub...]  right-click it and choose from its menu
+        [ $# -ge 1 ] || usage; T="$1"; shift
+        if [ $# -ge 1 ]; then
+            send "$(json op=header target="$T" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)"
+        else
+            send "$(json op=header target="$T")"
+        fi
+        ;;
     alert) [ $# -ge 1 ] || usage; send "$(json op=alert target="$1")" ;;
     close) send "$(json op=close target="${1:-}")" ;;
     panel) mkdir -p "$DIR"; printf '%s' "${1:-}" > "$DIR/panel-path" ;;

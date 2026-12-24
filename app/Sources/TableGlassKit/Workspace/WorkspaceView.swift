@@ -33,7 +33,7 @@ struct WorkspaceView: View {
             }
             .layoutPriority(1)
             if model.showsDetail {
-                RowDetailSidebar(style: style)
+                RowDetailSidebar(model: model, style: style)
                     .frame(minWidth: 200, idealWidth: 260, maxWidth: 480)
             }
         }
@@ -71,10 +71,20 @@ struct WorkspaceView: View {
                     text: "The SQL editor is not built yet. It comes with the next parts of TableGlass.", style: style
                 )
             case .item(let name):
-                Placeholder(
-                    symbol: "tablecells", title: name,
-                    text: "The data grid is not built yet. It comes with the next part of TableGlass.", style: style
-                )
+                if let grid = model.grids[tab.id] {
+                    TableContentView(model: grid, style: style)
+                        .id(ObjectIdentifier(grid))
+                } else if model.link != .connected {
+                    Placeholder(
+                        symbol: "bolt.slash", title: name,
+                        text: "Not connected. Press ⇧⌘R to connect again.", style: style
+                    )
+                } else {
+                    Placeholder(
+                        symbol: "tablecells", title: name,
+                        text: "This kind of item has no screen yet. It comes with a later part of TableGlass.", style: style
+                    )
+                }
             }
         } else {
             Placeholder(
@@ -179,6 +189,10 @@ struct WorkspaceSidebar: View {
                             Label(item.name, systemImage: symbol(item.kind))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                // A click on the item that is already selected shows its tab again.
+                                .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
                                 .uiID("item.\(item.name)")
                                 .tag(item.id)
                                 .listRowSeparator(.hidden)
@@ -455,13 +469,43 @@ struct ConsoleLogView: View {
 // MARK: Row detail sidebar
 
 struct RowDetailSidebar: View {
+    let model: WorkspaceModel
     let style: AppStyle
 
     var body: some View {
-        Placeholder(
-            symbol: "sidebar.right", title: "No row selected",
-            text: "Select a row to see and edit its values here.", style: style
-        )
+        Group {
+            if let row = model.currentGrid?.detailRow {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, field in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(field.column.name)
+                                        .font(.caption.weight(.semibold))
+                                    Text(field.column.typeName)
+                                        .font(.caption)
+                                        .foregroundStyle(style.secondary)
+                                }
+                                Text(field.value.display)
+                                    .font(.callout)
+                                    .foregroundStyle(field.value.isPlaceholder ? style.secondary : style.foreground.color)
+                                    .textSelection(.enabled)
+                                    .lineLimit(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(6)
+                                    .background(style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+            } else {
+                Placeholder(
+                    symbol: "sidebar.right", title: "No row selected",
+                    text: "Select a row to see its values here.", style: style
+                )
+            }
+        }
         // Below the toolbar, which the content runs under.
         .padding(.top, 8)
         .uiID("detail")

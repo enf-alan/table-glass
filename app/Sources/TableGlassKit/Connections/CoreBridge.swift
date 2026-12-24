@@ -196,8 +196,28 @@ private func translating<T>(_ work: () async throws -> T) async throws -> T {
     }
 }
 
-struct SQLBackend: WorkspaceBackend {
+struct SQLBackend: WorkspaceBackend, TableBrowsing {
     let link: SqlConnection
+
+    var browser: TableBrowsing? { self }
+
+    func fetchPage(table: String, schema: String?, sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
+        let request = PageRequest(
+            table: TableRef(schema: schema, name: table), filters: [],
+            sorts: sorts.map { Sort(column: $0.column, descending: $0.descending) },
+            limit: UInt32(clamping: limit), offset: UInt64(clamping: offset)
+        )
+        let page = try await translating { try await link.fetchPage(request: request) }
+        return GridPage(
+            columns: page.columns.map { GridColumn(name: $0.name, typeName: $0.typeName) },
+            rows: page.rows.map { $0.map(GridValue.init) }
+        )
+    }
+
+    func countRows(table: String, schema: String?) async throws -> Int {
+        let count = try await translating { try await link.countRows(table: TableRef(schema: schema, name: table), filters: []) }
+        return Int(clamping: count)
+    }
 
     func serverVersion() async throws -> String {
         try await translating { try await link.serverVersion() }
@@ -211,7 +231,7 @@ struct SQLBackend: WorkspaceBackend {
         ]
         return order.compactMap { kind, title, itemKind in
             let items = objects.filter { $0.kind == kind }.map { object in
-                SidebarItem(name: object.name, kind: itemKind, group: title)
+                SidebarItem(name: object.name, kind: itemKind, group: title, schema: object.schema)
             }
             return items.isEmpty ? nil : SidebarSection(title: title, items: items)
         }
@@ -268,5 +288,42 @@ struct DocumentBackend: WorkspaceBackend {
 
     func disconnect() async {
         await link.disconnect()
+    }
+}
+
+extension GridValue {
+    /// A value from the database core, as the grid shows it.
+    init(_ value: Value) {
+        switch value {
+        case .null: self = .null
+        case .bool(let value): self = .bool(value)
+        case .int(let value): self = .number(String(value))
+        case .uInt(let value): self = .number(String(value))
+        case .float(let value): self = .number(Self.plain(value))
+        case .decimal(let value): self = .number(value)
+        case .text(let value), .uuid(let value): self = .text(value)
+        case .bytes(let value): self = .binary(value)
+        case .date(let value), .time(let value), .dateTime(let value), .dateTimeTz(let value): self = .moment(value)
+        case .json(let value): self = .json(value)
+        case .array(let values): self = .text("{" + values.map { GridValue($0).copyText }.joined(separator: ",") + "}")
+        }
+    }
+
+    /// 3.0 as "3", 0.1 as "0.1": no trailing ".0", no exponent for everyday sizes.
+    static func plain(_ value: Double) -> String {
+        if value.isFinite, value == value.rounded(), abs(value) < 1e15 {
+            return String(Int64(value))
+        }
+        let text = String(value)
+        guard value.isFinite, text.contains("e"), abs(value) >= 1e-12, abs(value) < 1e21 else { return text }
+        // 1e-06 as 0.000001: everyday sizes are written out.
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.maximumFractionDigits = 20
+        formatter.maximumSignificantDigits = 17
+        formatter.usesSignificantDigits = true
+        return formatter.string(from: NSNumber(value: value)) ?? text
     }
 }

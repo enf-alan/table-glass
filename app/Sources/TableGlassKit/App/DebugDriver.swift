@@ -178,6 +178,41 @@ final class DebugDriver: NSObject {
             return try value(of: try find(target, index: index))
         case "menu":
             return try menu(command["path"] as? [String] ?? [])
+        case "grid":
+            return try describeGrid(rows: command["count"] as? Int ?? 5)
+        case "cell":
+            // A click on a cell; with a path, a right-click that picks that menu item.
+            let path = command["path"] as? [String] ?? []
+            let table = try gridTable()
+            let row = command["row"] as? Int ?? 0
+            let column = command["column"] as? Int ?? 0
+            guard row < table.numberOfRows, column < table.numberOfColumns else {
+                throw Failure(description: "the grid has \(table.numberOfRows) rows and \(table.numberOfColumns) columns")
+            }
+            table.scrollRowToVisible(row)
+            table.scrollColumnToVisible(column)
+            let rect = table.frameOfCell(atColumn: column, row: row)
+            if !path.isEmpty {
+                pendingMenuPath = path
+                lastMenuResult = "the menu did not open"
+            }
+            return try press(
+                in: table, at: NSPoint(x: rect.midX, y: rect.midY), right: !path.isEmpty,
+                modifiers: try flags(command["modifiers"] as? [String] ?? []), count: command["count"] as? Int ?? 1
+            )
+        case "header":
+            let path = command["path"] as? [String] ?? []
+            let table = try gridTable()
+            guard let header = table.headerView,
+                  let column = table.tableColumns.firstIndex(where: { $0.title == target })
+            else { throw Failure(description: "no column \"\(target)\"; there are: \(try gridTable().tableColumns.map(\.title))") }
+            table.scrollColumnToVisible(column)
+            let rect = header.headerRect(ofColumn: column)
+            if !path.isEmpty {
+                pendingMenuPath = path
+                lastMenuResult = "the menu did not open"
+            }
+            return try press(in: header, at: NSPoint(x: rect.midX, y: rect.midY), right: !path.isEmpty, modifiers: [], count: 1)
         case "close":
             guard let window = NSApp.windows.last(where: { $0.isVisible && ($0.title == target || target.isEmpty) }) else {
                 throw Failure(description: "no window titled \"\(target)\"")
@@ -187,7 +222,7 @@ final class DebugDriver: NSObject {
         case "alert":
             return try answerAlert(target)
         default:
-            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, menu, close or alert")
+            throw Failure(description: "unknown op \"\(op)\"; use tree, windows, click, type, key, choose, context, menuresult, toolbar, slide, scroll, value, menu, grid, cell, header, close or alert")
         }
     }
 
@@ -219,7 +254,7 @@ final class DebugDriver: NSObject {
         UIMarker.MarkerView.all.allObjects.compactMap { view in
             guard let window = view.window, let frame = view.screenFrame else { return nil }
             return Element(
-                object: view, window: window, role: "Control", identifier: view.markerID, label: "", value: "",
+                object: view, window: window, role: "Control", identifier: view.markerID, label: "", value: view.markerText,
                 frame: frame, enabled: true, depth: 1
             )
         }.sorted { ($0.window.windowNumber, -$0.frame.maxY, $0.frame.minX) < ($1.window.windowNumber, -$1.frame.maxY, $1.frame.minX) }
@@ -539,6 +574,80 @@ final class DebugDriver: NSObject {
             // After the menu has closed and its tracking loop has ended.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { owner.performActionForItem(at: index) }
         }
+    }
+
+    // MARK: The data grid
+
+    /// The grid of the window in front.
+    private func gridTable() throws -> NSTableView {
+        func search(_ view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView, table.accessibilityIdentifier() == "grid.table", !table.isHiddenOrHasHiddenAncestor {
+                return table
+            }
+            for child in view.subviews {
+                if let found = search(child) { return found }
+            }
+            return nil
+        }
+        let windows = NSApp.windows.filter { $0.isVisible }.sorted { $0.orderedIndex < $1.orderedIndex }
+        for window in windows {
+            if let content = window.contentView, let table = search(content) { return table }
+        }
+        throw Failure(description: "no data grid is on screen")
+    }
+
+    /// The grid as text: its columns with their order marks, the selection, and the first rows.
+    private func describeGrid(rows: Int) throws -> [String] {
+        let table = try gridTable()
+        let columns = table.tableColumns.map { column -> String in
+            let mark = table.indicatorImage(in: column).map { $0.name() == "NSDescendingSortIndicator" ? " ▼" : " ▲" } ?? ""
+            return column.title + mark
+        }
+        var lines = [
+            "columns: " + columns.joined(separator: " | "),
+            "rows: \(table.numberOfRows), selected: \(table.selectedRowIndexes.map { String($0) }.joined(separator: ","))",
+        ]
+        for row in 0..<min(rows, table.numberOfRows) {
+            let cells = (0..<table.numberOfColumns).map { column -> String in
+                let view = table.view(atColumn: column, row: row, makeIfNecessary: true) as? NSTableCellView
+                return view?.textField?.stringValue ?? "?"
+            }
+            lines.append("\(row): " + cells.joined(separator: " | "))
+        }
+        return lines
+    }
+
+    private func flags(_ modifiers: [String]) throws -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        for modifier in modifiers {
+            switch modifier.lowercased() {
+            case "cmd", "command": flags.insert(.command)
+            case "shift": flags.insert(.shift)
+            case "alt", "option": flags.insert(.option)
+            case "ctrl", "control": flags.insert(.control)
+            default: throw Failure(description: "unknown modifier \"\(modifier)\"")
+            }
+        }
+        return flags
+    }
+
+    /// A mouse press and release at a point of a view.
+    private func press(in view: NSView, at point: NSPoint, right: Bool, modifiers: NSEvent.ModifierFlags, count: Int) throws -> String {
+        guard let window = view.window else { throw Failure(description: "the grid is not in a window") }
+        focus(window)
+        let place = view.convert(point, to: nil)
+        let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
+        let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
+        for click in 1...max(1, count) {
+            for type in [down, up] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: place, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: click, pressure: type == down ? 1 : 0
+                ) else { continue }
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        return "pressed at \(Int(place.x)),\(Int(place.y))"
     }
 
     // MARK: Popups, menus, alerts
