@@ -314,6 +314,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.switchesDatabases
         case #selector(AppCommands.showProcessList(_:)):
             return model.listsProcesses
+        case #selector(AppCommands.showDiagram(_:)):
+            return model.hasDiagram
         case #selector(AppCommands.showUserManagement(_:)):
             return model.managesUsers
         case #selector(AppCommands.runCurrentQuery(_:)) where model.showsAnything:
@@ -369,6 +371,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
+    @objc func showDiagram(_ sender: Any?) { model.openDiagram() }
     @objc func showUserManagement(_ sender: Any?) { model.openUserManagement() }
 
     /// The commands Open Anything offers: those that something in this window answers now.
