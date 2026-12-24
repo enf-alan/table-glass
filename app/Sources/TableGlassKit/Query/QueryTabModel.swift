@@ -163,6 +163,24 @@ public final class QueryTabModel {
             case .current: return RedisText.commandLine(at: selection.location, in: text).map { [$0] } ?? []
             }
         }
+        if let runner, runner.statementRanges(in: "") != nil {
+            if selection.length > 0, selection.location + selection.length <= whole.length {
+                let part = whole.substring(with: selection)
+                return (runner.statementRanges(in: part) ?? []).map { (part as NSString).substring(with: $0) }
+            }
+            let ranges = runner.statementRanges(in: text) ?? []
+            switch scope {
+            case .all: return ranges.map { whole.substring(with: $0) }
+            case .current:
+                // The statement the caret is in or right after, else the next one on its line.
+                let caret = min(selection.location, whole.length)
+                let line = whole.lineRange(for: NSRange(location: caret, length: 0))
+                let found = ranges.last { $0.location <= caret && caret <= $0.location + $0.length }
+                    ?? ranges.last { $0.location + $0.length <= caret && $0.location + $0.length >= line.location }
+                    ?? ranges.first { $0.location >= caret && $0.location < line.location + line.length }
+                return found.map { [whole.substring(with: $0)] } ?? []
+            }
+        }
         if selection.length > 0, selection.location + selection.length <= whole.length {
             let part = whole.substring(with: selection)
             return SQLScanner.statements(in: part, backslashEscapes: escapes).map { (part as NSString).substring(with: $0) }

@@ -1,5 +1,5 @@
 //! MongoDB against the test server of `scripts/testdb/up.sh`.
-//! The tests only read: the core has no way to write documents yet.
+//! All tests but `commands` only read; that one writes to a collection of its own.
 
 mod common;
 
@@ -663,4 +663,73 @@ async fn cancel_a_slow_find() {
             .unwrap(),
         200
     );
+}
+
+#[tokio::test]
+async fn commands() {
+    let Some(conn) = connect().await else { return };
+    let run = async |command: Json| -> Json {
+        let text = conn
+            .run_command(database(), command.to_string(), false)
+            .await
+            .expect("run the command");
+        serde_json::from_str(&text).expect("the reply is JSON")
+    };
+    let _ = conn
+        .run_command(
+            database(),
+            json!({"drop": "tg_tmp_commands"}).to_string(),
+            false,
+        )
+        .await;
+    // The command's name is the first key; the rest follows in the order written.
+    let reply = run(json!({"insert": "tg_tmp_commands", "documents": [
+        {"_id": 1, "name": "Ada", "at": {"$date": "2026-01-01T09:00:00Z"}},
+        {"_id": 2, "name": "Zoë"},
+    ]}))
+    .await;
+    assert_eq!(reply["n"], 2);
+    let reply = run(json!({"update": "tg_tmp_commands", "updates": [
+        {"q": {"_id": 2}, "u": {"$set": {"name": "Zoë Müller"}}}
+    ]}))
+    .await;
+    assert_eq!(reply["nModified"], 1);
+    // A cursor command answers its first batch.
+    let reply = run(
+        json!({"aggregate": "tg_tmp_commands", "pipeline": [{"$sort": {"_id": -1}}], "cursor": {}}),
+    )
+    .await;
+    let batch = reply["cursor"]["firstBatch"].as_array().unwrap();
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["name"], "Zoë Müller");
+    assert_eq!(batch[1]["at"]["$date"], "2026-01-01T09:00:00Z");
+    // A write the server refuses is in the reply, not an error of the command.
+    let reply = run(json!({"insert": "tg_tmp_commands", "documents": [{"_id": 1}]})).await;
+    assert_eq!(reply["n"], 0);
+    assert!(
+        reply["writeErrors"][0]["errmsg"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate key")
+    );
+    let reply = run(json!({"delete": "tg_tmp_commands", "deletes": [{"q": {}, "limit": 0}]})).await;
+    assert_eq!(reply["n"], 2);
+    run(json!({"drop": "tg_tmp_commands"})).await;
+
+    let unknown = conn
+        .run_command(database(), json!({"noSuchCommand": 1}).to_string(), false)
+        .await
+        .unwrap_err();
+    assert!(unknown.to_string().contains("noSuchCommand"), "{unknown}");
+    let wrong = conn
+        .run_command(database(), "{not json".into(), false)
+        .await
+        .unwrap_err();
+    assert!(wrong.to_string().contains("not valid JSON"), "{wrong}");
+    assert!(
+        conn.run_command(database(), " ".into(), false)
+            .await
+            .is_err()
+    );
+    conn.disconnect().await;
 }
