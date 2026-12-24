@@ -239,6 +239,8 @@ public final class WorkspaceModel {
 
     /// The definitions shown by the tabs of functions and procedures (see DefinitionView.swift).
     public internal(set) var definitions: [UUID: DefinitionModel] = [:]
+    /// The app's settings; without them (tests) nothing extra is asked.
+    @ObservationIgnored public var settings: AppSettings?
 
     // MARK: Process list (see ProcessList.swift)
 

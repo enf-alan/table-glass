@@ -6,6 +6,8 @@ import Observation
 @MainActor
 @Observable
 public final class WelcomeModel {
+    /// The app's settings; without them (tests) a new connection starts in Silent Mode.
+    @ObservationIgnored public var settings: AppSettings?
     /// A window that slides down over the welcome window.
     public enum Sheet: Identifiable {
         case driverChooser(DriverChooserModel)
@@ -84,7 +86,10 @@ public final class WelcomeModel {
         let chooser = DriverChooserModel()
         let group = targetGroup
         chooser.onCreate = { [weak self] driver in
-            self?.openForm(SavedConnection(driver: driver), isNew: true, group: group)
+            var connection = SavedConnection(driver: driver)
+            // Settings > Security > Default Safe Mode for new connection.
+            connection.safeMode = self?.settings?.defaultSafeMode ?? .silent
+            self?.openForm(connection, isNew: true, group: group)
         }
         chooser.onNewGroup = { [weak self] in self?.newGroup() }
         chooser.onImportURL = { [weak self] in self?.importFromURL() }

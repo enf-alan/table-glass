@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         self.connector = connector
         self.secrets = secrets
         let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
+        model.settings = AppSettings.shared
         model.copy = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -115,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Safe Mode asks for the password the connection is stored with.
         let secrets = secrets
         model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
+        model.settings = AppSettings.shared
         // With `-connections.file <path>` the history and saved queries live next to that file, away from the real ones.
         let libraryFolder = UserDefaults.standard.string(forKey: "connections.file")
             .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }

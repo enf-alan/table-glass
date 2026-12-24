@@ -1,19 +1,22 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// The Preferences window.
 @MainActor
 final class SettingsWindowController: NSWindowController {
-    init(appearanceStore: AppearanceStore) {
+    let model = SettingsModel()
+
+    init(appearanceStore: AppearanceStore, settings: AppSettings = .shared, editor: EditorSettings = .shared) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 440),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Preferences"
         window.isReleasedWhenClosed = false
-        let host = NSHostingController(rootView: SettingsView(appearance: appearanceStore))
+        let host = NSHostingController(rootView: SettingsView(model: model, settings: settings, editor: editor, appearance: appearanceStore))
         host.sizingOptions = [.preferredContentSize]
         window.contentViewController = host
         window.center()
@@ -27,64 +30,294 @@ final class SettingsWindowController: NSWindowController {
     }
 }
 
-/// Fonts & Themes: the look of windows that have no look of their own.
+/// The panes of the Preferences window.
+public enum SettingsPane: String, CaseIterable, Sendable {
+    case general = "General"
+    case editor = "Editor"
+    case themes = "Fonts & Themes"
+    case security = "Security"
+    case about = "About"
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .editor: "text.cursor"
+        case .themes: "paintpalette"
+        case .security: "lock.shield"
+        case .about: "info.circle"
+        }
+    }
+}
+
+/// One setting: where it lives and the words it is found by.
+public enum SettingItem: String, CaseIterable, Sendable {
+    case newTabOpens
+    case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
+    case lightStyle, darkStyle, opacity, blur
+    case defaultSafeMode, warnsWithoutWhere
+    case version
+
+    public var pane: SettingsPane {
+        switch self {
+        case .newTabOpens: .general
+        case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
+        case .lightStyle, .darkStyle, .opacity, .blur: .themes
+        case .defaultSafeMode, .warnsWithoutWhere: .security
+        case .version: .about
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .newTabOpens: "Command + T to open"
+        case .editorFontSize: "Editor font size"
+        case .wrapLines: "Wrap long lines"
+        case .suggestTables: "Suggest tables and columns"
+        case .suggestFunctions: "Suggest functions"
+        case .suggestKeywords: "Suggest keywords"
+        case .spaceAfterSuggestion: "Insert a space after a suggestion"
+        case .lightStyle: "Light style"
+        case .darkStyle: "Dark style"
+        case .opacity: "Opacity"
+        case .blur: "Blur"
+        case .defaultSafeMode: "Default Safe Mode for new connection"
+        case .warnsWithoutWhere: "Warn before UPDATE or DELETE without WHERE"
+        case .version: "Version"
+        }
+    }
+
+    /// Other words a search finds it by.
+    var keywords: String {
+        switch self {
+        case .newTabOpens: "new tab ⌘T"
+        case .editorFontSize: "text size"
+        case .wrapLines: "line wrap"
+        case .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: "autocomplete completion"
+        case .lightStyle, .darkStyle: "theme color colour"
+        case .opacity, .blur: "transparent transparency glass background"
+        case .defaultSafeMode: "alert silent protection"
+        case .warnsWithoutWhere: "all rows protection"
+        case .version: "build about"
+        }
+    }
+}
+
+/// Which pane is shown and what is typed in the search field.
+@MainActor
+@Observable
+public final class SettingsModel {
+    public var pane = SettingsPane.general
+    public var search = ""
+    /// Says "Copied" for a moment after the version was copied.
+    public var copied = false
+
+    public init() {}
+
+    public var isSearching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The settings to show: those of the pane, or, while searching, every one that matches.
+    public var items: [SettingItem] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return SettingItem.allCases.filter { $0.pane == pane } }
+        return SettingItem.allCases.filter {
+            $0.label.localizedCaseInsensitiveContains(query) || $0.keywords.localizedCaseInsensitiveContains(query)
+                || $0.pane.rawValue.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// "TableGlass 0.1.0 (22), macOS 26.2".
+    public static var versionInfo: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "development"
+        let build = info?["CFBundleVersion"] as? String ?? "0"
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        return "TableGlass \(version) (\(build)), macOS \(system.majorVersion).\(system.minorVersion)"
+    }
+}
+
+/// The Preferences window: the panes on the left, the settings of one pane (or of a search) on the right.
 struct SettingsView: View {
+    @Bindable var model: SettingsModel
+    @Bindable var settings: AppSettings
+    @Bindable var editor: EditorSettings
     @Bindable var appearance: AppearanceStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Fonts & Themes")
-                .font(.title3.weight(.semibold))
-
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
-                GridRow {
-                    Text("Light style")
-                    stylePicker($appearance.lightStyle, styles: AppStyle.light)
-                        .uiID("settings.lightStyle")
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Search", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                    .uiID("settings.search")
+                ForEach(SettingsPane.allCases, id: \.self) { pane in
+                    let picked = !model.isSearching && model.pane == pane
+                    Button {
+                        model.search = ""
+                        model.pane = pane
+                    } label: {
+                        Label(pane.rawValue, systemImage: pane.symbol)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(picked ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .uiID("settings.pane.\(pane.rawValue)", text: picked ? "picked" : "")
                 }
-                GridRow {
-                    Text("Dark style")
-                    stylePicker($appearance.darkStyle, styles: AppStyle.dark)
-                        .uiID("settings.darkStyle")
-                }
-                GridRow {
-                    Text("Opacity")
-                    slider(
-                        value: Binding(
-                            get: { appearance.appearance.opacity * 100 },
-                            set: { appearance.appearance = WindowAppearance(opacity: $0 / 100, blur: appearance.appearance.blur) }
-                        ),
-                        range: WindowAppearance.opacityRange.lowerBound * 100...WindowAppearance.opacityRange.upperBound * 100,
-                        text: "\(Int((appearance.appearance.opacity * 100).rounded()))%", id: "settings.opacity"
-                    )
-                }
-                GridRow {
-                    Text("Blur")
-                    slider(
-                        value: Binding(
-                            get: { appearance.appearance.blur },
-                            set: { appearance.appearance = WindowAppearance(opacity: appearance.appearance.opacity, blur: $0) }
-                        ),
-                        range: WindowAppearance.blurRange,
-                        text: "\(Int(appearance.appearance.blur.rounded()))", id: "settings.blur"
-                    )
-                }
+                Spacer()
             }
+            .padding(12)
+            .frame(width: 190)
+            Divider()
+            VStack(alignment: .leading, spacing: 16) {
+                let title = model.isSearching ? "Search results" : model.pane.rawValue
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .uiID("settings.title", text: title)
+                let items = model.items
+                if items.isEmpty {
+                    Text("No settings match \"\(model.search.trimmingCharacters(in: .whitespaces))\".")
+                        .foregroundStyle(.secondary)
+                        .uiID("settings.empty")
+                } else {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+                        ForEach(items, id: \.self) { item in
+                            GridRow {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.label)
+                                    if model.isSearching {
+                                        Text(item.pane.rawValue)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 310, alignment: .leading)
+                                control(for: item)
+                            }
+                        }
+                    }
+                    .uiID("settings.items", text: items.map(\.rawValue).joined(separator: ","))
+                }
+                if !model.isSearching { footer }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: 800, height: 440)
+    }
 
-            Text("A connection can have its own styles, opacity and blur: set them in its connection form. "
+    @ViewBuilder private func control(for item: SettingItem) -> some View {
+        switch item {
+        case .newTabOpens:
+            Picker("", selection: $settings.newTabOpens) {
+                ForEach(AppSettings.NewTab.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 200)
+            .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
+        case .editorFontSize:
+            Picker("", selection: $editor.fontSize) {
+                ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 80)
+            .uiID("settings.editorFontSize", text: "\(Int(editor.fontSize))")
+        case .wrapLines: toggle($editor.wrapLines, id: "settings.wrapLines")
+        case .suggestTables: toggle($editor.suggestTables, id: "settings.suggestTables")
+        case .suggestFunctions: toggle($editor.suggestFunctions, id: "settings.suggestFunctions")
+        case .suggestKeywords: toggle($editor.suggestKeywords, id: "settings.suggestKeywords")
+        case .spaceAfterSuggestion: toggle($editor.spaceAfterSuggestion, id: "settings.spaceAfterSuggestion")
+        case .lightStyle:
+            stylePicker($appearance.lightStyle, styles: AppStyle.light)
+                .uiID("settings.lightStyle")
+        case .darkStyle:
+            stylePicker($appearance.darkStyle, styles: AppStyle.dark)
+                .uiID("settings.darkStyle")
+        case .opacity:
+            slider(
+                value: Binding(
+                    get: { appearance.appearance.opacity * 100 },
+                    set: { appearance.appearance = WindowAppearance(opacity: $0 / 100, blur: appearance.appearance.blur) }
+                ),
+                range: WindowAppearance.opacityRange.lowerBound * 100...WindowAppearance.opacityRange.upperBound * 100,
+                text: "\(Int((appearance.appearance.opacity * 100).rounded()))%", id: "settings.opacity"
+            )
+        case .blur:
+            slider(
+                value: Binding(
+                    get: { appearance.appearance.blur },
+                    set: { appearance.appearance = WindowAppearance(opacity: appearance.appearance.opacity, blur: $0) }
+                ),
+                range: WindowAppearance.blurRange,
+                text: "\(Int(appearance.appearance.blur.rounded()))", id: "settings.blur"
+            )
+        case .defaultSafeMode:
+            Picker("", selection: $settings.defaultSafeMode) {
+                ForEach(SafeMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 200)
+            .uiID("settings.defaultSafeMode", text: settings.defaultSafeMode.label)
+        case .warnsWithoutWhere: toggle($settings.warnsWithoutWhere, id: "settings.warnsWithoutWhere")
+        case .version:
+            HStack(spacing: 10) {
+                Text(SettingsModel.versionInfo)
+                    .textSelection(.enabled)
+                    .uiID("settings.version", text: SettingsModel.versionInfo)
+                Button(model.copied ? "Copied" : "Copy Version Info") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(SettingsModel.versionInfo, forType: .string)
+                    model.copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        model.copied = false
+                    }
+                }
+                .uiID("settings.copyVersion", text: model.copied ? "Copied" : "Copy Version Info")
+            }
+        }
+    }
+
+    /// What a pane says or offers under its settings.
+    @ViewBuilder private var footer: some View {
+        switch model.pane {
+        case .general:
+            EmptyView()
+        case .editor:
+            note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-.")
+        case .themes:
+            note("A connection can have its own styles, opacity and blur: set them in its connection form. "
                 + "With \"Reduce transparency\" on in macOS, windows are solid.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             HStack {
                 Spacer()
                 Button("Reset to standard") { appearance.resetToStandard() }
                     .uiID("settings.reset")
             }
+        case .security:
+            note("The safe mode of a connection that exists is changed in its connection form or from the shield in its toolbar. "
+                + "The warning is shown before the statement is sent, in every safe mode.")
+        case .about:
+            note("TableGlass is a database client for PostgreSQL, MySQL, MariaDB, SQLite, Redis, Valkey and MongoDB. "
+                + "It is inspired by TablePlus and is not affiliated with it. MIT licence.")
+            Link("github.com/enf-alan/table-glass", destination: URL(string: "https://github.com/enf-alan/table-glass")!)
+                .uiID("settings.website")
         }
-        .padding(24)
-        .frame(width: 520)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func toggle(_ value: Binding<Bool>, id: String) -> some View {
+        Toggle("", isOn: value)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .uiID(id, text: value.wrappedValue ? "on" : "off")
     }
 
     private func stylePicker(_ selection: Binding<AppStyle>, styles: [AppStyle]) -> some View {
@@ -107,7 +340,7 @@ struct SettingsView: View {
     private func slider(value: Binding<Double>, range: ClosedRange<Double>, text: String, id: String) -> some View {
         HStack(spacing: 10) {
             Slider(value: value, in: range)
-                .frame(width: 260)
+                .frame(width: 220)
                 .uiID(id)
             Text(text)
                 .monospacedDigit()
