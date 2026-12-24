@@ -47,7 +47,8 @@ public protocol ItemManaging: Sendable {
 public struct ItemDialog: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case delete, truncate, clone }
     public let kind: Kind
-    public let item: SidebarItem
+    public let items: [SidebarItem]
+    public var item: SidebarItem { items[0] }
 }
 
 extension WorkspaceModel {
@@ -65,15 +66,40 @@ extension WorkspaceModel {
         sections.flatMap(\.items).first { $0.id == selectedItemID }
     }
 
-    public func ask(_ kind: ItemDialog.Kind, for item: SidebarItem) {
-        guard managesItems, item.hasRows, kind == .delete || item.kind == .table else { return }
+    /// Whether "Delete..." works on this item: everything but keys and databases.
+    public func canDelete(_ item: SidebarItem) -> Bool {
+        managesItems && item.kind != .key && item.kind != .database
+    }
+
+    /// The items a menu opened on this one is about: all that are selected, when it is one of them.
+    public func items(for item: SidebarItem) -> [SidebarItem] {
+        guard selectedItemIDs.count > 1, selectedItemIDs.contains(item.id) else { return [item] }
+        return sections.flatMap(\.items).filter { selectedItemIDs.contains($0.id) }
+    }
+
+    /// The item behind a row's tag; a row inside a group has the group in front.
+    static func itemID(ofTag tag: String) -> String {
+        tag.hasPrefix("group:") ? String(tag[tag.index(after: tag.firstIndex(of: "/") ?? tag.startIndex)...]) : tag
+    }
+
+    /// The Delete key, ⌘⌫ and ⌥⌫ on what is selected in the list.
+    public func askSelected(_ kind: ItemDialog.Kind) {
+        ask(kind, for: sections.flatMap(\.items).filter { selectedItemIDs.contains($0.id) })
+    }
+
+    public func ask(_ kind: ItemDialog.Kind, for item: SidebarItem) { ask(kind, for: [item]) }
+
+    /// Opens the window for those of the items it can work on: only tables are emptied or copied.
+    public func ask(_ kind: ItemDialog.Kind, for asked: [SidebarItem]) {
+        let items = asked.filter { canDelete($0) && (kind == .delete || $0.kind == .table) }
+        guard let item = items.first else { return }
         dialogCascade = false
         dialogRestartIdentity = false
         dialogIgnoreForeignKeys = false
         cloneWithRows = true
         cloneName = item.name + "_copy"
         itemDialogProblem = nil
-        itemDialog = ItemDialog(kind: kind, item: item)
+        itemDialog = ItemDialog(kind: kind, items: items)
     }
 
     /// OK in the window. Delete and Truncate wait for Commit; a copy is made at once.
@@ -81,10 +107,10 @@ extension WorkspaceModel {
         guard let dialog = itemDialog, let manager = itemManager else { return }
         switch dialog.kind {
         case .delete:
-            mark(dialog.item, .delete(cascade: dialogCascade, ignoreForeignKeys: dialogIgnoreForeignKeys))
+            for item in dialog.items { mark(item, .delete(cascade: dialogCascade, ignoreForeignKeys: dialogIgnoreForeignKeys)) }
             itemDialog = nil
         case .truncate:
-            mark(dialog.item, .truncate(cascade: dialogCascade, restartIdentity: dialogRestartIdentity))
+            for item in dialog.items { mark(item, .truncate(cascade: dialogCascade, restartIdentity: dialogRestartIdentity)) }
             itemDialog = nil
         case .clone:
             let name = cloneName.trimmingCharacters(in: .whitespaces)
@@ -145,12 +171,12 @@ extension WorkspaceModel {
             switch operation.action {
             case .delete:
                 log("-- Deleted \(operation.item.name)")
-                for tab in tabs where tab.kind == .item(name: operation.item.name) {
+                for tab in tabs where shows(tab, operation.item) {
                     closeTab(tab.id, discardingChanges: true)
                 }
             case .truncate:
                 log("-- Truncated \(operation.item.name)")
-                for tab in tabs where tab.kind == .item(name: operation.item.name) {
+                for tab in tabs where shows(tab, operation.item) {
                     if let grid = grids[tab.id] { Task { await grid.reloadAfterStructureChange() } }
                 }
             case .clone:
@@ -161,16 +187,18 @@ extension WorkspaceModel {
     }
 
     /// Puts a statement for the item on the clipboard.
-    public func copyScript(_ script: ItemScript, for item: SidebarItem) {
+    public func copyScript(_ script: ItemScript, for item: SidebarItem) { copyScript(script, for: [item]) }
+
+    public func copyScript(_ script: ItemScript, for items: [SidebarItem]) {
         guard let manager = itemManager else { return }
         let text: String
         switch script {
         case .selectTop100:
-            text = "SELECT * FROM \(manager.quotedName(of: item)) LIMIT 100;"
+            text = items.filter(\.hasRows).map { "SELECT * FROM \(manager.quotedName(of: $0)) LIMIT 100;" }.joined(separator: "\n")
         case .drop:
-            text = ((try? manager.previewItemOperations([ItemOperationRequest(item: item, action: .delete(cascade: false, ignoreForeignKeys: false))])) ?? []).joined(separator: "\n")
+            text = ((try? manager.previewItemOperations(items.map { ItemOperationRequest(item: $0, action: .delete(cascade: false, ignoreForeignKeys: false)) })) ?? []).joined(separator: "\n")
         case .truncate:
-            text = ((try? manager.previewItemOperations([ItemOperationRequest(item: item, action: .truncate(cascade: false, restartIdentity: false))])) ?? []).joined(separator: "\n")
+            text = ((try? manager.previewItemOperations(items.filter { $0.kind == .table }.map { ItemOperationRequest(item: $0, action: .truncate(cascade: false, restartIdentity: false)) })) ?? []).joined(separator: "\n")
         }
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
@@ -190,6 +218,15 @@ struct ItemDialogView: View {
             Text(title)
                 .font(.headline)
                 .uiID("itemDialog.title", text: title)
+            if isSeveral {
+                Text(names)
+                    .textSelection(.enabled)
+                    .uiID("itemDialog.names", text: names)
+            } else if let arguments = dialog.item.arguments, !arguments.isEmpty {
+                Text("Takes: \(arguments)")
+                    .lineLimit(3)
+                    .uiID("itemDialog.arguments", text: arguments)
+            }
             Text(explanation)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -250,10 +287,30 @@ struct ItemDialogView: View {
         .frame(width: 400)
     }
 
-    private var what: String { dialog.item.kind == .view ? "view" : "table" }
+    private var what: String {
+        switch dialog.item.kind {
+        case .view: "view"
+        case .function: dialog.item.group == "Procedures" ? "procedure" : "function"
+        case .sequence: "sequence"
+        case .type: "type"
+        default: "table"
+        }
+    }
+
+    private var isSeveral: Bool { dialog.items.count > 1 }
+
+    /// The first few names, one under the other, and how many more there are.
+    private var names: String {
+        let shown = dialog.items.prefix(8).map { item in
+            item.kind == .table ? item.name : "\(item.name) (\(item.group == "Materialized Views" ? "materialized view" : String(item.group.dropLast()).lowercased()))"
+        }
+        return (shown + (dialog.items.count > 8 ? ["and \(dialog.items.count - 8) more"] : [])).joined(separator: "\n")
+    }
 
     private var title: String {
         switch dialog.kind {
+        case .delete where isSeveral: "Delete \(dialog.items.count) items?"
+        case .truncate where isSeveral: "Truncate \(dialog.items.count) tables?"
         case .delete: "Delete the \(what) \"\(dialog.item.name)\"?"
         case .truncate: "Truncate the table \"\(dialog.item.name)\"?"
         case .clone: "Clone the table \"\(dialog.item.name)\""
@@ -262,8 +319,8 @@ struct ItemDialogView: View {
 
     private var explanation: String {
         switch dialog.kind {
-        case .delete: "It is marked in the list and deleted when you commit (⌘S). Discard (⇧⌘⌫) keeps it."
-        case .truncate: "All its rows are removed when you commit (⌘S). Discard (⇧⌘⌫) keeps them."
+        case .delete: "\(isSeveral ? "They are" : "It is") marked in the list and deleted when you commit (⌘S). Discard (⇧⌘⌫) keeps \(isSeveral ? "them" : "it")."
+        case .truncate: "All \(isSeveral ? "their" : "its") rows are removed when you commit (⌘S). Discard (⇧⌘⌫) keeps them."
         case .clone: "A new table with the same columns is made at once."
         }
     }

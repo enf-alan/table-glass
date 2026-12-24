@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 818 built, 103 partly, 259 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 838 built, 96 partly, 246 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -92,6 +92,10 @@ Compared so far:
   sequence), copy and paste of rows, ⌘F to the search field. PostgreSQL has no command that writes out a table, so
   its statement is put together from the catalog; a test runs it and reads the same statement back. It names
   the types it needs but does not make them, and leaves out triggers, rights and the owner.
+- 2026-12-24, sequences and user defined types of PostgreSQL: listed when their section is switched on, with a tab to
+  read, change, make and delete them. Functions and procedures can be deleted; two functions of one name are listed
+  with what they take. Several items can be selected (⌘ and ⇧) and deleted or emptied in one window, with ⌘⌫ and ⌥⌫.
+  The sections for sequences and types start hidden; what TablePlus does at first is not checked.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -656,7 +660,7 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | --- | --- | --- | --- | --- |
 | SIDE-01 | List the objects of the open database in sections (exact titles and order ?) | Left sidebar > "Items" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-02 | Open the data of an item in the current tab | Click the item | SQL; Redis ?; Mongo ? | open, built |
-| SIDE-03 | Open the selected item with the keyboard | Space | SQL; Redis ?; Mongo ? | open, partly: Moving the selection with the arrow keys opens the item but Space is not bound |
+| SIDE-03 | Open the selected item with the keyboard | Space | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-04 | Open an item in a tab that later single clicks do not replace | Double-click the item | SQL; Redis ?; Mongo ? | open, not built: A double-click does the same as a click and no tab is kept from later clicks |
 | SIDE-05 | Open an item in a new tab | Right-click > "Open in new tab" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-06 | Open the structure of an item | Right-click > "Open structure" | SQL; Redis ?; Mongo ? | open, built |
@@ -668,11 +672,11 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-12 | Export from the item list | Right-click > "Export > Export Tables..." ⇧⌘E or "Export this Table with Column Selection..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-13 | Import into the item | Right-click > "Import > From CSV...", "From JSON...", "From SQL Dump..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-14 | Create an object from the context menu | Right-click > "New > Table", "View", "Function/Procedure", "Materialized View" | SQL | open, built |
-| SIDE-15 | Copy a script of the item to the clipboard: create statement, drop, truncate, or select of the first 100 rows | Right-click > "Copy Script As > Creation", "Drop", "Truncate", "Select top 100" | SQL; Redis ?; Mongo ? | open, partly: Drop and Truncate and Select top 100 and Creation work but Creation is greyed out for a PostgreSQL table |
+| SIDE-15 | Copy a script of the item to the clipboard: create statement, drop, truncate, or select of the first 100 rows | Right-click > "Copy Script As > Creation", "Drop", "Truncate", "Select top 100" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-16 | Clone a table | Right-click > "Clone..." | SQL; Redis ?; Mongo ? | open, built |
-| SIDE-17 | Truncate tables | Right-click > "Truncate..."; ⌥⌫ | SQL; Redis ?; Mongo ? | open, partly: Truncate... is in the menu but Option Delete is not bound |
-| SIDE-18 | Delete items | Right-click > "Delete..."; ⌘⌫; Delete key | SQL; Redis ?; Mongo ? | open, partly: The menu entry and the Delete key work for tables and views but Command Delete does not reach the list and functions cannot be deleted |
-| SIDE-19 | Work on several selected items at once (which commands ?) | Select several items, then right-click | SQL; Redis ?; Mongo ? | open, not built: The item list selects one item at a time |
+| SIDE-17 | Truncate tables | Right-click > "Truncate..."; ⌥⌫ | SQL; Redis ?; Mongo ? | open, built |
+| SIDE-18 | Delete items | Right-click > "Delete..."; ⌘⌫; Delete key | SQL; Redis ?; Mongo ? | open, built |
+| SIDE-19 | Work on several selected items at once (which commands ?) | Select several items, then right-click | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-20 | Find items by name while typing | Field "Search for item..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-21 | Jump to the search field from anywhere in the workspace | ⇧⌘F; menu "Edit > Find > Find Items in left sidebar..." | all | open, built |
 | SIDE-22 | Choose how the search matches: loosely (default) or by containing the text (where ?) | ? | all | open, not built: The search always matches by containing the text and there is no loose matching or choice |
@@ -682,9 +686,9 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-26 | Show the columns of each table under it, with a mark on key columns | Settings button > "Settings > Show table columns"; then expand a table | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no settings button and shows no table columns |
 | SIDE-27 | Sort those columns by name or by their position in the table | Settings button > "Settings > Sort table columns > Sort A-Z" or "Sort by Ordinal Position" | SQL; Redis ?; Mongo ? | open, not built: No table columns in the list so no sort for them |
 | SIDE-28 | Show or hide the section of recently opened items | Settings button > "Settings > Show recently section" | SQL; Redis ?; Mongo ? | open, not built: There is no recently opened section |
-| SIDE-29 | Show or hide the function section | Settings button > "Settings > Show function section" | PG, MySQL | open, not built: The function section cannot be hidden |
-| SIDE-30 | Show or hide the sequence section | Settings button > "Settings > Show sequence section" | PG | open, not built: There is no sequence section |
-| SIDE-31 | Show or hide the user defined type section | Settings button > "Settings > Show user defined type section" | PG | open, not built: There is no user defined type section |
+| SIDE-29 | Show or hide the function section | Settings button > "Settings > Show function section" | PG, MySQL | open, built |
+| SIDE-30 | Show or hide the sequence section | Settings button > "Settings > Show sequence section" | PG | open, built |
+| SIDE-31 | Show or hide the user defined type section | Settings button > "Settings > Show user defined type section" | PG | open, built |
 | SIDE-32 | Also list system schemas | Settings button > "Settings > Load system schemas" | PG | open, not built: The sidebar has no Load system schemas setting (only a field of the connection form) |
 | SIDE-33 | Load the items of a schema only when it is opened | Settings button > "Settings > Lazy load item in schema" | PG; MySQL ?; SQLite ? | open, not built: There is no lazy load of schema items |
 
@@ -705,7 +709,7 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SIDE-42 | Open a search panel in the sidebar that looks for a text in the data of many tables | Settings button > "Search in Database..."; menu "Tools > Search in Database..." | SQL; Redis ?; Mongo ? | open, partly: Reached from the Tools menu only since the sidebar has no settings button |
+| SIDE-42 | Open a search panel in the sidebar that looks for a text in the data of many tables | Settings button > "Search in Database..."; menu "Tools > Search in Database..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-43 | Choose how the text must match: contains, does not contain, equals, has prefix, has suffix | Search panel, operator popup: "Contains", "Not contains", "=", "Has prefix", "Has suffix" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-44 | Search all items or only chosen ones | Search panel, scope popup: "Search all items", "Select items" (then a token field) | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-45 | Start, pause and resume the search | Search panel, button "Start Search", then "Pause" / "Resume" | SQL; Redis ?; Mongo ? | open, built |
@@ -1092,20 +1096,20 @@ Creating, copying and removing tables and other objects.
 | OBJ-06 | Show the name of the function or procedure above its definition | Function tab, field "Name" | PG, MySQL | open, built |
 | OBJ-07 | Create a schema by name | + arrow menu "New Schema..."; small window with the schema name | PG; MySQL ?; SQLite ? | open, not built: There is no New Schema... entry or window |
 | OBJ-08 | Clone a table under a new name, with or without its rows (what else is copied ?) | Right-click > "Clone..."; window with "Clone name" and "Duplicate table content" | SQL | open, built |
-| OBJ-09 | Truncate one or more tables, with options (which option on which engine ?) | Right-click > "Truncate..."; ⌥⌫; window with "Cascade" and "Restart identity" | SQL | open, partly: One table at a time and Option Delete is not bound |
-| OBJ-10 | Delete one or more tables, with options (which option on which engine ?) | Right-click > "Delete..."; ⌘⌫; Delete key; window with "Cascade" and "Ignore foreign key checks" | SQL | open, partly: One table at a time and Command Delete does not reach the item list |
-| OBJ-11 | Delete a view, function or procedure | Right-click > "Delete..."; ⌘⌫; Delete key | SQL | open, partly: A view can be deleted but a function or procedure cannot |
+| OBJ-09 | Truncate one or more tables, with options (which option on which engine ?) | Right-click > "Truncate..."; ⌥⌫; window with "Cascade" and "Restart identity" | SQL | open, built |
+| OBJ-10 | Delete one or more tables, with options (which option on which engine ?) | Right-click > "Delete..."; ⌘⌫; Delete key; window with "Cascade" and "Ignore foreign key checks" | SQL | open, built |
+| OBJ-11 | Delete a view, function or procedure | Right-click > "Delete..."; ⌘⌫; Delete key | SQL | open, built |
 | OBJ-12 | Keep a deletion pending until commit, so it can still be discarded (also a truncation ?) | After the window: ⌘S commits, ⇧⌘⌫ discards | SQL | open, built |
 | OBJ-13 | Copy the create, drop or truncate statement of an item, or a select of its first 100 rows | Right-click > "Copy Script As" | SQL | open, built |
-| OBJ-14 | Open a sequence: name, owner, comment, current value, minimum, maximum, start, increment, cache size, and a field labelled "Tables" | Click the sequence in the item list | PG | open, not built: Sequences are not listed and have no tab |
-| OBJ-15 | Show the definition of a sequence | Sequence tab, segment "DDL" | PG | open, not built: Sequences have no tab |
-| OBJ-16 | Change, create or delete a sequence ? | ? | PG | open, not built: Nothing changes or creates or deletes a sequence |
-| OBJ-17 | Open a user defined type: name, kind, owner, comment and its values or attributes | Click the type in the item list | PG | open, not built: User defined types are not listed and have no tab |
-| OBJ-18 | Add a value or an attribute to a type | Type tab, add button; right-click > "New Value" | PG | open, not built: There is no type tab |
-| OBJ-19 | Delete a value or attribute, within what the server allows | Type tab, right-click > "Delete" | PG | open, not built: There is no type tab |
-| OBJ-20 | Copy rows or cells of the value list | Type tab, right-click > "Copy Rows", "Copy Selected Cells" | PG | open, not built: There is no type tab |
-| OBJ-21 | Show the definition of a type | Type tab, segment "DDL" | PG | open, not built: There is no type tab |
-| OBJ-22 | Create a new type, or change its kind ? | ? | PG | open, not built: Nothing creates or changes a type |
+| OBJ-14 | Open a sequence: name, owner, comment, current value, minimum, maximum, start, increment, cache size, and a field labelled "Tables" | Click the sequence in the item list | PG | open, built |
+| OBJ-15 | Show the definition of a sequence | Sequence tab, segment "DDL" | PG | open, built |
+| OBJ-16 | Change, create or delete a sequence ? | ? | PG | open, built |
+| OBJ-17 | Open a user defined type: name, kind, owner, comment and its values or attributes | Click the type in the item list | PG | open, built |
+| OBJ-18 | Add a value or an attribute to a type | Type tab, add button; right-click > "New Value" | PG | open, built |
+| OBJ-19 | Delete a value or attribute, within what the server allows | Type tab, right-click > "Delete" | PG | open, built |
+| OBJ-20 | Copy rows or cells of the value list | Type tab, right-click > "Copy Rows", "Copy Selected Cells" | PG | open, partly: Rows are copied in every form; single cells are not |
+| OBJ-21 | Show the definition of a type | Type tab, segment "DDL" | PG | open, built |
+| OBJ-22 | Create a new type, or change its kind ? | ? | PG | open, built |
 | OBJ-23 | Item overview: one grid with all items of the database and their details | Right-click an item > "Item overview" | SQL; Redis ?; Mongo ? | open, built |
 | OBJ-24 | Item overview: Quick Look, copy rows and cells in the usual formats, copy a whole column, export the page | Right-click in the overview grid | SQL; Redis ?; Mongo ? | open, built |
 

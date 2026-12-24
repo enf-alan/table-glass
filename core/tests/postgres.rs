@@ -854,3 +854,225 @@ async fn table_scripts_make_the_same_table() {
     run_ok(&conn, "DROP SCHEMA \"tg Script\" CASCADE").await;
     conn.disconnect().await;
 }
+
+#[tokio::test]
+async fn sequences_types_and_overloaded_functions() {
+    let Some(f) = ready().await else { return };
+    let conn = f.connect().await;
+    let place = Some("tg_objects".to_string());
+    let at = |name: &str| TableRef::in_schema("tg_objects", name);
+    run_ok(
+        &conn,
+        "DROP SCHEMA IF EXISTS tg_objects CASCADE; CREATE SCHEMA tg_objects; \
+         CREATE FUNCTION tg_objects.twice(a int) RETURNS int LANGUAGE sql AS 'SELECT a * 2'; \
+         CREATE FUNCTION tg_objects.twice(a text) RETURNS text LANGUAGE sql AS 'SELECT a || a'; \
+         CREATE PROCEDURE tg_objects.nothing() LANGUAGE sql AS 'SELECT 1'; \
+         CREATE TYPE tg_objects.span AS RANGE (subtype = numeric)",
+    )
+    .await;
+
+    // A sequence: made, used, changed, renamed.
+    let mut wanted = SequenceInfo {
+        name: "ticket".into(),
+        owner: String::new(),
+        comment: Some("it's a number".into()),
+        data_type: "integer".into(),
+        current: None,
+        min: 1,
+        max: 1000,
+        start: 10,
+        increment: 5,
+        cache: 2,
+        cycles: true,
+        used_by: vec![],
+    };
+    conn.save_sequence(place.clone(), None, wanted.clone())
+        .await
+        .unwrap();
+    run_ok(
+        &conn,
+        "CREATE TABLE tg_objects.t (id int DEFAULT nextval('tg_objects.ticket')); \
+         INSERT INTO tg_objects.t DEFAULT VALUES; ANALYZE tg_objects.t",
+    )
+    .await;
+    let read = conn.sequence(at("ticket")).await.unwrap();
+    assert!(!read.owner.is_empty());
+    assert_eq!(read.used_by, vec!["t.id"]);
+    assert!(read.current.is_some());
+    wanted.owner = read.owner.clone();
+    wanted.used_by = read.used_by.clone();
+    wanted.current = read.current;
+    assert_eq!(read, wanted);
+    let changed = SequenceInfo {
+        name: "ticket two".into(),
+        comment: None,
+        data_type: "bigint".into(),
+        current: Some(5_000_000_000),
+        max: 9_000_000_000,
+        cycles: false,
+        ..read.clone()
+    };
+    conn.save_sequence(place.clone(), Some(read.clone()), changed.clone())
+        .await
+        .unwrap();
+    assert_eq!(conn.sequence(at("ticket two")).await.unwrap(), changed);
+    assert_eq!(
+        number(&scalar(&conn, "SELECT nextval('tg_objects.\"ticket two\"')").await),
+        5_000_000_005.0
+    );
+    let script = conn
+        .object_definition(at("ticket two"), ObjectKind::Sequence)
+        .await
+        .unwrap();
+    assert!(script.starts_with("CREATE SEQUENCE \"tg_objects\".\"ticket two\" AS bigint"));
+    // Limits the value does not fit are refused, and nothing changes.
+    let now = conn.sequence(at("ticket two")).await.unwrap();
+    let bad = SequenceInfo {
+        max: 2,
+        name: "other".into(),
+        ..now.clone()
+    };
+    assert!(
+        conn.save_sequence(place.clone(), Some(now.clone()), bad)
+            .await
+            .is_err()
+    );
+    assert_eq!(conn.sequence(at("ticket two")).await.unwrap(), now);
+    assert!(conn.sequence(at("missing")).await.is_err());
+
+    // Types of each kind: made, read back, changed.
+    let entry = |name: &str, detail: &str| TypeEntry {
+        name: name.into(),
+        detail: detail.into(),
+        original: None,
+    };
+    let made = |name: &str, kind: TypeKind, entries: Vec<TypeEntry>, base: Option<&str>| TypeInfo {
+        name: name.into(),
+        kind,
+        owner: String::new(),
+        comment: Some("a type".into()),
+        entries,
+        base: base.map(Into::into),
+        default_value: None,
+        not_null: false,
+    };
+    for new in [
+        made(
+            "size",
+            TypeKind::Enumeration,
+            vec![entry("s", ""), entry("it's", "")],
+            None,
+        ),
+        made(
+            "place",
+            TypeKind::Composite,
+            vec![entry("x", "integer"), entry("Label", "text")],
+            None,
+        ),
+        made(
+            "positive",
+            TypeKind::Domain,
+            vec![entry("above", "VALUE > 0")],
+            Some("integer"),
+        ),
+    ] {
+        conn.save_type(place.clone(), None, new.clone())
+            .await
+            .unwrap();
+        let read = conn.user_type(at(&new.name)).await.unwrap();
+        assert_eq!(
+            (read.kind, read.entries.len()),
+            (new.kind, new.entries.len())
+        );
+        assert_eq!(read.comment, new.comment);
+        let mut next = read.clone();
+        next.name = format!("{} 2", new.name);
+        next.entries[0].name = "first".into();
+        next.entries.push(match new.kind {
+            TypeKind::Enumeration => entry("xl", ""),
+            TypeKind::Composite => entry("day", "date"),
+            _ => entry("below", "CHECK (VALUE < 100)"),
+        });
+        if new.kind != TypeKind::Enumeration {
+            next.entries.remove(1);
+        }
+        next.not_null = new.kind == TypeKind::Domain;
+        next.default_value = next.not_null.then(|| "7".to_string());
+        conn.save_type(place.clone(), Some(read), next.clone())
+            .await
+            .unwrap();
+        let again = conn.user_type(at(&next.name)).await.unwrap();
+        let names = |t: &TypeInfo| {
+            let mut names: Vec<_> = t.entries.iter().map(|e| e.name.clone()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&again), names(&next));
+        assert_eq!(
+            (again.not_null, &again.default_value),
+            (next.not_null, &next.default_value)
+        );
+        // The written out statement makes the same type.
+        let read = || conn.object_definition(at(&next.name), ObjectKind::Type);
+        let script = read().await.unwrap();
+        run_ok(&conn, &format!("DROP TYPE tg_objects.\"{}\"", next.name)).await;
+        run_ok(&conn, &script).await;
+        assert_eq!(read().await.unwrap(), script);
+    }
+    let span = conn.user_type(at("span")).await.unwrap();
+    assert_eq!(
+        (span.kind, span.base.as_deref()),
+        (TypeKind::Range, Some("numeric"))
+    );
+
+    // Listed, and one of two functions with the same name is dropped by its arguments.
+    let objects = conn.list_objects(place.clone()).await.unwrap();
+    let names = |kind: ObjectKind| {
+        objects
+            .iter()
+            .filter(|o| o.kind == kind)
+            .map(|o| o.name.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(ObjectKind::Sequence), vec!["ticket two"]);
+    assert_eq!(
+        names(ObjectKind::Type),
+        vec!["place 2", "positive 2", "size 2", "span"]
+    );
+    let drop = |name: &str, item_type: ItemType, arguments: Option<&str>| ItemOperation {
+        item: at(name),
+        arguments: arguments.map(Into::into),
+        change: ItemChange::Drop {
+            item_type,
+            cascade: false,
+            ignore_foreign_keys: false,
+        },
+    };
+    conn.apply_item_operations(vec![
+        drop("twice", ItemType::Function, Some("a text")),
+        drop("nothing", ItemType::Procedure, Some("")),
+        drop("positive 2", ItemType::Type, None),
+        drop("size 2", ItemType::Type, None),
+        drop("t", ItemType::Table, None),
+        drop("ticket two", ItemType::Sequence, None),
+    ])
+    .await
+    .unwrap();
+    let left: Vec<_> = conn
+        .list_objects(place)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|o| (o.name, o.arguments))
+        .collect();
+    assert_eq!(
+        left,
+        vec![
+            ("twice".to_string(), Some("a integer".to_string())),
+            ("place 2".to_string(), None),
+            ("span".to_string(), None),
+        ]
+    );
+    run_ok(&conn, "DROP SCHEMA tg_objects CASCADE").await;
+    conn.disconnect().await;
+}

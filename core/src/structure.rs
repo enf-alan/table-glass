@@ -1,6 +1,7 @@
 //! Changes to the structure of a table, written as the statements that make them.
 
 use crate::error::{CoreError, Result};
+use crate::pg_objects;
 use crate::sqlgen::{Dialect, quote_ident, quote_table};
 use crate::types::{CheckInfo, ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef, TriggerInfo};
 
@@ -242,7 +243,7 @@ fn check_clause(dialect: Dialect, check: &CheckInfo) -> Result<String> {
 
 const SQLITE_NO_KEY_CHANGE: &str = "SQLite cannot add or remove a foreign key on a table that exists. Make a new table with the key and copy the rows.";
 
-fn quote_text(dialect: Dialect, text: &str) -> String {
+pub fn quote_text(dialect: Dialect, text: &str) -> String {
     let mut out = String::from("'");
     for c in text.chars() {
         match (dialect, c) {
@@ -733,6 +734,10 @@ pub enum ItemType {
     Table,
     View,
     MaterializedView,
+    Function,
+    Procedure,
+    Sequence,
+    Type,
 }
 
 /// Something done to a whole table or view.
@@ -758,6 +763,8 @@ pub enum ItemChange {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ItemOperation {
     pub item: TableRef,
+    /// The arguments of a PostgreSQL function or procedure: several can share one name.
+    pub arguments: Option<String>,
     pub change: ItemChange,
 }
 
@@ -779,6 +786,17 @@ pub fn item_statements(dialect: Dialect, operations: &[ItemOperation]) -> Result
                         "MATERIALIZED VIEW"
                     }
                     ItemType::MaterializedView => "VIEW",
+                    ItemType::Function => "FUNCTION",
+                    ItemType::Procedure => "PROCEDURE",
+                    ItemType::Sequence => "SEQUENCE",
+                    ItemType::Type => "TYPE",
+                };
+                let routine = matches!(item_type, ItemType::Function | ItemType::Procedure);
+                let arguments = match &operation.arguments {
+                    Some(arguments) if routine && dialect == Dialect::Postgres => {
+                        format!("({arguments})")
+                    }
+                    _ => String::new(),
                 };
                 let cascade = if *cascade && dialect == Dialect::Postgres {
                     " CASCADE"
@@ -789,7 +807,7 @@ pub fn item_statements(dialect: Dialect, operations: &[ItemOperation]) -> Result
                 if unchecked {
                     out.push("SET FOREIGN_KEY_CHECKS = 0".to_string());
                 }
-                out.push(format!("DROP {what} {t}{cascade}"));
+                out.push(format!("DROP {what} {t}{arguments}{cascade}"));
                 if unchecked {
                     out.push("SET FOREIGN_KEY_CHECKS = 1".to_string());
                 }
@@ -888,13 +906,18 @@ pub fn definition_query(
                     0,
                 ),
                 ObjectKind::Table => (postgres_table_script(&name, &schema), 0),
+                // These two are written out in pg_objects.rs.
+                ObjectKind::Sequence => (pg_objects::sequence_query(object), 0),
+                ObjectKind::Type => (pg_objects::type_query(object), 0),
             }
         }
         Dialect::Mysql => match kind {
             ObjectKind::Function => (format!("SHOW CREATE FUNCTION {t}"), 2),
             ObjectKind::Procedure => (format!("SHOW CREATE PROCEDURE {t}"), 2),
             ObjectKind::View | ObjectKind::MaterializedView => (format!("SHOW CREATE VIEW {t}"), 1),
-            ObjectKind::Table => (format!("SHOW CREATE TABLE {t}"), 1),
+            ObjectKind::Table | ObjectKind::Sequence | ObjectKind::Type => {
+                (format!("SHOW CREATE TABLE {t}"), 1)
+            }
         },
         Dialect::Sqlite => {
             let master = match &object.schema {
@@ -1123,6 +1146,9 @@ pub fn definition_save(
             return Err(CoreError::invalid(
                 "A table is changed in its structure view.",
             ));
+        }
+        (_, ObjectKind::Sequence | ObjectKind::Type) => {
+            return Err(CoreError::invalid("It is changed in its own tab."));
         }
         (Dialect::Postgres, ObjectKind::MaterializedView) => dropping("MATERIALIZED VIEW"),
         (Dialect::Postgres, _) => in_place(),
@@ -1846,6 +1872,29 @@ mod tests {
     }
 
     #[test]
+    fn dropping_routines() {
+        let drop = |item_type| ItemOperation {
+            item: TableRef::new("f"),
+            arguments: Some("a integer".into()),
+            change: ItemChange::Drop {
+                item_type,
+                cascade: true,
+                ignore_foreign_keys: false,
+            },
+        };
+        let one = |dialect, item_type| item_statements(dialect, &[drop(item_type)]).unwrap();
+        assert_eq!(
+            one(Dialect::Postgres, ItemType::Function),
+            vec!["DROP FUNCTION \"f\"(a integer) CASCADE"]
+        );
+        // MySQL has one function of a name and takes no arguments here.
+        assert_eq!(
+            one(Dialect::Mysql, ItemType::Procedure),
+            vec!["DROP PROCEDURE `f`"]
+        );
+    }
+
+    #[test]
     fn checks() {
         let t = TableRef::new("t");
         let check = |name: &str, expression: &str| CheckInfo {
@@ -1965,6 +2014,7 @@ mod tests {
     fn item_operations() {
         let op = |change| ItemOperation {
             item: TableRef::new("t"),
+            arguments: None,
             change,
         };
         let drop = |item_type| ItemChange::Drop {

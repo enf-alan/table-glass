@@ -193,7 +193,7 @@ final class DebugDriver: NSObject {
             }
         case "click":
             let element = try find(target, index: index)
-            return try click(element, count: command["count"] as? Int ?? 1, right: false)
+            return try click(element, count: command["count"] as? Int ?? 1, right: false, modifiers: try flags(command["modifiers"] as? [String] ?? []))
         case "type":
             return try type(command["text"] as? String ?? "", into: target.isEmpty ? nil : try find(target, index: index))
         case "key":
@@ -417,7 +417,7 @@ final class DebugDriver: NSObject {
 
     // MARK: Mouse
 
-    private func click(_ element: Element, count: Int, right: Bool) throws -> String {
+    private func click(_ element: Element, count: Int, right: Bool, modifiers: NSEvent.ModifierFlags = []) throws -> String {
         guard element.enabled else { throw Failure(description: "\(element.line.trimmingCharacters(in: .whitespaces)) is disabled") }
         let window = element.window
         // A click gives its window the keyboard, as it does for a person.
@@ -429,7 +429,7 @@ final class DebugDriver: NSObject {
         for click in 1...max(1, count) {
             for type in [down, up] {
                 guard let event = NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: click, pressure: type == down ? 1 : 0
                 ) else { continue }
                 // Posted, not sent: a control's own tracking loop takes the "up" from the queue.

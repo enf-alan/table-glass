@@ -19,6 +19,7 @@ mod error;
 mod keyvalue;
 mod mongo;
 mod mysql;
+mod pg_objects;
 mod postgres;
 mod split;
 mod sql;
@@ -42,6 +43,7 @@ pub use mongo::{
     CollectionInfo, CollectionKind, DocumentConnection, DocumentDatabase, DocumentIndex,
     FindRequest, FindResult, connect_document,
 };
+pub use pg_objects::{SequenceInfo, TypeEntry, TypeInfo, TypeKind};
 pub use split::split_statements;
 pub use sql::{SqlConnection, connect_sql};
 pub use structure::{ColumnSpec, IndexSpec, ItemChange, ItemOperation, ItemType, StructureChange};

@@ -456,14 +456,22 @@ extension ItemOperation {
         let change: ItemChange
         switch request.action {
         case .delete(let cascade, let ignoreForeignKeys):
-            let type: ItemType = request.item.kind == .table ? .table : request.item.group == "Materialized Views" ? .materializedView : .view
+            let type: ItemType = switch request.item.group {
+            case "Views": .view
+            case "Materialized Views": .materializedView
+            case "Functions": .function
+            case "Procedures": .procedure
+            case "Sequences": .sequence
+            case "Types": .type
+            default: .table
+            }
             change = .drop(itemType: type, cascade: cascade, ignoreForeignKeys: ignoreForeignKeys)
         case .truncate(let cascade, let restartIdentity):
             change = .truncate(cascade: cascade, restartIdentity: restartIdentity)
         case .clone(let name, let withRows):
             change = .clone(name: name, withRows: withRows)
         }
-        self.init(item: TableRef(schema: request.item.schema, name: request.item.name), change: change)
+        self.init(item: TableRef(schema: request.item.schema, name: request.item.name), arguments: request.item.arguments, change: change)
     }
 }
 
@@ -474,6 +482,8 @@ extension SQLBackend: DefinitionReading {
         case "Procedures": .procedure
         case "Views": .view
         case "Materialized Views": .materializedView
+        case "Sequences": .sequence
+        case "Types": .type
         default: .table
         }
     }
@@ -482,7 +492,7 @@ extension SQLBackend: DefinitionReading {
         switch item.kind {
         case .function: link.engine() != .sqlite
         case .view: true
-        case .table: true
+        case .table, .sequence, .type: true
         case .key, .database: false
         }
     }
@@ -533,6 +543,110 @@ extension SQLBackend: DefinitionReading {
                 : "CREATE PROCEDURE new_procedure()\nBEGIN\n  SELECT 1;\nEND;"
         default:
             return nil
+        }
+    }
+}
+
+extension SQLBackend: ObjectEditing {
+    var objectGroups: [String] { link.engine() == .postgres ? ["Sequences", "Types"] : [] }
+
+    func loadObject(_ item: SidebarItem) async throws -> ObjectFields {
+        let place = TableRef(schema: item.schema, name: item.name)
+        if item.kind == .sequence {
+            let info = try await translating { try await link.sequence(item: place) }
+            var fields = SequenceFields()
+            fields.name = info.name
+            fields.owner = info.owner
+            fields.comment = info.comment ?? ""
+            fields.dataType = info.dataType
+            fields.current = info.current.map(String.init) ?? ""
+            fields.minimum = String(info.min)
+            fields.maximum = String(info.max)
+            fields.start = String(info.start)
+            fields.increment = String(info.increment)
+            fields.cache = String(info.cache)
+            fields.cycles = info.cycles
+            fields.usedBy = info.usedBy
+            return .sequence(fields)
+        }
+        let info = try await translating { try await link.userType(item: place) }
+        var fields = TypeFields()
+        fields.name = info.name
+        fields.kind = switch info.kind {
+        case .enumeration: .enumeration
+        case .composite: .composite
+        case .domain: .domain
+        case .range: .range
+        }
+        fields.owner = info.owner
+        fields.comment = info.comment ?? ""
+        fields.base = info.base ?? ""
+        fields.defaultValue = info.defaultValue ?? ""
+        fields.notNull = info.notNull
+        fields.entries = info.entries.map { TypeFields.Entry(name: $0.name, detail: $0.detail, original: $0.original) }
+        return .type(fields)
+    }
+
+    private func info(_ fields: SequenceFields) throws -> SequenceInfo {
+        func number(_ text: String, _ label: String) throws -> Int64 {
+            guard let value = Int64(text.trimmingCharacters(in: .whitespaces)) else { throw ConnectionFailure("\(label) has to be a whole number.") }
+            return value
+        }
+        let current = fields.current.trimmingCharacters(in: .whitespaces)
+        return SequenceInfo(
+            name: fields.name, owner: fields.owner, comment: fields.comment.isEmpty ? nil : fields.comment, dataType: fields.dataType,
+            current: current.isEmpty ? nil : try number(current, "The current value"), min: try number(fields.minimum, "The minimum"),
+            max: try number(fields.maximum, "The maximum"), start: try number(fields.start, "The start"),
+            increment: try number(fields.increment, "The increment"), cache: try number(fields.cache, "The cache size"),
+            cycles: fields.cycles, usedBy: fields.usedBy
+        )
+    }
+
+    private func info(_ fields: TypeFields) -> TypeInfo {
+        let kind: TypeKind = switch fields.kind {
+        case .enumeration: .enumeration
+        case .composite: .composite
+        case .domain: .domain
+        case .range: .range
+        }
+        return TypeInfo(
+            name: fields.name, kind: kind, owner: fields.owner, comment: fields.comment.isEmpty ? nil : fields.comment,
+            entries: fields.entries.map { TypeEntry(name: $0.name, detail: $0.detail, original: $0.original) },
+            base: fields.base.isEmpty ? nil : fields.base, defaultValue: fields.defaultValue.isEmpty ? nil : fields.defaultValue, notNull: fields.notNull
+        )
+    }
+
+    func previewObject(schema: String?, from: ObjectFields?, to: ObjectFields) throws -> [String] {
+        do {
+            switch to {
+            case .sequence(let fields):
+                var old: SequenceInfo?
+                if case .sequence(let before)? = from { old = try info(before) }
+                return try link.previewSequence(schema: schema, from: old, to: try info(fields))
+            case .type(let fields):
+                var old: TypeInfo?
+                if case .type(let before)? = from { old = info(before) }
+                return try link.previewType(schema: schema, from: old, to: info(fields))
+            }
+        } catch let error as ConnectionFailure {
+            throw error
+        } catch {
+            throw failure(error)
+        }
+    }
+
+    func saveObject(schema: String?, from: ObjectFields?, to: ObjectFields) async throws {
+        switch to {
+        case .sequence(let fields):
+            var old: SequenceInfo?
+            if case .sequence(let before)? = from { old = try info(before) }
+            let (sent, new) = (old, try info(fields))
+            try await translating { try await link.saveSequence(schema: schema, from: sent, to: new) }
+        case .type(let fields):
+            var old: TypeInfo?
+            if case .type(let before)? = from { old = info(before) }
+            let (sent, new) = (old, info(fields))
+            try await translating { try await link.saveType(schema: schema, from: sent, to: new) }
         }
     }
 }
@@ -967,10 +1081,12 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
         let objects = try await translating { try await link.listObjects(schema: nil) }
         return SidebarLayout.sections(objects.map { object in
             switch object.kind {
-            case .function: SidebarItem(name: object.name, kind: .function, group: "Functions", schema: object.schema)
-            case .procedure: SidebarItem(name: object.name, kind: .function, group: "Procedures", schema: object.schema)
+            case .function: SidebarItem(name: object.name, kind: .function, group: "Functions", schema: object.schema, arguments: object.arguments)
+            case .procedure: SidebarItem(name: object.name, kind: .function, group: "Procedures", schema: object.schema, arguments: object.arguments)
             case .view: SidebarItem(name: object.name, kind: .view, group: "Views", schema: object.schema)
             case .materializedView: SidebarItem(name: object.name, kind: .view, group: "Materialized Views", schema: object.schema)
+            case .sequence: SidebarItem(name: object.name, kind: .sequence, group: "Sequences", schema: object.schema)
+            case .type: SidebarItem(name: object.name, kind: .type, group: "Types", schema: object.schema)
             default: SidebarItem(name: object.name, kind: .table, group: "Tables", schema: object.schema)
             }
         })

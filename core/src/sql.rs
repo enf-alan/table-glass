@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use crate::config::ConnectionConfig;
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
+use crate::pg_objects::{self, SequenceInfo, TypeInfo};
 use crate::sqlgen::{self, Dialect, Statement};
 use crate::structure::{self, ItemOperation, StructureChange};
 use crate::tunnel::Tunnel;
@@ -237,6 +238,20 @@ impl SqlConnection {
     /// be run again. Tables too on MySQL and SQLite, which keep their CREATE.
     pub async fn object_definition(&self, object: TableRef, kind: ObjectKind) -> Result<String> {
         let dialect = self.driver.dialect();
+        let script = match kind {
+            ObjectKind::Sequence => {
+                let info = self.sequence(object.clone()).await?;
+                Some(pg_objects::sequence_script(&object, &info))
+            }
+            ObjectKind::Type => {
+                let info = self.user_type(object.clone()).await?;
+                Some(pg_objects::type_script(&object, &info)?)
+            }
+            _ => None,
+        };
+        if let Some(script) = script {
+            return Ok(script.join(";\n\n") + ";");
+        }
         let (sql, column) = structure::definition_query(dialect, &object, kind)?;
         let run = self.driver.run(&sql, None).await;
         if let Some(failure) = run.failure {
@@ -267,6 +282,83 @@ impl SqlConnection {
             )));
         }
         Ok(structure::definition_text(dialect, &object, kind, &answers))
+    }
+
+    /// One answer of a PostgreSQL catalog query.
+    async fn catalog_rows(&self, sql: &str) -> Result<Vec<Vec<Value>>> {
+        if self.engine != Engine::Postgres {
+            return Err(CoreError::invalid(
+                "Sequences and types are shown for PostgreSQL only.",
+            ));
+        }
+        let run = self.driver.run(sql, None).await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        Ok(run
+            .results
+            .into_iter()
+            .next()
+            .map(|r| r.rows)
+            .unwrap_or_default())
+    }
+
+    /// A sequence of a PostgreSQL database.
+    pub async fn sequence(&self, item: TableRef) -> Result<SequenceInfo> {
+        let rows = self
+            .catalog_rows(&pg_objects::sequence_query(&item))
+            .await?;
+        pg_objects::sequence_from(&item, &rows)
+    }
+
+    /// The statements that make a sequence (`from` is `None`) or change it. Nothing is run.
+    pub fn preview_sequence(
+        &self,
+        schema: Option<String>,
+        from: Option<SequenceInfo>,
+        to: SequenceInfo,
+    ) -> Result<Vec<String>> {
+        let statements = pg_objects::sequence_changes(&schema, from.as_ref(), &to)?;
+        Ok(statements.into_iter().map(|s| s + ";").collect())
+    }
+
+    /// Makes or changes a sequence, in one transaction.
+    pub async fn save_sequence(
+        &self,
+        schema: Option<String>,
+        from: Option<SequenceInfo>,
+        to: SequenceInfo,
+    ) -> Result<()> {
+        self.run_all(&pg_objects::sequence_changes(&schema, from.as_ref(), &to)?)
+            .await
+    }
+
+    /// A user defined type of a PostgreSQL database.
+    pub async fn user_type(&self, item: TableRef) -> Result<TypeInfo> {
+        let rows = self.catalog_rows(&pg_objects::type_query(&item)).await?;
+        pg_objects::type_from(&item, &rows)
+    }
+
+    /// The statements that make a type (`from` is `None`) or change it. Nothing is run.
+    pub fn preview_type(
+        &self,
+        schema: Option<String>,
+        from: Option<TypeInfo>,
+        to: TypeInfo,
+    ) -> Result<Vec<String>> {
+        let statements = pg_objects::type_changes(&schema, from.as_ref(), &to)?;
+        Ok(statements.into_iter().map(|s| s + ";").collect())
+    }
+
+    /// Makes or changes a type, in one transaction.
+    pub async fn save_type(
+        &self,
+        schema: Option<String>,
+        from: Option<TypeInfo>,
+        to: TypeInfo,
+    ) -> Result<()> {
+        self.run_all(&pg_objects::type_changes(&schema, from.as_ref(), &to)?)
+            .await
     }
 
     /// How many rows the table has, how much room it takes and when it was made.
@@ -495,7 +587,9 @@ impl SqlConnection {
         create: String,
         own: Option<String>,
     ) -> Result<()> {
-        self.run_one("BEGIN").await?;
+        // The right to write is taken at the start: SQLite does not wait for another
+        // writer when a transaction that began with reading goes on to write.
+        self.run_one("BEGIN IMMEDIATE").await?;
         let made = async {
             let before = self.sqlite_view_names().await?;
             if let Some(drop) = &drop {
@@ -578,7 +672,12 @@ impl SqlConnection {
         }
         let in_transaction = self.driver.dialect() != Dialect::Mysql;
         if in_transaction {
-            self.run_one("BEGIN").await?;
+            self.run_one(if self.driver.dialect() == Dialect::Sqlite {
+                "BEGIN IMMEDIATE"
+            } else {
+                "BEGIN"
+            })
+            .await?;
         }
         for (index, statement) in statements.iter().enumerate() {
             if let Err(error) = self.run_one(statement).await {

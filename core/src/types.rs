@@ -244,6 +244,9 @@ pub enum ObjectKind {
     MaterializedView,
     Function,
     Procedure,
+    /// Sequences and user defined types are listed for PostgreSQL only.
+    Sequence,
+    Type,
 }
 
 /// A table, view, function or procedure in the sidebar.
