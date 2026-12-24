@@ -56,6 +56,11 @@ pub enum StructureChange {
     DropColumn {
         name: String,
     },
+    /// Puts a column behind another one, or first when `after` is `None` (MySQL).
+    MoveColumn {
+        column: ColumnSpec,
+        after: Option<String>,
+    },
     AddIndex {
         index: IndexSpec,
     },
@@ -312,12 +317,47 @@ fn check_index(index: &IndexSpec) -> Result<()> {
     Ok(())
 }
 
+/// In front of a collation of its own in the extras of a MySQL column.
+pub const COLLATE: &str = "COLLATE ";
+
+/// MySQL writes a changed column out in full, and what a computed one computes is not known here.
+fn check_not_computed(dialect: Dialect, column: &ColumnSpec) -> Result<()> {
+    let computed = column
+        .extra
+        .as_deref()
+        .is_some_and(|e| e.to_ascii_uppercase().contains(" GENERATED"));
+    if dialect == Dialect::Mysql && computed {
+        return Err(CoreError::invalid(format!(
+            "The column \"{}\" is computed from other columns and cannot be changed here. Use a statement in the SQL editor.",
+            column.name
+        )));
+    }
+    Ok(())
+}
+
+/// Whether values of this MySQL type are text, which has a collation.
+fn has_collation(data_type: &str) -> bool {
+    let name = data_type.trim().to_ascii_lowercase();
+    let name = name.split(['(', ' ']).next().unwrap_or_default();
+    name.ends_with("char") || name.ends_with("text") || name == "enum" || name == "set"
+}
+
 /// A column the way `CREATE TABLE` and `ADD COLUMN` write it.
 fn column_definition(dialect: Dialect, c: &ColumnSpec) -> String {
     let mut out = quote_ident(dialect, c.name.trim());
     if !c.data_type.trim().is_empty() {
         out.push(' ');
         out.push_str(c.data_type.trim());
+    }
+    let (extra, collation) = match c.extra.as_deref() {
+        Some(e) if dialect == Dialect::Mysql => match e.split_once(COLLATE) {
+            Some((before, name)) => (before.trim(), Some(name.trim())),
+            None => (e.trim(), None),
+        },
+        _ => ("", None),
+    };
+    if let Some(name) = collation.filter(|_| has_collation(&c.data_type)) {
+        out.push_str(&format!(" COLLATE {name}"));
     }
     match (dialect, c.nullable) {
         (_, false) => out.push_str(" NOT NULL"),
@@ -333,9 +373,9 @@ fn column_definition(dialect: Dialect, c: &ColumnSpec) -> String {
         if c.is_auto_increment {
             out.push_str(" AUTO_INCREMENT");
         }
-        if let Some(extra) = c.extra.as_deref().filter(|e| !e.trim().is_empty()) {
+        if !extra.is_empty() {
             out.push(' ');
-            out.push_str(extra.trim());
+            out.push_str(extra);
         }
         if let Some(comment) = c.comment.as_deref().filter(|t| !t.is_empty()) {
             out.push_str(" COMMENT ");
@@ -613,6 +653,7 @@ pub fn structure_statements(
                 match dialect {
                     Dialect::Mysql => {
                         if rest_changed {
+                            check_not_computed(dialect, from)?;
                             out.push(format!(
                                 "ALTER TABLE {t} CHANGE COLUMN {old} {}",
                                 column_definition(dialect, to)
@@ -677,6 +718,23 @@ pub fn structure_statements(
                     quote_ident(dialect, name)
                 ));
             }
+            StructureChange::MoveColumn { column, after } => {
+                if dialect != Dialect::Mysql {
+                    return Err(CoreError::invalid(
+                        "Only MySQL and MariaDB can put a column in another place.",
+                    ));
+                }
+                check_column(dialect, column)?;
+                check_not_computed(dialect, column)?;
+                out.push(format!(
+                    "ALTER TABLE {t} MODIFY COLUMN {} {}",
+                    column_definition(dialect, column),
+                    match after {
+                        Some(name) => format!("AFTER {}", quote_ident(dialect, name.trim())),
+                        None => "FIRST".to_string(),
+                    }
+                ));
+            }
             StructureChange::AddIndex { index } => {
                 check_index(index)?;
                 out.push(create_index(dialect, table, index));
@@ -716,10 +774,19 @@ pub fn structure_statements(
                     return Err(CoreError::invalid("A table needs a name."));
                 }
                 if name.trim() != table.name {
-                    rename = Some(format!(
-                        "ALTER TABLE {t} RENAME TO {}",
-                        quote_ident(dialect, name.trim())
-                    ));
+                    let new = TableRef {
+                        schema: table.schema.clone(),
+                        name: name.trim().to_string(),
+                    };
+                    rename = Some(if dialect == Dialect::Mysql {
+                        // Works on views too, which ALTER TABLE does not on MySQL.
+                        format!("RENAME TABLE {t} TO {}", quote_table(dialect, &new))
+                    } else {
+                        format!(
+                            "ALTER TABLE {t} RENAME TO {}",
+                            quote_ident(dialect, name.trim())
+                        )
+                    });
                 }
             }
         }
@@ -757,6 +824,8 @@ pub enum ItemChange {
     },
     /// A new table with the same columns, and the same rows when `with_rows` is set.
     Clone { name: String, with_rows: bool },
+    /// The value the next new row gets in this column, which the server counts up.
+    ResetAutoIncrement { column: String, next: u64 },
 }
 
 /// One item and what is done to it.
@@ -829,6 +898,29 @@ pub fn item_statements(dialect: Dialect, operations: &[ItemOperation]) -> Result
                 // SQLite has no TRUNCATE.
                 Dialect::Sqlite => format!("DELETE FROM {t}"),
             }),
+            ItemChange::ResetAutoIncrement { column, next } => match dialect {
+                Dialect::Mysql => out.push(format!("ALTER TABLE {t} AUTO_INCREMENT = {next}")),
+                Dialect::Postgres => out.push(format!(
+                    "SELECT setval(pg_get_serial_sequence({}, {}), {next}, false)",
+                    quote_text(dialect, &t),
+                    quote_text(dialect, column)
+                )),
+                Dialect::Sqlite => {
+                    // The counter holds the last value given; it has no line before the first row.
+                    let last = next.saturating_sub(1);
+                    let counters = match &operation.item.schema {
+                        Some(schema) => {
+                            format!("{}.sqlite_sequence", quote_ident(dialect, schema))
+                        }
+                        None => "sqlite_sequence".to_string(),
+                    };
+                    let name = quote_text(dialect, &operation.item.name);
+                    out.push(format!("DELETE FROM {counters} WHERE name = {name}"));
+                    out.push(format!(
+                        "INSERT INTO {counters} (name, seq) VALUES ({name}, {last})"
+                    ));
+                }
+            },
             ItemChange::Clone { name, with_rows } => {
                 let name = name.trim();
                 if name.is_empty() {
@@ -1869,6 +1961,71 @@ mod tests {
             vec!["CREATE SEQUENCE IF NOT EXISTS \"s\".\"n\""]
         );
         assert!(structure_statements(Dialect::Mysql, &t, &sequence).is_err());
+    }
+
+    #[test]
+    fn moving_a_column_and_resetting_the_counter() {
+        let to = |after: Option<&str>| StructureChange::MoveColumn {
+            column: col("city", "varchar(50)"),
+            after: after.map(String::from),
+        };
+        assert_eq!(
+            one(Dialect::Mysql, to(None)),
+            vec!["ALTER TABLE `t` MODIFY COLUMN `city` varchar(50) NULL FIRST"]
+        );
+        assert_eq!(
+            one(Dialect::Mysql, to(Some("id"))),
+            vec!["ALTER TABLE `t` MODIFY COLUMN `city` varchar(50) NULL AFTER `id`"]
+        );
+        assert!(structure_statements(Dialect::Postgres, &TableRef::new("t"), &[to(None)]).is_err());
+        // A collation of its own stays with a text column; a computed column is left alone.
+        let with = |data_type: &str, extra: &str| {
+            let mut column = col("city", data_type);
+            column.extra = Some(extra.into());
+            let change = StructureChange::MoveColumn {
+                column,
+                after: None,
+            };
+            structure_statements(Dialect::Mysql, &TableRef::new("t"), &[change])
+        };
+        assert_eq!(
+            with("varchar(50)", "COLLATE utf8mb4_bin").unwrap(),
+            vec!["ALTER TABLE `t` MODIFY COLUMN `city` varchar(50) COLLATE utf8mb4_bin NULL FIRST"]
+        );
+        assert_eq!(
+            with("int", "COLLATE utf8mb4_bin").unwrap(),
+            vec!["ALTER TABLE `t` MODIFY COLUMN `city` int NULL FIRST"]
+        );
+        assert!(with("int", "VIRTUAL GENERATED").is_err());
+        let reset = |dialect| {
+            item_statements(
+                dialect,
+                &[ItemOperation {
+                    item: TableRef::new("t"),
+                    arguments: None,
+                    change: ItemChange::ResetAutoIncrement {
+                        column: "id".into(),
+                        next: 50,
+                    },
+                }],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            reset(Dialect::Mysql),
+            vec!["ALTER TABLE `t` AUTO_INCREMENT = 50"]
+        );
+        assert_eq!(
+            reset(Dialect::Postgres),
+            vec!["SELECT setval(pg_get_serial_sequence('\"t\"', 'id'), 50, false)"]
+        );
+        assert_eq!(
+            reset(Dialect::Sqlite),
+            vec![
+                "DELETE FROM sqlite_sequence WHERE name = 't'",
+                "INSERT INTO sqlite_sequence (name, seq) VALUES ('t', 49)"
+            ]
+        );
     }
 
     #[test]

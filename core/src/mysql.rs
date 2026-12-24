@@ -701,8 +701,10 @@ impl SqlDriver for MysqlDriver {
         let rows = self
             .meta(
                 "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA, \
-                        COLUMN_COMMENT \
-                 FROM information_schema.COLUMNS \
+                        COLUMN_COMMENT, \
+                        IF(COLLATION_NAME <> (SELECT TABLE_COLLATION FROM information_schema.TABLES T \
+                           WHERE T.TABLE_SCHEMA = C.TABLE_SCHEMA AND T.TABLE_NAME = C.TABLE_NAME), COLLATION_NAME, NULL) \
+                 FROM information_schema.COLUMNS C \
                  WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? \
                  ORDER BY ORDINAL_POSITION",
                 table,
@@ -729,6 +731,7 @@ impl SqlDriver for MysqlDriver {
                     is_primary_key: some_text(&r[4]) == "PRI",
                     is_auto_increment: some_text(&r[5]).contains("auto_increment"),
                     comment: non_empty(&r[6]),
+                    // A collation other than the table's is part of the column: a change would lose it.
                     extra: Some(
                         some_text(&r[5])
                             .split_whitespace()
@@ -736,6 +739,11 @@ impl SqlDriver for MysqlDriver {
                                 !w.eq_ignore_ascii_case("auto_increment")
                                     && !w.eq_ignore_ascii_case("DEFAULT_GENERATED")
                             })
+                            .map(String::from)
+                            .chain(
+                                non_empty(&r[7])
+                                    .map(|c| format!("{}{c}", crate::structure::COLLATE)),
+                            )
                             .collect::<Vec<_>>()
                             .join(" "),
                     )

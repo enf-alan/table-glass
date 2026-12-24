@@ -181,7 +181,7 @@ public final class MongoStructure: @unchecked Sendable {
             case .renameTable(let name):
                 try checkCollection(name)
                 out.append("\(here).renameCollection(\(quoted(name)))")
-            case .addForeignKey, .dropForeignKey, .addCheck, .changeCheck, .dropCheck, .createSequence, .changePrimaryKey:
+            case .moveColumn, .addForeignKey, .dropForeignKey, .addCheck, .changeCheck, .dropCheck, .createSequence, .changePrimaryKey:
                 throw ConnectionFailure("A collection has no foreign keys, checks or keys of its own.")
             }
         }
@@ -257,6 +257,7 @@ extension MongoStructure: ItemManaging {
         switch operation.action {
         case .delete: return ["\(here).drop()"]
         case .truncate: return ["\(here).deleteMany({})"]
+        case .resetCounter: throw ConnectionFailure("A collection has no counter.")
         case .clone(let name, let withRows):
             try checkCollection(name)
             return [withRows ? "\(here).aggregate([{\"$match\": {}}, {\"$out\": \(quoted(name))}])" : "db.createCollection(\(quoted(name)))"]

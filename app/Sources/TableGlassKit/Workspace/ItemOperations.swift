@@ -6,6 +6,8 @@ public enum ItemAction: Equatable, Sendable {
     case delete(cascade: Bool, ignoreForeignKeys: Bool)
     case truncate(cascade: Bool, restartIdentity: Bool)
     case clone(name: String, withRows: Bool)
+    /// The value the next new row gets in the column the server counts up.
+    case resetCounter(column: String, next: UInt64)
 }
 
 public struct ItemOperationRequest: Equatable, Sendable {
@@ -23,11 +25,14 @@ public struct ItemOptions: Equatable, Sendable {
     public var cascade = false
     public var restartIdentity = false
     public var ignoreForeignKeys = false
+    /// Only some tables have a counter for their numbers (SQLite).
+    public var countsOnRequest = false
 
-    public init(cascade: Bool = false, restartIdentity: Bool = false, ignoreForeignKeys: Bool = false) {
+    public init(cascade: Bool = false, restartIdentity: Bool = false, ignoreForeignKeys: Bool = false, countsOnRequest: Bool = false) {
         self.cascade = cascade
         self.restartIdentity = restartIdentity
         self.ignoreForeignKeys = ignoreForeignKeys
+        self.countsOnRequest = countsOnRequest
     }
 }
 
@@ -51,7 +56,7 @@ extension ItemManaging {
 
 /// The window that asks before a table is deleted, emptied or copied.
 public struct ItemDialog: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case delete, truncate, clone }
+    public enum Kind: Equatable, Sendable { case delete, truncate, clone, resetCounter }
     public let kind: Kind
     public let items: [SidebarItem]
     public var item: SidebarItem { items[0] }
@@ -104,8 +109,41 @@ extension WorkspaceModel {
         dialogIgnoreForeignKeys = false
         cloneWithRows = true
         cloneName = item.name + "_copy"
+        nextCounter = "1"
         itemDialogProblem = nil
         itemDialog = ItemDialog(kind: kind, items: items)
+    }
+
+    /// The column of a table whose values the server counts up, or why there is none.
+    private func counter(of item: SidebarItem) async throws -> String {
+        let columns = try await (backend as? StructureEditing)?.definition(table: item.name, schema: item.schema).columns ?? []
+        guard let column = columns.first(where: \.isAutoIncrement) else {
+            throw ConnectionFailure("No column of \(item.name) counts up by itself.")
+        }
+        // SQLite keeps a counter only for a table that asks for it.
+        if itemManager?.itemOptions.countsOnRequest == true,
+           let script = try await (backend as? TableScripting)?.tableScript(table: item.name, schema: item.schema),
+           !script.uppercased().contains("AUTOINCREMENT") {
+            throw ConnectionFailure("\(item.name) keeps no counter: it was made without AUTOINCREMENT, so SQLite takes the highest number plus one.")
+        }
+        return column.name
+    }
+
+    private func resetCounter(_ dialog: ItemDialog, _ manager: ItemManaging) async {
+        do {
+            guard let next = UInt64(nextCounter.trimmingCharacters(in: .whitespaces)), next > 0, next <= UInt64(Int64.max) else {
+                throw ConnectionFailure("Type a whole number from 1 up.")
+            }
+            let request = ItemOperationRequest(item: dialog.item, action: .resetCounter(column: try await counter(of: dialog.item), next: next))
+            let statements = try manager.previewItemOperations([request])
+            itemDialog = nil
+            guard await confirmSending(statements) else { return }
+            try await manager.applyItemOperations([request])
+            log("-- The next row of \(dialog.item.name) gets number \(next)")
+        } catch {
+            itemDialog = dialog
+            itemDialogProblem = error.localizedDescription
+        }
     }
 
     /// OK in the window. Delete and Truncate wait for Commit; a copy is made at once.
@@ -118,6 +156,8 @@ extension WorkspaceModel {
         case .truncate:
             for item in dialog.items { mark(item, .truncate(cascade: dialogCascade, restartIdentity: dialogRestartIdentity)) }
             itemDialog = nil
+        case .resetCounter:
+            await resetCounter(dialog, manager)
         case .clone:
             let name = cloneName.trimmingCharacters(in: .whitespaces)
             let request = ItemOperationRequest(item: dialog.item, action: .clone(name: name, withRows: cloneWithRows))
@@ -185,7 +225,7 @@ extension WorkspaceModel {
                 for tab in tabs where shows(tab, operation.item) {
                     if let grid = grids[tab.id] { Task { await grid.reloadAfterStructureChange() } }
                 }
-            case .clone:
+            case .clone, .resetCounter:
                 break
             }
         }
@@ -259,6 +299,14 @@ struct ItemDialogView: View {
                         .help("Start the table's counters from the beginning again")
                         .uiID("itemDialog.restart")
                 }
+            case .resetCounter:
+                HStack {
+                    Text("Next value")
+                    TextField("Next value", text: $model.nextCounter)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await model.confirmItemDialog() } }
+                        .uiID("itemDialog.next")
+                }
             case .clone:
                 HStack {
                     Text("Clone name")
@@ -283,7 +331,7 @@ struct ItemDialogView: View {
                 Button("Cancel") { model.itemDialog = nil }
                     .keyboardShortcut(.cancelAction)
                     .uiID("itemDialog.cancel")
-                Button(dialog.kind == .clone ? "Clone" : "OK") { Task { await model.confirmItemDialog() } }
+                Button(dialog.kind == .clone ? "Clone" : dialog.kind == .resetCounter ? "Reset" : "OK") { Task { await model.confirmItemDialog() } }
                     .keyboardShortcut(.defaultAction)
                     .uiID("itemDialog.ok")
             }
@@ -322,6 +370,7 @@ struct ItemDialogView: View {
         case .delete: "Delete the \(what) \"\(dialog.item.name)\"?"
         case .truncate: "Truncate the \(word) \"\(dialog.item.name)\"?"
         case .clone: "Clone the \(word) \"\(dialog.item.name)\""
+        case .resetCounter: "Reset auto increment of \"\(dialog.item.name)\""
         }
     }
 
@@ -329,6 +378,7 @@ struct ItemDialogView: View {
         switch dialog.kind {
         case .delete: "\(isSeveral ? "They are" : "It is") marked in the list and deleted when you commit (⌘S). Discard (⇧⌘⌫) keeps \(isSeveral ? "them" : "it")."
         case .truncate: "All \(isSeveral ? "their" : "its") \(word == "table" ? "rows" : "documents") are removed when you commit (⌘S). Discard (⇧⌘⌫) keeps them."
+        case .resetCounter: "The next new row gets this number. It is set at once. MySQL and MariaDB never go below the highest number in the table."
         case .clone: word == "table" ? "A new table with the same columns is made at once." : "A new collection with the same indexes is made at once."
         }
     }

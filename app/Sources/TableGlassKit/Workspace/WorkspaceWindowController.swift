@@ -416,6 +416,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.activeTabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.exportTables(_:)):
             return !model.exportableItems.isEmpty
+        case #selector(AppCommands.copySelectedCells(_:)) where model.currentStructure != nil:
+            return model.currentStructure?.currentCell != nil
+        case #selector(paste(_:)) where model.currentStructure != nil:
+            return model.currentStructure?.isEditable == true
+        case #selector(AppCommands.pasteToSelectedCells(_:)) where model.currentStructure != nil:
+            return model.currentStructure.map { $0.isEditable && $0.currentCell != nil } ?? false
         case #selector(AppCommands.copySelectedCells(_:)):
             return model.currentGrid.map { !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
         case #selector(paste(_:)):
@@ -777,6 +783,12 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Edit > Copy Selected Cells (⇧⌘C)
     @objc func copySelectedCells(_ sender: Any?) {
+        if let structure = model.currentStructure {
+            guard let cell = structure.currentCell else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(structure.copyText(cellsFor: cell), forType: .string)
+            return
+        }
         guard let grid = model.currentGrid else { return }
         do {
             if let text = try grid.selectedCellsText() {
@@ -790,6 +802,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Edit > Paste (⌘V): the clipboard's lines as new rows of the table in front.
     @objc func paste(_ sender: Any?) {
+        if let structure = model.currentStructure {
+            structure.pasteRows(NSPasteboard.general.string(forType: .string) ?? "")
+            return
+        }
         guard let grid = model.currentGrid else { return }
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             grid.pasteRows(text)
@@ -800,6 +816,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Edit > Paste to Selected Cells (⇧⌘V)
     @objc func pasteToSelectedCells(_ sender: Any?) {
+        if let structure = model.currentStructure {
+            guard let cell = structure.currentCell else { return }
+            structure.paste(NSPasteboard.general.string(forType: .string) ?? "", into: cell)
+            return
+        }
         guard let grid = model.currentGrid else { return }
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             grid.pasteToSelectedCells(text)
@@ -1006,6 +1027,21 @@ final class WorkspaceWindow: NSWindow {
             .filter { abs($0.1.midY - at.midY) < 8 && $0.1.maxX <= at.minX + 2 }
             .sorted { $0.1.minX < $1.1.minX }
         return line.count > (second ? 1 : 0) ? line[second ? 1 : 0].0 : nil
+    }
+
+    /// Space and the arrow keys on the rows of a structure, while no field has the keyboard.
+    override func keyDown(with event: NSEvent) {
+        let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if keys.isEmpty, firstResponder === self, let controller = windowController as? WorkspaceWindowController,
+           let structure = controller.model.currentStructure {
+            switch event.keyCode {
+            case 49: return controller.toggleRightSidebar(nil)
+            case 125: return structure.pickNext(1)
+            case 126: return structure.pickNext(-1)
+            default: break
+            }
+        }
+        super.keyDown(with: event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

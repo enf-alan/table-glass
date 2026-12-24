@@ -1050,6 +1050,9 @@ struct ItemMenu: View {
         }
         Divider()
         Button("Clone...") { model.ask(.clone, for: item) }.disabled(!(manages && one && item.kind == .table))
+        if model.importsIntoTables {
+            Button("Reset auto increment...") { model.ask(.resetCounter, for: item) }.disabled(!(manages && one && item.kind == .table))
+        }
         Button("Truncate...") { model.ask(.truncate, for: several) }.disabled(!empties)
         Button("Delete...") { model.ask(.delete, for: several) }.disabled(!manages)
     }

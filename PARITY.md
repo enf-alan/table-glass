@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1085 built, 34 partly, 62 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1099 built, 28 partly, 54 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -133,6 +133,7 @@ Compared so far:
   about a wrong passcode, is still to be compared.
 - 2026-12-24: Workspaces of one window. A strip at the left edge has one icon per open workspace, with the database's and the connection's name under it as chosen in its menu; each entry can be closed, kept alone or moved to a window of its own. ⇧⌘K opens the saved connections in a sheet, and a connection or a database can open beside the one in front or in a new window. ⇧⌘\ shows a card for every open workspace. New databases take an encoding and a collation, and databases can be renamed (on MySQL and MariaDB by moving the tables, only when nothing else is in them). Disconnect closes the workspace. A table that loads longer than the time-out asks whether to wait, try again or stop. Open Anything also finds schemas, the overview and the diagram.
 - 2026-12-24: Cells of the grid. Dragging selects a block of cells with a round handle at two corners; ⇧-click and ⇧ with the arrow keys change it, and copying and pasting work on the block. The jump bar also finds values. Set Value has a date picker and a hex editor. Geometry of PostGIS and MySQL is shown as WKT (a setting) and on a map in Quick Look; JSON has a Table tab there. Editors opened under a cell now stand right under it. Themes have colours for charts and maps. Several rows here were already built earlier and are only corrected now (keys of the grid, the structure search and the row detail search).
+- 2026-12-24: The structure view. Space shows the picked column or index as a form in the right sidebar, for several rows at once too. Single cells are copied in every form and pasted. MySQL columns are dragged to another place. The primary key is a field with tokens, ⌥↩ opens the list of types, a view is renamed by its name field, and "Reset auto increment..." in the item list sets the next number (PostgreSQL, MySQL, MariaDB, SQLite).
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -999,7 +1000,7 @@ The right sidebar. Its first tab, "Details", shows the selected row as a form. T
 | DET-15 | Go to the next and previous match | Return and ⇧↩ in the search field | SQL; Redis ?; Mongo ? | open, built |
 | DET-16 | Search options: match case, whole word, regular expression; loose (default) or contains matching | Magnifier menu of the search field | SQL; Redis ?; Mongo ? | open, built |
 | DET-17 | Edit several selected rows at once: a value typed in a field goes to all of them (how differing values are shown ?) | Select several rows, edit a field | SQL; Redis ?; Mongo ? | open, built |
-| DET-18 | Show the form of a column, index or other structure row when the structure view has focus | Space in the structure view | SQL | open, not built: The structure view has no sidebar form |
+| DET-18 | Show the form of a column, index or other structure row when the structure view has focus | Space in the structure view | SQL | open, built |
 | DET-19 | Turn the AI chat tab on or off (see Extras) | Sidebar settings button > "Enable LLM Chat" | all | open, not built: There is no AI chat tab and no sidebar settings button |
 
 ## Quick Look and value editors (QL)
@@ -1035,11 +1036,11 @@ The Structure and Index views of a table, and the definition views of other obje
 | STRUC-01 | Open the structure of the current table | Bottom bar "Structure"; ⌃⌘]; item list context menu "Open structure" | SQL | open, built |
 | STRUC-02 | List the columns, one row per column, with their attributes in cells (exact attribute columns per engine ?) | Structure view | SQL | open, built |
 | STRUC-03 | Rename the table by editing its name | Field "Table name" at the top of the structure view | SQL | open, built |
-| STRUC-04 | Set the primary key by listing its columns as tokens | Field "Primary" at the top of the structure view | SQL | open, partly: The key is changed by typing the column names with commas between them, not as tokens |
+| STRUC-04 | Set the primary key by listing its columns as tokens | Field "Primary" at the top of the structure view | SQL | open, built |
 | STRUC-05 | Find a column by name | Field "Search for column..."; ⌘F | SQL | open, built |
 | STRUC-06 | Add a column | Button "+ Column"; ⌘I; right-click > "New Column" | SQL | open, built |
 | STRUC-07 | Rename a column | Edit its name cell | SQL | open, built |
-| STRUC-08 | Change the data type from a list of types (list per engine ?) | Data type cell; ⌥↩ | SQL | open, partly: The type cell has a list of types and takes typed text but Option-Return does not open the list |
+| STRUC-08 | Change the data type from a list of types (list per engine ?) | Data type cell; ⌥↩ | SQL | open, built |
 | STRUC-09 | Allow or forbid NULL | Nullable cell of the column | SQL | open, built |
 | STRUC-10 | Set the default value from a menu (entries ?) | Default cell menu | SQL | open, built |
 | STRUC-11 | Set the default as a text constant | Default cell menu > advanced entry > popover tab "String" | SQL | open, built |
@@ -1047,13 +1048,13 @@ The Structure and Index views of a table, and the definition views of other obje
 | STRUC-13 | Set the default from a sequence, creating the sequence when it does not exist | Default cell menu > advanced entry > popover tab "Sequence", checkbox "Create sequence if not exists" | PG | open, built |
 | STRUC-14 | Duplicate a column | Right-click > "Duplicate" | SQL | open, built |
 | STRUC-15 | Delete a column | Right-click > "Delete" | SQL | open, built |
-| STRUC-16 | Move a column to another position by dragging its row | Drag the row in the structure view | MySQL | open, not built: Column rows cannot be dragged to another position |
+| STRUC-16 | Move a column to another position by dragging its row | Drag the row in the structure view | MySQL | open, built |
 | STRUC-17 | Copy structure rows, as plain text, JSON, HTML, Markdown table, CSV or CSV with header | Right-click > "Copy Rows", "Copy Rows As" | SQL | open, built |
-| STRUC-18 | Copy selected structure cells, in the same formats | Right-click > "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, not built: The structure grid has no cell selection and no Copy Selected Cells |
-| STRUC-19 | Paste rows or paste into selected cells of the structure grid | Right-click > "Paste", "Paste to Selected Cells" ⇧⌘V | SQL | open, partly: Copied rows are pasted as new lines; single cells are not |
-| STRUC-20 | Edit a column as a form in the right sidebar | Space with a structure row selected | SQL | open, not built: There is no column form in the right sidebar |
+| STRUC-18 | Copy selected structure cells, in the same formats | Right-click > "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, built |
+| STRUC-19 | Paste rows or paste into selected cells of the structure grid | Right-click > "Paste", "Paste to Selected Cells" ⇧⌘V | SQL | open, built |
+| STRUC-20 | Edit a column as a form in the right sidebar | Space with a structure row selected | SQL | open, built |
 | STRUC-21 | Preview the ALTER statements before commit, and commit or discard them | ⇧⌘P, ⌘S, ⇧⌘⌫ | SQL | open, built |
-| STRUC-22 | Reset the auto increment counter of a table to a given value (where it is offered ?) | ? | ? | open, not built: There is no Reset auto increment command |
+| STRUC-22 | Reset the auto increment counter of a table to a given value (where it is offered ?) | ? | ? | open, built |
 
 ### Foreign keys
 
@@ -1077,7 +1078,7 @@ The Structure and Index views of a table, and the definition views of other obje
 | STRUC-33 | Change the name, the columns or the unique flag of an index | Edit its cells | SQL | open, built |
 | STRUC-34 | Duplicate an index | Right-click > "Duplicate" | SQL | open, built |
 | STRUC-35 | Delete an index | Right-click > "Delete" | SQL | open, built |
-| STRUC-36 | Copy and paste index rows and cells like in the structure grid | Right-click menu of the index grid | SQL | open, partly: Index rows are copied and pasted; single cells are not |
+| STRUC-36 | Copy and paste index rows and cells like in the structure grid | Right-click menu of the index grid | SQL | open, built |
 
 ### Checks
 
@@ -1113,10 +1114,10 @@ The Structure and Index views of a table, and the definition views of other obje
 | --- | --- | --- | --- | --- |
 | STRUC-50 | Show the data of a view like a table, read only | Open the view; segment "Data" | SQL | open, built |
 | STRUC-51 | Show the columns of a view with a search field | Segment "Structure"; field "Search for column..."; ⌘F | SQL | open, built |
-| STRUC-52 | Copy rows and cells of the column list of a view | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, partly: Rows are copied in every form; single cells are not |
+| STRUC-52 | Copy rows and cells of the column list of a view | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, built |
 | STRUC-53 | Show the definition of a view in an editor | Segment "DDL" | SQL | open, built |
 | STRUC-54 | Change the definition of a view and commit it (on every engine ?) | Edit in the "DDL" segment; ⌘S | PG; MySQL ?; SQLite ? | open, built |
-| STRUC-55 | Rename a view by editing its name ? | Field "View name" | ? | open, not built: The name field of a view is disabled because the structure of a view is read only |
+| STRUC-55 | Rename a view by editing its name ? | Field "View name" | ? | open, built |
 | STRUC-56 | Show the definition of a materialized view read only | Segment "DDL" of a materialized view | PG | open, built |
 
 ## Object management (OBJ)
@@ -1144,7 +1145,7 @@ Creating, copying and removing tables and other objects.
 | OBJ-17 | Open a user defined type: name, kind, owner, comment and its values or attributes | Click the type in the item list | PG | open, built |
 | OBJ-18 | Add a value or an attribute to a type | Type tab, add button; right-click > "New Value" | PG | open, built |
 | OBJ-19 | Delete a value or attribute, within what the server allows | Type tab, right-click > "Delete" | PG | open, built |
-| OBJ-20 | Copy rows or cells of the value list | Type tab, right-click > "Copy Rows", "Copy Selected Cells" | PG | open, partly: Rows are copied in every form; single cells are not |
+| OBJ-20 | Copy rows or cells of the value list | Type tab, right-click > "Copy Rows", "Copy Selected Cells" | PG | open, built |
 | OBJ-21 | Show the definition of a type | Type tab, segment "DDL" | PG | open, built |
 | OBJ-22 | Create a new type, or change its kind ? | ? | PG | open, built |
 | OBJ-23 | Item overview: one grid with all items of the database and their details | Right-click an item > "Item overview" | SQL; Redis ?; Mongo ? | open, built |
@@ -1904,8 +1905,8 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-105 | Find an index | ⌘F | Index view | nib (tooltip) | open, built |
 | KEY-106 | Find a check | ⌘F | Check list | nib (tooltip) | open, built |
 | KEY-107 | Add a trigger | ⌘I | Triggers popover | nib (tooltip) | open, built |
-| KEY-108 | Open the type list of a column | ⌥↩ | Structure view | docs | open, not built: No Option-Return handler in the structure view |
-| KEY-109 | Open the column form in the right sidebar | Space | Structure view | docs | open, not built: No Space handler in the structure view and no column form in the right sidebar |
+| KEY-108 | Open the type list of a column | ⌥↩ | Structure view | docs | open, built |
+| KEY-109 | Open the column form in the right sidebar | Space | Structure view | docs | open, built |
 
 ### SQL editor
 

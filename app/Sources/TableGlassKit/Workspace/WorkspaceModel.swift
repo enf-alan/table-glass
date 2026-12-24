@@ -608,6 +608,8 @@ public final class WorkspaceModel {
     public var dialogIgnoreForeignKeys = false
     public var cloneName = ""
     public var cloneWithRows = true
+    /// What is typed in the window "Reset auto increment".
+    public var nextCounter = "1"
     /// Why the copy could not be made, shown in the Clone window.
     public var itemDialogProblem: String?
     /// The statements Commit would run for the items, while their preview is shown.

@@ -83,6 +83,8 @@ public enum StructureEdit: Equatable, Sendable {
     case addColumn(StructureColumn)
     case changeColumn(from: StructureColumn, to: StructureColumn)
     case dropColumn(String)
+    /// Puts a column behind another one, or first (MySQL).
+    case moveColumn(StructureColumn, after: String?)
     case addIndex(StructureIndex)
     case changeIndex(from: StructureIndex, to: StructureIndex)
     case dropIndex(String)
@@ -124,6 +126,10 @@ public protocol StructureEditing: Sendable {
     var hasSequences: Bool { get }
     /// Whether the "columns" are the fields found in the documents (MongoDB): they have no type of their own to change.
     var columnsAreFields: Bool { get }
+    /// Whether a column of a table that exists can be put in another place (MySQL).
+    var movesColumns: Bool { get }
+    /// Whether a view can get another name (not on SQLite).
+    var renamesViews: Bool { get }
     /// Whether there is a database to make a table in.
     var canCreateTables: Bool { get }
 }
@@ -135,6 +141,8 @@ extension StructureEditing {
     public var defaultChoices: [String] { ["CURRENT_TIMESTAMP"] }
     public var hasSequences: Bool { false }
     public var columnsAreFields: Bool { false }
+    public var movesColumns: Bool { false }
+    public var renamesViews: Bool { false }
     public var canCreateTables: Bool { true }
     public var foreignKeyActions: [String] { ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"] }
 }

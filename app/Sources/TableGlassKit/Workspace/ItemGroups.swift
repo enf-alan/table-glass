@@ -386,6 +386,9 @@ struct ItemTokenField: NSViewRepresentable {
     @Binding var tokens: [String]
     let names: [String]
     var identifier = "group.items"
+    var prompt = "orders, customers"
+    /// One line that scrolls sideways, instead of lines that wrap.
+    var isOneLine = false
 
     @MainActor
     final class Coordinator: NSObject, NSTokenFieldDelegate {
@@ -423,15 +426,20 @@ struct ItemTokenField: NSViewRepresentable {
         field.tokenStyle = .rounded
         field.delegate = context.coordinator
         field.objectValue = tokens
-        field.placeholderString = "orders, customers"
-        field.cell?.wraps = true
-        field.cell?.isScrollable = false
+        field.placeholderString = prompt
+        field.cell?.wraps = !isOneLine
+        field.cell?.isScrollable = isOneLine
+        if isOneLine {
+            field.controlSize = .small
+            field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        }
         field.setAccessibilityIdentifier(identifier)
         return field
     }
 
     func updateNSView(_ field: NSTokenField, context: Context) {
         context.coordinator.parent = self
+        field.isEnabled = context.environment.isEnabled
         let shown = (field.objectValue as? [Any] ?? []).compactMap { $0 as? String }
         if shown != tokens, field.currentEditor() == nil { field.objectValue = tokens }
     }
