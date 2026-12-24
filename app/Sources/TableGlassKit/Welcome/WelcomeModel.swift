@@ -40,6 +40,9 @@ public final class WelcomeModel {
         public let confirm: @MainActor () -> Void
     }
 
+    /// The scheduled tasks, shown in the place of the list.
+    @ObservationIgnored public var tasks: TaskListModel?
+    @ObservationIgnored public var syncDatabase: @MainActor (Int) -> Void = { _ in }
     public let store: ConnectionStore
     public var search = ""
     /// Raised by ⌘F to put the keyboard in the search field.
@@ -444,6 +447,10 @@ public final class WelcomeModel {
     }
 
     // MARK: Errors
+
+    public func ask(_ title: String, _ message: String, button: String, confirm: @escaping @MainActor () -> Void) {
+        alert = Alert(title: title, message: message, confirmLabel: button, isDestructive: true, confirm: confirm)
+    }
 
     public func tell(_ title: String, _ message: String) {
         alert = Alert(title: title, message: message, confirmLabel: nil, isDestructive: false) {}

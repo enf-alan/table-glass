@@ -27,6 +27,10 @@ public final class AppSettings {
     }
 
     /// The workspaces that were open when the app was quit are opened again when it starts.
+    /// macOS starts the app when a scheduled task is due.
+    public var startsForTasks: Bool {
+        didSet { defaults.set(startsForTasks, forKey: "tasks.startsApp") }
+    }
     public var reopensWorkspaces: Bool {
         didSet { defaults.set(reopensWorkspaces, forKey: "general.reopensWorkspaces") }
     }
@@ -109,6 +113,7 @@ public final class AppSettings {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
+        startsForTasks = defaults.bool(forKey: "tasks.startsApp")
         reopensWorkspaces = defaults.bool(forKey: "general.reopensWorkspaces")
         defaultSafeMode = defaults.string(forKey: "security.defaultSafeMode").flatMap(SafeMode.init(rawValue:)) ?? .silent
         warnsWithoutWhere = defaults.object(forKey: "security.warnWithoutWhere") as? Bool ?? true
@@ -132,6 +137,7 @@ public final class AppSettings {
     /// Everything as the app starts with it.
     public func restoreDefaults() {
         newTabOpens = .query
+        startsForTasks = false
         reopensWorkspaces = false
         defaultSafeMode = .silent
         warnsWithoutWhere = true

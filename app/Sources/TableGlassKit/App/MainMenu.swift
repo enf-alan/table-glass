@@ -200,6 +200,7 @@ enum MainMenu {
         add(menu, "Search in Database...", #selector(AppCommands.searchInDatabase(_:)))
         menu.addItem(.separator())
         add(menu, "Sync database...", #selector(AppCommands.syncDatabase(_:)))
+        add(menu, "Schedule Task History…", #selector(AppCommands.showTaskHistory(_:)))
         add(menu, "Backup database (Legacy)...", #selector(AppCommands.backupDatabase(_:)))
         add(menu, "Restore database (Legacy)...", #selector(AppCommands.restoreDatabase(_:)))
         return menu

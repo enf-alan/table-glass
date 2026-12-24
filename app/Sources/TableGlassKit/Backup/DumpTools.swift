@@ -1,7 +1,8 @@
 import Foundation
+import TableGlassCore
 
 /// The two families of dump tools: pg_dump and friends, mysqldump and friends.
-public enum DumpFamily: String, Equatable, Sendable {
+public enum DumpFamily: String, Equatable, Codable, Sendable {
     case postgres, mysql
 
     public init?(_ driver: Driver) {
@@ -178,6 +179,30 @@ public struct DumpInvocation: Equatable, Sendable {
     }
 }
 
+/// How a dump tool reaches a server.
+public struct DumpAccess: Sendable {
+    /// With a tunnel, its port stands for the server's.
+    public var connection: SavedConnection
+    public var password: String
+    /// Held open for as long as the tool runs.
+    public var tunnel: LocalTunnel?
+
+    public init(connection: SavedConnection, password: String) {
+        self.connection = connection
+        self.password = password
+    }
+
+    /// The same connection through a tunnel on this Mac.
+    public init(connection: SavedConnection, password: String, tunnel: LocalTunnel) {
+        self.init(connection: connection, password: password)
+        self.tunnel = tunnel
+        self.connection.ssh.isEnabled = false
+        self.connection.port = String(tunnel.port())
+        // PostgreSQL's tools take the address apart from the name (see DumpPlan.environment).
+        if DumpFamily(connection.driver) != .postgres || connection.host.isEmpty { self.connection.host = "127.0.0.1" }
+    }
+}
+
 public enum DumpPlan {
     // MARK: Options
 
@@ -295,9 +320,6 @@ public enum DumpPlan {
     /// Why this connection cannot be backed up or restored from here; `nil` when it can.
     public static func problem(with connection: SavedConnection) -> String? {
         guard DumpFamily(connection.driver) != nil else { return "\(connection.driver.displayName) has no backup tool here." }
-        if connection.ssh.isEnabled {
-            return "\(connection.title) goes through SSH. The dump tools connect on their own, so they cannot use the tunnel yet."
-        }
         return nil
     }
 
@@ -327,7 +349,8 @@ public enum DumpPlan {
         return out
     }
 
-    private static func environment(_ connection: SavedConnection, _ family: DumpFamily, password: String) -> [String: String] {
+    private static func environment(_ access: DumpAccess, _ family: DumpFamily) -> [String: String] {
+        let connection = access.connection, password = access.password
         var out: [String: String] = [:]
         if family == .postgres {
             if !password.isEmpty { out["PGPASSWORD"] = password }
@@ -336,6 +359,8 @@ public enum DumpPlan {
             if !connection.sslCAPath.isEmpty { out["PGSSLROOTCERT"] = connection.sslCAPath }
             if !connection.sslCertPath.isEmpty { out["PGSSLCERT"] = connection.sslCertPath }
             if !connection.sslKeyPath.isEmpty { out["PGSSLKEY"] = connection.sslKeyPath }
+            // The name stays the server's own, so that its certificate can be checked.
+            if access.tunnel != nil { out["PGHOSTADDR"] = "127.0.0.1" }
         } else if !password.isEmpty {
             out["MYSQL_PWD"] = password
         }
@@ -343,8 +368,9 @@ public enum DumpPlan {
     }
 
     public static func backup(
-        _ connection: SavedConnection, database: String, tool: DumpTool, options: [String], gzip: Bool, output: String, password: String
+        _ access: DumpAccess, database: String, tool: DumpTool, options: [String], gzip: Bool, output: String
     ) -> DumpInvocation {
+        let connection = access.connection
         let family = tool.family
         var arguments = address(connection, family) + options
         // A custom or tar file is already packed, and a directory is not one file.
@@ -357,7 +383,7 @@ public enum DumpPlan {
             arguments.append(database)
         }
         return DumpInvocation(
-            executable: tool.dump, arguments: arguments, environment: environment(connection, family, password: password),
+            executable: tool.dump, arguments: arguments, environment: environment(access, family),
             gzipTo: packs ? output : nil, outputFile: output
         )
     }
@@ -368,11 +394,11 @@ public enum DumpPlan {
     }
 
     public static func restore(
-        _ connection: SavedConnection, database: String, tool: DumpTool, options: [String], input: String, format: DumpFileFormat,
-        password: String
+        _ access: DumpAccess, database: String, tool: DumpTool, options: [String], input: String, format: DumpFileFormat
     ) throws -> DumpInvocation {
+        let connection = access.connection
         let family = tool.family
-        let environment = environment(connection, family, password: password)
+        let environment = environment(access, family)
         if format == .postgresCustom {
             guard family == .postgres else { throw Refusal(text: "This file is a PostgreSQL custom format dump. It cannot be restored into MySQL.") }
             guard let restore = tool.restore else { throw Refusal(text: "pg_restore was not found beside \(tool.dump).") }

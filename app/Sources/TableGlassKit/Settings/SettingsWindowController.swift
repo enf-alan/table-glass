@@ -57,7 +57,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
-    case newTabOpens, reopensWorkspaces, language
+    case newTabOpens, reopensWorkspaces, startsForTasks, language
     case connectionsFolder, queriesFolder, othersFolder, restoreFolders, sources
     case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
     case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, showsWKT, estimatesRowsOver
@@ -75,7 +75,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
 
     public var pane: SettingsPane {
         switch self {
-        case .newTabOpens, .reopensWorkspaces, .language: .general
+        case .newTabOpens, .reopensWorkspaces, .startsForTasks, .language: .general
         case .connectionsFolder, .queriesFolder, .othersFolder, .restoreFolders, .sources: .connections
         case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
         case .estimatesRowsOver: .table
@@ -95,6 +95,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         switch self {
         case .newTabOpens: "Command + T to open"
         case .reopensWorkspaces: "Reopen closed workspaces at startup"
+        case .startsForTasks: "Auto start TableGlass for scheduled tasks"
         case .language: "Language"
         case .connectionsFolder: "Connections"
         case .queriesFolder: "Queries/History"
@@ -164,6 +165,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         switch self {
         case .newTabOpens: "new tab ⌘T"
         case .reopensWorkspaces: "restore session launch"
+        case .startsForTasks: "backup sync schedule background launch agent"
         case .language: "english translation"
         case .connectionsFolder: "groups path location storage"
         case .queriesFolder: "saved queries folder path location storage"
@@ -400,6 +402,7 @@ struct SettingsView: View {
             .frame(width: 200, alignment: .leading)
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
         case .reopensWorkspaces: toggle($settings.reopensWorkspaces, id: "settings.reopensWorkspaces")
+        case .startsForTasks: toggle($settings.startsForTasks, id: "settings.startsForTasks")
         case .language:
             HStack(spacing: 10) {
                 Text("English")

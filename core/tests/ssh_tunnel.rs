@@ -493,3 +493,25 @@ async fn the_server_key_can_be_read_before_logging_in() {
     assert!(!ssh_key_needs_passphrase(ssh.key("user")));
     assert!(!ssh_key_needs_passphrase("/nonexistent/key".into()));
 }
+
+#[tokio::test]
+async fn a_tunnel_for_another_program() {
+    let config = postgres();
+    if !available("PostgreSQL", &config).await {
+        return;
+    }
+    let Some(ssh) = start("program").await else {
+        return;
+    };
+    assert!(tableglass_core::open_tunnel(config.clone()).await.is_err());
+    let mut tunneled = config.clone();
+    tunneled.ssh = Some(ssh.password());
+    let tunnel = tableglass_core::open_tunnel(tunneled).await.unwrap();
+    let mut local = config.clone();
+    local.host = "127.0.0.1".into();
+    local.port = Some(tunnel.port());
+    assert!(test_connection(local.clone()).await.is_ok());
+    tunnel.close();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(test_connection(local).await.is_err());
+}

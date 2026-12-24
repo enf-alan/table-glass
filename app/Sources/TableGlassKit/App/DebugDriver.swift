@@ -209,7 +209,9 @@ final class DebugDriver: NSObject {
             // Opens the popup with a click, then picks the item from the open menu.
             pendingMenuPath = command["path"] as? [String] ?? [command["value"] as? String ?? ""]
             lastMenuResult = "the menu did not open"
-            return try click(try find(target, index: index), count: 1, right: false)
+            let element = try find(target, index: index)
+            // In a form the name covers the whole line; the popup is at its end.
+            return try click(element, count: 1, right: false, at: NSPoint(x: element.frame.maxX - 14, y: element.frame.midY))
         case "context":
             // Right-click, then pick the item (a path through submenus) from the menu that opens.
             pendingMenuPath = command["path"] as? [String] ?? []
@@ -424,12 +426,12 @@ final class DebugDriver: NSObject {
 
     // MARK: Mouse
 
-    private func click(_ element: Element, count: Int, right: Bool, modifiers: NSEvent.ModifierFlags = []) throws -> String {
+    private func click(_ element: Element, count: Int, right: Bool, modifiers: NSEvent.ModifierFlags = [], at place: NSPoint? = nil) throws -> String {
         guard element.enabled else { throw Failure(description: "\(element.line.trimmingCharacters(in: .whitespaces)) is disabled") }
         let window = element.window
         // A click gives its window the keyboard, as it does for a person.
         focus(window)
-        let centre = NSPoint(x: element.frame.midX, y: element.frame.midY)
+        let centre = place ?? NSPoint(x: element.frame.midX, y: element.frame.midY)
         let point = window.convertPoint(fromScreen: centre)
         let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
         let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp

@@ -620,6 +620,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Edit Connection...", "", #selector(AppCommands.editConnection(_:))),
         AnythingCommand("User Management", "", #selector(AppCommands.showUserManagement(_:))),
         AnythingCommand("Cancel Running Queries (Process List)", "⌘.", #selector(AppCommands.showProcessList(_:))),
+        AnythingCommand("Sync Database", "", #selector(AppCommands.syncDatabase(_:))),
+        AnythingCommand("Schedule Task History", "", #selector(AppCommands.showTaskHistory(_:))),
         AnythingCommand("Backup...", "", #selector(AppCommands.backupDatabase(_:))),
         AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
         AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),

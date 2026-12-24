@@ -21,8 +21,12 @@ struct WelcomeView: View {
                 .frame(maxHeight: .infinity)
 
             VStack(spacing: 0) {
-                listHeader
-                content
+                if let tasks = model.tasks, let settings = model.settings, tasks.isShown {
+                    TaskListView(model: tasks, settings: settings, style: style)
+                } else {
+                    listHeader
+                    content
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -80,6 +84,25 @@ struct WelcomeView: View {
 
     private var identity: some View {
         VStack(spacing: 10) {
+            if let tasks = model.tasks {
+                Button { tasks.isShown.toggle() } label: {
+                    Image(systemName: tasks.isShown ? "powerplug" : "clock")
+                        .frame(width: 20, height: 16)
+                        .foregroundStyle(style.foreground.color)
+                        .overlay(alignment: .topTrailing) {
+                            if tasks.center.hasNews { Circle().fill(.red).frame(width: 8, height: 8).accessibilityLabel("A task failed") }
+                        }
+                }
+                .buttonStyle(.glass)
+                .tint(nil)
+                .help(tasks.isShown ? "Connections" : "Scheduled tasks")
+                .accessibilityLabel(tasks.isShown ? "Connections" : "Scheduled tasks")
+                .uiID("welcome.tasks", text: (tasks.isShown ? "shown" : "hidden") + (tasks.center.hasNews ? " news" : ""))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Beside the window's own buttons.
+                .padding(.leading, 84)
+                .padding(.top, 4)
+            }
             Spacer()
             // The app's own icon; a build without one (a bare `swift run`) shows a symbol in its place.
             if Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil {
@@ -116,7 +139,18 @@ struct WelcomeView: View {
             .controlSize(.large)
             .uiID("welcome.create")
             .padding(.horizontal, 28)
-            .padding(.bottom, 26)
+            Menu {
+                Button("Sync database") { model.syncDatabase(0) }
+                Divider()
+                Button("Backup database (Legacy)...") { model.syncDatabase(1) }
+                Button("Restore database (Legacy)...") { model.syncDatabase(2) }
+            } label: { Label("Sync database", systemImage: "arrow.triangle.2.circlepath") }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(style.secondary)
+            .uiID("welcome.sync")
+            .padding(.bottom, 20)
         }
     }
 

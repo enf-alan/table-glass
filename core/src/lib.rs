@@ -52,7 +52,7 @@ pub use pg_objects::{SequenceInfo, TypeEntry, TypeInfo, TypeKind};
 pub use split::split_statements;
 pub use sql::{SqlConnection, connect_sql};
 pub use structure::{ColumnSpec, IndexSpec, ItemChange, ItemOperation, ItemType, StructureChange};
-pub use tunnel::{ssh_host_key, ssh_key_needs_passphrase};
+pub use tunnel::{LocalTunnel, open_tunnel, ssh_host_key, ssh_key_needs_passphrase};
 pub use types::*;
 
 /// Tries a configuration: connects, asks the server who it is, disconnects.

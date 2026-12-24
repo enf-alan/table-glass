@@ -278,3 +278,37 @@ async fn open(
         task,
     })
 }
+
+/// A tunnel for a program that connects by itself, such as pg_dump.
+#[derive(uniffi::Object)]
+pub struct LocalTunnel {
+    port: u16,
+    tunnel: Mutex<Option<Tunnel>>,
+}
+
+#[uniffi::export]
+impl LocalTunnel {
+    /// The port of 127.0.0.1 that leads to the database.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Closes the tunnel. It also closes when nothing holds it any more.
+    pub fn close(&self) {
+        self.tunnel.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+}
+
+/// Opens the SSH tunnel of a configuration, and nothing else.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn open_tunnel(config: ConnectionConfig) -> Result<Arc<LocalTunnel>> {
+    match through_tunnel(&config).await? {
+        (_, Some(tunnel)) => Ok(Arc::new(LocalTunnel {
+            port: tunnel.local_port,
+            tunnel: Mutex::new(Some(tunnel)),
+        })),
+        (_, None) => Err(CoreError::ssh(
+            "This connection has no SSH server.".to_string(),
+        )),
+    }
+}
