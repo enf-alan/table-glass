@@ -535,6 +535,7 @@ public final class WorkspaceModel {
     /// The question on screen before statements are sent.
     public var safePrompt: SafePrompt?
     public var safePassword = ""
+    @ObservationIgnored var finger: FingerprintReader = TouchID.shared
     public var safeProblem: String?
     /// Reads the stored password of the connection, for Safe Mode 1 and 2.
     @ObservationIgnored public var passwordReader: (() -> String?)?

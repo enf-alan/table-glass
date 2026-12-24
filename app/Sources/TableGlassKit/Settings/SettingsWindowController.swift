@@ -7,7 +7,7 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController {
     let model = SettingsModel()
 
-    init(appearanceStore: AppearanceStore, settings: AppSettings = .shared, editor: EditorSettings = .shared) {
+    init(appearanceStore: AppearanceStore, lock: PasscodeLock, settings: AppSettings = .shared, editor: EditorSettings = .shared) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 620),
             styleMask: [.titled, .closable, .miniaturizable],
@@ -16,7 +16,7 @@ final class SettingsWindowController: NSWindowController {
         )
         window.title = "Preferences"
         window.isReleasedWhenClosed = false
-        let host = NSHostingController(rootView: SettingsView(model: model, settings: settings, editor: editor, appearance: appearanceStore))
+        let host = NSHostingController(rootView: SettingsView(model: model, settings: settings, editor: editor, appearance: appearanceStore, lock: lock))
         host.sizingOptions = [.preferredContentSize]
         window.contentViewController = host
         window.center()
@@ -65,6 +65,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case layout, keyBinding, highlightsStatement, showsInvisibles
     case appearanceMode, lightStyle, darkStyle, opacity, blur
     case editorFont, tableFont, sidebarFont
+    case passcode, changePasscode, passcodeTouchID, autoLock, safeModeTouchID
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
     case version
@@ -80,7 +81,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
         case .autoSavesQueries, .prefixesSchemas, .layout, .keyBinding, .highlightsStatement, .showsInvisibles: .editor
         case .appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont: .themes
-        case .defaultSafeMode, .warnsWithoutWhere: .security
+        case .passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
         case .version: .about
         }
@@ -133,6 +134,11 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .darkStyle: "Dark style"
         case .opacity: "Opacity"
         case .blur: "Blur"
+        case .passcode: "Enable Passcode"
+        case .changePasscode: "Passcode"
+        case .passcodeTouchID: "Unlock Passcode with Touch ID"
+        case .autoLock: "Auto lock if away for"
+        case .safeModeTouchID: "Unlock Safe Mode with Touch ID"
         case .defaultSafeMode: "Default Safe Mode for new connection"
         case .warnsWithoutWhere: "Warn before UPDATE or DELETE without WHERE"
         case .shortcuts: "Keyboard shortcuts"
@@ -173,6 +179,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .editorFont, .tableFont, .sidebarFont: "typeface row spacing"
         case .lightStyle, .darkStyle: "theme color colour"
         case .opacity, .blur: "transparent transparency glass background"
+        case .passcode, .changePasscode, .autoLock: "lock password code protection"
+        case .passcodeTouchID, .safeModeTouchID: "fingerprint finger biometric"
         case .defaultSafeMode: "alert silent protection"
         case .warnsWithoutWhere: "all rows protection"
         case .shortcuts: "keymap keys hotkey " + KeyAction.allCases.map(\.title).joined(separator: " ")
@@ -192,6 +200,11 @@ public final class SettingsModel {
 
     /// Fonts & Themes.
     public let themes = ThemeSettingsModel()
+
+    /// The sheet for a passcode, while it is open.
+    var passcodeSetup: PasscodeSetupView.Model?
+    /// Why a choice of the passcode could not be kept.
+    var passcodeProblem: String?
 
     public init() {}
 
@@ -224,6 +237,7 @@ struct SettingsView: View {
     @Bindable var editor: EditorSettings
     @Bindable var grid = GridSettings.shared
     @Bindable var appearance: AppearanceStore
+    var lock: PasscodeLock
     var keymap: KeymapStore = .shared
 
     var body: some View {
@@ -300,6 +314,16 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: 800, height: 620)
+        .sheet(isPresented: Binding(get: { model.passcodeSetup != nil }, set: { if !$0 { model.passcodeSetup = nil } })) {
+            if let setup = model.passcodeSetup {
+                PasscodeSetupView(model: setup) { model.passcodeSetup = nil }
+            }
+        }
+    }
+
+    private func setUpPasscode(_ purpose: PasscodeSetupView.Purpose) {
+        model.passcodeProblem = nil
+        model.passcodeSetup = PasscodeSetupView.Model(purpose: purpose, lock: lock)
     }
 
     @ViewBuilder private func control(for item: SettingItem) -> some View {
@@ -406,6 +430,29 @@ struct SettingsView: View {
                 range: WindowAppearance.blurRange,
                 text: "\(Int(appearance.appearance.blur.rounded()))", id: "settings.blur"
             )
+        case .passcode:
+            // The switch follows when the sheet is done.
+            toggle(Binding(get: { lock.isEnabled }, set: { setUpPasscode($0 ? .new : .turnOff) }), id: "settings.passcode")
+        case .changePasscode:
+            Button("Change Passcode...") { setUpPasscode(.change) }
+                .disabled(!lock.isEnabled)
+                .uiID("settings.changePasscode")
+        case .passcodeTouchID:
+            toggle(Binding(get: { lock.offersTouchID }, set: { model.passcodeProblem = lock.choose(touchID: $0) }), id: "settings.passcodeTouchID")
+                .disabled(!lock.isEnabled || !lock.finger.isAvailable)
+                .help(lock.finger.isAvailable ? "" : "This Mac has no Touch ID, or no finger is set up")
+        case .autoLock:
+            Picker("", selection: Binding(get: { lock.autoLock }, set: { model.passcodeProblem = lock.choose(autoLock: $0) })) {
+                ForEach(PasscodeLock.AutoLock.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 200, alignment: .leading)
+            .disabled(!lock.isEnabled)
+            .uiID("settings.autoLock", text: lock.autoLock.rawValue)
+        case .safeModeTouchID:
+            toggle(Binding(get: { settings.safeModeTouchID && lock.finger.isAvailable }, set: { settings.safeModeTouchID = $0 }), id: "settings.safeModeTouchID")
+                .disabled(!lock.finger.isAvailable)
+                .help(lock.finger.isAvailable ? "" : "This Mac has no Touch ID, or no finger is set up")
         case .defaultSafeMode:
             Picker("", selection: $settings.defaultSafeMode) {
                 ForEach(SafeMode.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -451,6 +498,13 @@ struct SettingsView: View {
         case .themes, .keymap:
             EmptyView()
         case .security:
+            if let problem = model.passcodeProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .uiID("settings.passcodeProblem", text: problem)
+            }
+            note("With a passcode TableGlass is locked when it starts, and after it was in the background, or the screen was off, for the chosen time. While locked its windows are hidden; queries that run go on."
+                + (lock.finger.isAvailable ? "" : " Touch ID is not available on this Mac."))
             note("The safe mode of a connection that exists is changed in its connection form or from the shield in its toolbar. "
                 + "The warning is shown before the statement is sent, in every safe mode.")
         case .about:

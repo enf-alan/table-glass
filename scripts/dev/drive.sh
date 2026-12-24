@@ -25,6 +25,7 @@
 #   scripts/dev/drive.sh edit <row> <col> <text> [escape]  double-click a cell, type, press Return (or Esc)
 #   scripts/dev/drive.sh alert <button title>       answer the alert that is up
 #   scripts/dev/drive.sh close [window title]       close a window
+#   scripts/dev/drive.sh app away|back              as if the user went to another app, or came back
 #   scripts/dev/drive.sh panel [path]               the file that open and save panels answer with; no path: real panels
 #   scripts/dev/drive.sh shot <out.png>             picture of the app's windows only
 #   scripts/dev/drive.sh stop                       quit the app
@@ -179,6 +180,9 @@ case "$OP" in
             send "$(json op=header target="$T")"
         fi
         ;;
+    app)
+        # app away | app back   as if the user went to another app, or came back
+        [ $# -ge 1 ] || usage; send "$(json op=app target="$1")" ;;
     alert) [ $# -ge 1 ] || usage; send "$(json op=alert target="$1")" ;;
     close) send "$(json op=close target="${1:-}")" ;;
     panel) mkdir -p "$DIR"; printf '%s' "${1:-}" > "$DIR/panel-path" ;;

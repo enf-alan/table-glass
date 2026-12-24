@@ -238,6 +238,16 @@ extension WorkspaceModel {
         return await withCheckedContinuation { safeContinuation = $0 }
     }
 
+    /// Whether a finger can stand in for the password now.
+    var safeTakesFinger: Bool { safePrompt?.needsPassword == true && settings?.safeModeTouchID == true && finger.isAvailable }
+
+    func answerSafePromptWithTouchID() async {
+        guard let asked = safePrompt, safeTakesFinger else { return }
+        let words = asked.purpose == .send ? "send the statements to \(connection.title)" : "change the safe mode of \(connection.title)"
+        guard await finger.ask(words), safePrompt == asked else { return }
+        finishSafePrompt(send: true)
+    }
+
     /// Send or Cancel in the window.
     public func answerSafePrompt(send: Bool) {
         guard let prompt = safePrompt else { return }
@@ -245,6 +255,10 @@ extension WorkspaceModel {
             safeProblem = safePassword.isEmpty ? "Type the password of this connection." : "That is not the password of this connection."
             return
         }
+        finishSafePrompt(send: send)
+    }
+
+    private func finishSafePrompt(send: Bool) {
         safePrompt = nil
         safePassword = ""
         safeProblem = nil
@@ -297,6 +311,19 @@ struct SafePromptView: View {
                     .onSubmit { model.answerSafePrompt(send: true) }
                     .onAppear { passwordFocused = true }
                     .uiID("safe.password")
+                if model.safeTakesFinger {
+                    Button { Task { await model.answerSafePromptWithTouchID() } } label: {
+                        Label("Use Touch ID", systemImage: "touchid")
+                    }
+                    .uiID("safe.touchID")
+                    .task { await model.answerSafePromptWithTouchID() }
+                } else if model.finger.isAvailable {
+                    let hint = "Touch ID can stand in for the password: Preferences > Security > \(SettingItem.safeModeTouchID.label)."
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .uiID("safe.touchIDHint", text: hint)
+                }
             }
             if let problem = model.safeProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")

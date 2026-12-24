@@ -29,6 +29,20 @@ enum MainMenu {
         return main
     }
 
+    /// The menus while the app is locked: nothing that reaches a database.
+    static func whileLocked() -> NSMenu {
+        let main = NSMenu()
+        let app = NSMenu(title: appName)
+        add(app, "Hide \(appName)", #selector(NSApplication.hide(_:)), "h")
+        add(app, "Quit \(appName)", #selector(NSApplication.terminate(_:)), "q")
+        main.addItem(submenu(app))
+        let edit = NSMenu(title: "Edit")
+        add(edit, "Paste", #selector(NSText.paste(_:)), "v")
+        add(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
+        main.addItem(submenu(edit))
+        return main
+    }
+
     // MARK: Building blocks
 
     private static func submenu(_ menu: NSMenu) -> NSMenuItem {

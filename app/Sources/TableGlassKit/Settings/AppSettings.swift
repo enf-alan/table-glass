@@ -36,6 +36,11 @@ public final class AppSettings {
         didSet { defaults.set(warnsWithoutWhere, forKey: "security.warnWithoutWhere") }
     }
 
+    /// A safe mode's window takes a finger instead of the password.
+    public var safeModeTouchID: Bool {
+        didSet { defaults.set(safeModeTouchID, forKey: "security.safeModeTouchID") }
+    }
+
     /// After how many seconds a running query is asked about; 0 never asks.
     public var queryTimeout: Int {
         didSet { defaults.set(max(0, queryTimeout), forKey: "general.queryTimeout") }
@@ -86,6 +91,7 @@ public final class AppSettings {
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
         defaultSafeMode = defaults.string(forKey: "security.defaultSafeMode").flatMap(SafeMode.init(rawValue:)) ?? .silent
         warnsWithoutWhere = defaults.object(forKey: "security.warnWithoutWhere") as? Bool ?? true
+        safeModeTouchID = defaults.bool(forKey: "security.safeModeTouchID")
         queryTimeout = defaults.object(forKey: "general.queryTimeout") as? Int ?? 300
         keepsAlive = defaults.object(forKey: "general.keepsAlive") as? Bool ?? true
         estimatesRowsOver = defaults.object(forKey: "table.estimatesRowsOver") as? Int ?? 1_000_000
@@ -103,6 +109,7 @@ public final class AppSettings {
         newTabOpens = .query
         defaultSafeMode = .silent
         warnsWithoutWhere = true
+        safeModeTouchID = false
         queryTimeout = 300
         keepsAlive = true
         estimatesRowsOver = 1_000_000

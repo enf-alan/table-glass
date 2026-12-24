@@ -35,7 +35,7 @@ struct SettingsTests {
         let model = SettingsModel()
         #expect(model.items.first == .newTabOpens && model.items.allSatisfy { $0.pane == .general } && !model.isSearching)
         model.pane = .security
-        #expect(model.items == [.defaultSafeMode, .warnsWithoutWhere])
+        #expect(model.items == [.passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere])
         model.search = "  WHERE "
         #expect(model.isSearching && model.items == [.warnsWithoutWhere])
         model.search = "theme"
@@ -45,7 +45,7 @@ struct SettingsTests {
         model.search = "no such setting"
         #expect(model.items.isEmpty)
         model.search = "   "
-        #expect(!model.isSearching && model.items == [.defaultSafeMode, .warnsWithoutWhere])
+        #expect(!model.isSearching && model.items == [.passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere])
         // Every setting belongs to a pane, and every pane has at least one.
         for pane in SettingsPane.allCases {
             #expect(SettingItem.allCases.contains { $0.pane == pane })
