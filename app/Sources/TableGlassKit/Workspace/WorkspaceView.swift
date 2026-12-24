@@ -122,6 +122,7 @@ struct WorkspaceView: View {
         }
         .modifier(TransferSheets(model: model))
         .modifier(LibraryDialogs(model: model, style: style))
+        .modifier(CareDialogs(model: model))
         .onChange(of: model.selectedTabID) { model.checkFile() }
         .sheet(isPresented: $model.showsNewSchema) { NewSchemaSheet(model: model) }
         .sheet(isPresented: $model.showsUsers) {
@@ -609,6 +610,8 @@ struct WorkspaceSidebar: View {
         switch model.sidebarMode {
         case .items:
             switch model.link {
+            case .connected where model.statusDatabase.isEmpty && [.mysql, .mariadb].contains(model.connection.driver):
+                "No database is chosen. Press ⌘K to open one."
             case .connected: "This database has no tables, views or functions yet."
             case .failed(let message): message + "\n\nPress ⇧⌘R to try again."
             case .connecting: ""
@@ -711,6 +714,7 @@ private struct TabButton: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { model.select(tab.id) }
+        .overlay(MiddleClick { model.closeTab(tab.id) })
         .onHover { inside in
             if inside {
                 model.hoveredTabID = tab.id
@@ -733,6 +737,7 @@ private struct TabButton: View {
                 .disabled(model.tabs.count < 2)
             Button("Close Tabs to the Right") { model.closeTabs(rightOf: tab.id) }
                 .disabled(model.tabs.last?.id == tab.id)
+            Button("Close All Tabs") { model.closeAllTabs() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -754,6 +759,27 @@ private struct TabButton: View {
 
 // MARK: Console log
 
+/// The statements of the log in the colours of the editor.
+enum ConsoleColors {
+    static func text(_ entry: ConsoleEntry, style: AppStyle?, sql: Bool) -> AttributedString {
+        var text = AttributedString(entry.text)
+        guard let style, sql, entry.kind != .note else { return text }
+        let source = entry.text as NSString
+        for token in SQLScanner.tokens(in: entry.text) {
+            let color: Color? = switch token.kind {
+            case .word: SQLScanner.keywords.contains(source.substring(with: token.range).lowercased()) ? style.keyword.color : nil
+            case .string: style.string.color
+            case .number: style.number.color
+            case .comment: style.muted.color
+            case .quotedName: style.function.color
+            default: nil
+            }
+            if let color, let range = Range(token.range, in: text) { text[range].foregroundColor = color }
+        }
+        return text
+    }
+}
+
 struct ConsoleLogView: View {
     @Bindable var model: WorkspaceModel
     let style: AppStyle
@@ -770,7 +796,23 @@ struct ConsoleLogView: View {
                 Text("Console log")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(style.secondary)
+                Picker("", selection: $model.consoleFilter) {
+                    ForEach(WorkspaceModel.ConsoleFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .fixedSize()
+                .help("Queries: sent by you. Background: sent by TableGlass to show rows.")
+                .uiID("console.filter", text: model.consoleFilter.rawValue)
                 Spacer()
+                if let settings = model.settings {
+                    Toggle("Highlight syntax", isOn: Bindable(settings).consoleColors)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .uiID("console.colors", text: settings.consoleColors ? "on" : "off")
+                }
                 Button {
                     model.clearConsole()
                 } label: {
@@ -784,10 +826,10 @@ struct ConsoleLogView: View {
                 .uiID("console.clear")
             }
             .padding(.horizontal, 10)
-            .frame(height: 24)
+            .frame(height: 28)
             Divider()
-            if model.console.isEmpty {
-                Text("Statements sent to the server are listed here.")
+            if model.shownConsole.isEmpty {
+                Text(model.console.isEmpty ? "Statements sent to the server are listed here." : "No statements of this kind yet.")
                     .font(.callout)
                     .foregroundStyle(style.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -795,9 +837,9 @@ struct ConsoleLogView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
-                            ForEach(model.console) { entry in
+                            ForEach(model.shownConsole) { entry in
                                 (Text("-- \(Self.time.string(from: entry.time))\n").foregroundStyle(style.secondary)
-                                    + Text(entry.text))
+                                    + Text(ConsoleColors.text(entry, style: model.settings?.consoleColors == false ? nil : style, sql: model.queryLanguage == .sql)))
                                     .font(.system(.caption, design: .monospaced))
                                     .textSelection(.enabled)
                                     .id(entry.id)
@@ -806,7 +848,7 @@ struct ConsoleLogView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                     }
-                    .onChange(of: model.console.last?.id) { _, last in
+                    .onChange(of: model.shownConsole.last?.id) { _, last in
                         if let last {
                             proxy.scrollTo(last, anchor: .bottom)
                         }

@@ -46,6 +46,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    /// Quitting was agreed to although changes are lost.
+    private var quitsAnyway = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let waiting = workspaces.filter { !$0.model.unsavedNames.isEmpty }
+        guard !quitsAnyway, let first = waiting.first else { return .terminateNow }
+        // One question for all windows, in the first of them.
+        let names = waiting.flatMap { workspace in
+            workspace.model.unsavedNames.map { waiting.count == 1 ? $0 : "\(workspace.model.connection.title), \($0)" }
+        }
+        show(first.window)
+        first.model.carefully("Quit and lose the changes?", button: "Quit and Discard", losing: names) { [weak self] in
+            self?.quitsAnyway = true
+            NSApp.terminate(nil)
+        }
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         for workspace in workspaces { workspace.model.keepAllTexts() }
     }
@@ -159,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.welcomeModel.edit(id)
         }
         workspaces.append(controller)
+        model.otherWorkspaces = { [weak self] in self?.workspaces.map(\.model) ?? [] }
         model.checkHistory()
         for file in waitingFiles { model.openFile(file) }
         waitingFiles = []
@@ -346,6 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// "Theme > Theme Settings" opens the same pane.
     @objc func showThemeSettings(_ sender: Any?) {
         showPreferences(sender)
+        settingsWindow?.model.search = ""
+        settingsWindow?.model.pane = .themes
     }
 
     @objc func openChangelogs(_ sender: Any?) {

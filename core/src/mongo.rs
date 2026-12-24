@@ -338,6 +338,19 @@ impl DocumentConnection {
             .to_string())
     }
 
+    /// Tells whether the server still answers.
+    pub async fn ping(&self) -> Result<()> {
+        crate::sql::answered_in_time(async {
+            self.client
+                .database("admin")
+                .run_command(doc! { "ping": 1 })
+                .await
+                .map(|_| ())
+                .map_err(map_err)
+        })
+        .await
+    }
+
     pub async fn list_databases(&self) -> Result<Vec<DocumentDatabase>> {
         let databases = self
             .cancellable(async { self.client.list_databases().await })

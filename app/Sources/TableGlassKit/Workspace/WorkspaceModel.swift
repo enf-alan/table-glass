@@ -56,11 +56,22 @@ public struct ConsoleEntry: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let time: Date
     public let text: String
+    public let kind: Kind
 
-    public init(id: UUID = UUID(), time: Date = Date(), text: String) {
+    public enum Kind: Sendable {
+        /// Sent by the user: from an editor, or with Commit.
+        case query
+        /// Sent by the app itself: the rows of a table, a count.
+        case background
+        /// What happened: connected, saved, a problem.
+        case note
+    }
+
+    public init(id: UUID = UUID(), time: Date = Date(), text: String, kind: Kind = .note) {
         self.id = id
         self.time = time
         self.text = text
+        self.kind = kind
     }
 }
 
@@ -166,6 +177,10 @@ public protocol WorkspaceBackend: Sendable {
     /// The item list, in sections ("Tables", "Views", ...).
     func loadItems() async throws -> [SidebarSection]
     func disconnect() async
+    /// Throws when the server is gone. It does not wait for a statement that is running.
+    func ping() async throws
+    /// The cipher of the TLS connection; empty without one.
+    func cipher() async -> String
     /// Reads table rows; `nil` for engines whose screens are not tables of rows.
     var browser: TableBrowsing? { get }
     /// Runs SQL from the editor; `nil` for engines that have no SQL.
@@ -173,6 +188,8 @@ public protocol WorkspaceBackend: Sendable {
 }
 
 extension WorkspaceBackend {
+    public func ping() async throws {}
+    public func cipher() async -> String { "" }
     public var browser: TableBrowsing? { nil }
     public var runner: QueryRunning? { nil }
 }
@@ -201,7 +218,7 @@ public final class WorkspaceModel {
             syncQueries()
         }
     }
-    public private(set) var selectedTabID: UUID?
+    public internal(set) var selectedTabID: UUID?
 
     /// The tab under the pointer, which shows its close button.
     public var hoveredTabID: UUID?
@@ -290,6 +307,15 @@ public final class WorkspaceModel {
             }
             grid.onPendingChanged = pendingChanged
             grid.onCommitted = { [weak self] statements, originals in self?.recordCommit(statements, originals: originals) }
+            grid.estimatesOver = { [weak self] in
+                guard let limit = self?.settings?.estimatesRowsOver, limit > 0 else { return nil }
+                return limit
+            }
+            grid.onFailure = { [weak self] in Task { await self?.checkLink() } }
+            grid.onRead = { [weak self, weak grid] page in
+                guard let self, let grid, let sent = grid.readStatements else { return }
+                self.logStatement(page ? sent.page : sent.count, kind: .background)
+            }
             grid.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             if let editor = backend as? StructureEditing {
                 let structure = StructureModel(
@@ -664,9 +690,11 @@ public final class WorkspaceModel {
             let made = QueryTabModel(runner: backend?.runner)
             made.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             made.onStatement = { [weak self] sql, outcome in
-                self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
+                self?.logStatement(sql, outcome: outcome, kind: .query)
                 self?.library?.record(sql)
             }
+            made.timeLimit = { [weak self] in self?.settings?.queryTimeout ?? 0 }
+            made.onFailure = { [weak self] in Task { await self?.checkLink() } }
             made.onAutoSave = { [weak self, weak made] in
                 if let made { self?.autoSave(made) }
             }
@@ -1019,7 +1047,7 @@ public final class WorkspaceModel {
         }
     }
     /// Counts connection attempts, so that a slow old one cannot overwrite a newer one.
-    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private(set) var attempt = 0
 
     /// Saves a changed connection (its safe mode, its look) to the connection list.
     @ObservationIgnored public var persist: @MainActor (SavedConnection) -> Void = { _ in }
@@ -1060,7 +1088,14 @@ public final class WorkspaceModel {
             serverVersion = (try? await opened.serverVersion()) ?? ""
             link = .connected
             // Tabs that were open before a reconnect read their rows over the new connection.
-            for (tab, item) in tabItems { attachGrid(to: tab, item) }
+            for (tab, item) in tabItems {
+                // Changes that wait are not lost over it: such a tab goes on where it was.
+                if tabs.first(where: { $0.id == tab })?.hasPendingChanges == true { carryOver(tab) } else { attachGrid(to: tab, item) }
+            }
+            for tab in Set(definitions.keys).union(objects.keys) where tabItems[tab] == nil { carryOver(tab) }
+            asksToReconnect = false
+            cipher = await opened.cipher()
+            keepLinkAlive()
             log("-- Connected to \(connection.title)\(serverVersion.isEmpty ? "" : " (\(serverVersion))")")
             await reloadItems()
         } catch {
@@ -1074,6 +1109,18 @@ public final class WorkspaceModel {
     }
 
     /// Reads the item list again.
+    /// Gives what is in a tab the new connection, and leaves the rest as it is.
+    private func carryOver(_ tab: UUID) {
+        guard let backend else { return }
+        if let grid = grids[tab] {
+            if let browser = backend.browser { grid.use(browser) }
+            if let editor = backend as? StructureEditing { grid.structure?.use(editor) }
+            if let reader = definitionReader { grid.viewDefinition?.use(reader) }
+        }
+        if let reader = definitionReader { definitions[tab]?.use(reader) }
+        if let editor = objectEditor { objects[tab]?.use(editor, definitionReader) }
+    }
+
     public func reloadItems() async {
         guard let backend, link == .connected else { return }
         let mine = attempt
@@ -1120,6 +1167,10 @@ public final class WorkspaceModel {
         objects = [:]
         sections = []
         serverVersion = ""
+        cipher = ""
+        keepAlive?.cancel()
+        asksToReconnect = false
+        for index in tabs.indices where tabs[index].kind != .query && tabs[index].kind != .newTable { tabs[index].hasPendingChanges = false }
         selectedItemID = nil
         if link != .notConnected {
             link = .notConnected
@@ -1370,22 +1421,31 @@ public final class WorkspaceModel {
 
     public func closeOtherTabs(than id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
-        tabs.removeAll { $0.id != id }
-        selectedTabID = id
+        closeTabs(tabs.filter { $0.id != id }, keeping: id)
     }
 
     public func closeTabs(rightOf id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        tabs.removeSubrange((index + 1)...)
-        if selectedIndex == nil {
-            selectedTabID = id
-        }
+        closeTabs(Array(tabs[(index + 1)...]), keeping: id)
     }
 
     public func closeAllTabs() {
-        tabs.removeAll()
-        selectedTabID = nil
+        closeTabs(tabs, keeping: nil)
     }
+
+    // MARK: Care for changes and for the link (see WorkspaceCare.swift)
+
+    /// The question before a step that loses changes.
+    public var losing: LosingStep?
+    /// The question whether to connect again after the connection was lost.
+    public var asksToReconnect = false
+    @ObservationIgnored var isCheckingLink = false
+    @ObservationIgnored var keepAlive: Task<Void, Never>?
+    @ObservationIgnored var keepAliveInterval = Duration.seconds(30)
+    /// The workspaces of the app's other windows.
+    @ObservationIgnored var otherWorkspaces: () -> [WorkspaceModel] = { [] }
+    /// The cipher of the encrypted connection; empty without one.
+    public private(set) var cipher = ""
 
     /// Moves a tab so that it sits where `target` is now.
     public func moveTab(_ id: UUID, to target: UUID) {
@@ -1451,13 +1511,41 @@ public final class WorkspaceModel {
 
     // MARK: Console
 
-    public func log(_ text: String, at time: Date = Date()) {
-        console.append(ConsoleEntry(time: time, text: text))
+    public func log(_ text: String, at time: Date = Date(), kind: ConsoleEntry.Kind = .note) {
+        console.append(ConsoleEntry(time: time, text: text, kind: kind))
         // The log is for looking back a while, not for ever.
-        if console.count > 5000 {
-            console.removeFirst(console.count - 5000)
+        if console.count > Self.consoleLimit {
+            console.removeFirst(console.count - Self.consoleLimit)
         }
     }
+
+    static let consoleLimit = 1000
+    static let longStatement = 2000
+
+    /// A statement that was sent; of a very long one only the beginning, with a note.
+    func logStatement(_ sql: String, outcome: String? = nil, kind: ConsoleEntry.Kind) {
+        let line = sql.replacingOccurrences(of: "\n", with: " ")
+        let shown = line.count > Self.longStatement
+            ? "\(line.prefix(Self.longStatement))… -- the first \(Self.longStatement.formatted()) of \(line.count.formatted()) characters" : line
+        log(shown + (outcome.map { " -- \($0)" } ?? ""), kind: kind)
+    }
+
+    /// The lines the log's switch lets through.
+    public var shownConsole: [ConsoleEntry] {
+        switch consoleFilter {
+        case .all: console
+        case .queries: console.filter { $0.kind == .query }
+        case .background: console.filter { $0.kind == .background }
+        }
+    }
+
+    public enum ConsoleFilter: String, CaseIterable, Sendable {
+        case all = "All"
+        case queries = "Queries"
+        case background = "Background"
+    }
+
+    public var consoleFilter = ConsoleFilter.all
 
     public func clearConsole() {
         console.removeAll()

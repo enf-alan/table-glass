@@ -338,6 +338,18 @@ async fn paging_and_filtering_a_million_rows() {
     check_big_table(&f).await;
 }
 
+#[tokio::test]
+async fn no_estimate_and_no_cipher() {
+    let Some(f) = ready() else { return };
+    let conn = f.connect().await;
+    conn.ping().await.unwrap();
+    assert_eq!(
+        conn.estimate_rows(f.table("big_table")).await.unwrap(),
+        None
+    );
+    assert_eq!(conn.tls_cipher().await.unwrap(), "");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_a_slow_query() {
     let Some(f) = ready() else { return };

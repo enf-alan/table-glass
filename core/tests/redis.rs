@@ -280,6 +280,7 @@ async fn tls_failure(mut config: ConnectionConfig) {
 
 async fn databases(config: ConnectionConfig) {
     let conn = connect_key_value(config).await.unwrap();
+    conn.ping().await.unwrap();
     let databases = conn.list_databases().await.unwrap();
     assert_eq!(databases.len(), 16);
     assert_eq!(

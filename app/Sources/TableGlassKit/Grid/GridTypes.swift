@@ -209,6 +209,12 @@ extension PageQueryPreviewing {
     public var likeMindsCase: Bool { false }
 }
 
+/// A database that has a guess at a table's rows without counting them.
+public protocol RowEstimating: Sendable {
+    /// `nil` when it has none.
+    func estimateRows(table: String, schema: String?) async throws -> Int?
+}
+
 /// Reads the rows of tables, a page at a time, and writes changes to them.
 public protocol TableBrowsing: Sendable {
     func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo]

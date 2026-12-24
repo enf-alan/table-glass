@@ -8,6 +8,7 @@ struct StatusAreaView: View {
     let appearance: AppearanceStore
     let tagColor: (String) -> HexColor?
     let showInfo: () -> Void
+    let reconnect: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -22,12 +23,16 @@ struct StatusAreaView: View {
     }
 
     var body: some View {
-        Button(action: showInfo) {
+        Button(action: isOff ? reconnect : showInfo) {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 8, height: 8)
-                    .accessibilityLabel(stateLabel)
+                if model.isWorking, progress == .spinner {
+                    ProgressView().controlSize(.mini).frame(width: 8, height: 8)
+                } else {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 8, height: 8)
+                        .accessibilityLabel(stateLabel)
+                }
                 Text(text)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
@@ -38,12 +43,33 @@ struct StatusAreaView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 26)
             .background(statusColor.opacity(0.22), in: Capsule())
+            .overlay(alignment: .bottom) {
+                if model.isWorking, progress == .line {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .controlSize(.mini)
+                        .tint(statusColor)
+                        .padding(.horizontal, 14)
+                        .offset(y: 3)
+                        .uiID("status.progress")
+                }
+            }
             .overlay(Capsule().strokeBorder(statusColor.opacity(0.55), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("\(stateLabel). Click for the connection info.")
+        .help(isOff ? "\(stateLabel). Click to connect again." : "\(stateLabel). Click for the connection info.")
         .uiID("status", text: text)
+    }
+
+    private var progress: ProgressStyle { model.settings?.progressStyle ?? .line }
+
+    /// Without a connection a click connects again.
+    private var isOff: Bool {
+        switch model.link {
+        case .failed, .notConnected: model.canConnect
+        default: false
+        }
     }
 
     /// The state of the link is the dot in front, and the tooltip.
@@ -136,10 +162,11 @@ struct ConnectionInfoView: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 row("Host", connection.driver == .sqlite ? connection.filePath : connection.host)
                 row("Server", model.serverVersion.isEmpty ? "not connected" : model.serverVersion)
-                row("DB", connection.database)
+                row("DB", model.statusDatabase.isEmpty ? model.activeConnection.database : model.statusDatabase)
                 row("User", connection.user)
                 row("Driver", connection.driver.displayName)
-                row("Cipher", "")
+                row("Cipher", model.cipher.isEmpty && model.link == .connected ? "not encrypted" : model.cipher)
+                    .uiID("info.cipher", text: model.cipher)
             }
 
             HStack(spacing: 8) {
@@ -156,6 +183,15 @@ struct ConnectionInfoView: View {
                     .accessibilityLabel("Status color \(hex)")
                     .uiID("info.color.\(hex)")
                 }
+                // Any other colour.
+                ColorPicker("", selection: Binding(
+                    get: { HexColor(connection.statusColor).isValid ? HexColor(connection.statusColor).color : .accentColor },
+                    set: { if let hex = NSColor($0).hexText { model.setStatusColor(hex) } }
+                ), supportsOpacity: false)
+                .labelsHidden()
+                .help("Another color")
+                .accessibilityLabel("Another status color")
+                .uiID("info.color.other")
             }
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
@@ -168,6 +204,17 @@ struct ConnectionInfoView: View {
                     Text("Dark style").foregroundStyle(.secondary)
                     stylePicker(AppStyle.dark, chosen: appearance.style(for: connection.look, dark: true))
                         .uiID("info.darkStyle")
+                }
+                if let settings = model.settings {
+                    GridRow {
+                        Text("Progress bar").foregroundStyle(.secondary)
+                        Picker("", selection: Bindable(settings).progressStyle) {
+                            ForEach(ProgressStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 170)
+                        .uiID("info.progressStyle", text: settings.progressStyle.rawValue)
+                    }
                 }
             }
 
@@ -213,5 +260,14 @@ struct ConnectionInfoView: View {
         }
         .labelsHidden()
         .frame(width: 170)
+    }
+}
+
+extension NSColor {
+    /// "FF9500", without the number sign, as the connection keeps it.
+    var hexText: String? {
+        guard let color = usingColorSpace(.sRGB) else { return nil }
+        func part(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+        return String(format: "%02X%02X%02X", part(color.redComponent), part(color.greenComponent), part(color.blueComponent))
     }
 }

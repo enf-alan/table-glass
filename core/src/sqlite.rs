@@ -551,6 +551,11 @@ impl SqlDriver for SqliteDriver {
         .await
     }
 
+    async fn ping(&self) -> Result<()> {
+        // A file does not hang up.
+        Ok(())
+    }
+
     async fn cancel(&self) -> Result<()> {
         self.interrupt.interrupt();
         Ok(())

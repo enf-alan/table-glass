@@ -1125,6 +1125,15 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
     func disconnect() async {
         await link.disconnect()
     }
+
+    func ping() async throws { try await translating { try await link.ping() } }
+    func cipher() async -> String { (try? await link.tlsCipher()) ?? "" }
+}
+
+extension SQLBackend: RowEstimating {
+    func estimateRows(table: String, schema: String?) async throws -> Int? {
+        try await translating { try await link.estimateRows(table: TableRef(schema: schema, name: table)) }.map { Int(clamping: $0) }
+    }
 }
 
 /// The core's Redis and Valkey connection, as the key browser and the editor ask it.
@@ -1194,6 +1203,8 @@ struct KeyValueBackend: WorkspaceBackend {
     func disconnect() async {
         await link.disconnect()
     }
+
+    func ping() async throws { try await translating { try await link.ping() } }
 }
 
 extension KeyValueBackend: DatabaseSwitching {
@@ -1280,6 +1291,8 @@ struct DocumentBackend: WorkspaceBackend {
     func disconnect() async {
         await link.disconnect()
     }
+
+    func ping() async throws { try await translating { try await link.ping() } }
 }
 
 extension GridValue {

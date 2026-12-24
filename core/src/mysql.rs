@@ -961,6 +961,17 @@ impl SqlDriver for MysqlDriver {
         Ok(affected)
     }
 
+    async fn ping(&self) -> Result<()> {
+        // Taken: a statement is running on it.
+        let Ok(mut guard) = self.conn.try_lock() else {
+            return Ok(());
+        };
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| CoreError::database("The connection is closed."))?;
+        conn.ping().await.map_err(map_err)
+    }
+
     async fn cancel(&self) -> Result<()> {
         self.cancel_requested.store(true, Ordering::SeqCst);
         let mut killer = Conn::new(self.opts.clone())

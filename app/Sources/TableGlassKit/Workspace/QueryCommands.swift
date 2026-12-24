@@ -182,6 +182,7 @@ extension WorkspaceModel {
 
     /// A commit of the grid, for the history: its statements, and the values from before when that is wanted.
     func recordCommit(_ statements: [String], originals: [String]) {
+        for statement in statements { logStatement(statement, outcome: "committed", kind: .query) }
         guard runsSQL, let library else { return }
         let wanted = library.settings.logsOriginals ? originals : []
         library.record((statements + wanted).joined(separator: "\n"))

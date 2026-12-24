@@ -33,7 +33,7 @@ struct SettingsTests {
     @Test("A pane shows its settings; a search shows every match, from all panes")
     func panesAndSearch() {
         let model = SettingsModel()
-        #expect(model.items == [.newTabOpens] && !model.isSearching)
+        #expect(model.items.first == .newTabOpens && model.items.allSatisfy { $0.pane == .general } && !model.isSearching)
         model.pane = .security
         #expect(model.items == [.defaultSafeMode, .warnsWithoutWhere])
         model.search = "  WHERE "

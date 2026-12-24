@@ -139,13 +139,13 @@ struct WorkspaceModelTests {
         #expect(model.connection.name == "Shop (new)")
     }
 
-    @Test("The console log keeps its newest 5,000 lines")
+    @Test("The console log keeps its newest 1,000 lines")
     func console() {
         let model = model()
-        for number in 1...5003 {
+        for number in 1...1003 {
             model.log("SELECT \(number)")
         }
-        #expect(model.console.count == 5000)
+        #expect(model.console.count == 1000)
         #expect(model.console.first?.text == "SELECT 4")
         model.clearConsole()
         #expect(model.console.isEmpty)

@@ -99,7 +99,9 @@ public final class TableGridModel {
     public var offsetText = ""
     public private(set) var pageError: String?
 
-    @ObservationIgnored private let browser: TableBrowsing
+    @ObservationIgnored private var browser: TableBrowsing
+    /// Goes on over a new connection; the rows and the changes that wait stay.
+    func use(_ browser: TableBrowsing) { self.browser = browser }
     @ObservationIgnored private var attempt = 0
     /// True when the rows should be counted again; the old count stays on screen until then.
     @ObservationIgnored private var countIsStale = false
@@ -197,17 +199,90 @@ public final class TableGridModel {
             isLoading = false
             if isFirstLoad { openFilterBarAsSet() }
             isFirstLoad = false
+            onRead?(true)
             if total == nil || countIsStale {
-                let count = try? await browser.countRows(table: table, schema: schema, filters: appliedFilters)
+                let guess = await estimate()
                 guard mine == attempt else { return }
-                total = count
+                if let guess {
+                    total = max(guess, offset + rows.count)
+                    totalIsEstimate = true
+                } else {
+                    let count = try? await browser.countRows(table: table, schema: schema, filters: appliedFilters)
+                    guard mine == attempt else { return }
+                    total = count
+                    totalIsEstimate = false
+                    onRead?(false)
+                }
                 countIsStale = false
+            }
+            if totalIsEstimate, !rows.isEmpty, rows.count < limit {
+                // The last page: now it is known.
+                total = offset + rows.count
+                totalIsEstimate = false
             }
         } catch {
             guard mine == attempt else { return }
             isLoading = false
             isFirstLoad = false
             self.error = error.localizedDescription
+            onFailure?()
+        }
+    }
+
+    /// The statements the rows on screen and their count came from, for the console log.
+    var readStatements: (page: String, count: String)? {
+        guard let previewer = browser as? PageQueryPreviewing,
+              let sent = try? previewer.previewPage(table: table, schema: schema, filters: appliedFilters, sorts: effectiveSorts, limit: limit, offset: offset),
+              sent.count == 2 else { return nil }
+        return (sent[0], sent[1])
+    }
+
+    // MARK: The row count
+
+    /// The count is the server's guess and not a real count.
+    public private(set) var totalIsEstimate = false
+    /// Tables with more rows than this show the server's guess first; `nil` always counts.
+    @ObservationIgnored public var estimatesOver: () -> Int? = { nil }
+    /// Told after a page was read (`true`) and after the rows were counted (`false`).
+    @ObservationIgnored public var onRead: ((Bool) -> Void)?
+    /// Told when the server refused something or did not answer.
+    @ObservationIgnored public var onFailure: (() -> Void)?
+
+    public var showsCount = false
+    public var countsWithFilter = true
+    public private(set) var isCounting = false
+    public private(set) var countResult: String?
+
+    /// The server's guess, when the table is big enough and no filter is on.
+    private func estimate() async -> Int? {
+        guard appliedFilters.isEmpty, let limit = estimatesOver(), let guesser = browser as? RowEstimating,
+              let guess = try? await guesser.estimateRows(table: table, schema: schema), guess > limit
+        else { return nil }
+        return guess
+    }
+
+    public func openCount() {
+        countResult = nil
+        countsWithFilter = !appliedFilters.isEmpty
+        showsCount = true
+    }
+
+    /// "Count": the exact number, with the filter that is on or of the whole table.
+    public func countExactly() async {
+        guard !isCounting else { return }
+        isCounting = true
+        defer { isCounting = false }
+        let filters = countsWithFilter ? appliedFilters : []
+        do {
+            let count = try await browser.countRows(table: table, schema: schema, filters: filters)
+            countResult = "\(Self.grouped(count)) \(count == 1 ? "row" : "rows")"
+            if filters == appliedFilters {
+                total = count
+                totalIsEstimate = false
+            }
+        } catch {
+            countResult = error.localizedDescription
+            onFailure?()
         }
     }
 
@@ -241,7 +316,7 @@ public final class TableGridModel {
 
     public var canGoForward: Bool {
         guard !isLoading else { return false }
-        if let total { return offset + limit < total }
+        if let total, !totalIsEstimate { return offset + limit < total }
         return rows.count == limit
     }
 
@@ -288,7 +363,7 @@ public final class TableGridModel {
     public var countText: String {
         if isFirstLoad { return "Loading…" }
         if error != nil, columns.isEmpty { return "" }
-        let all = total.map { Self.grouped($0) }
+        let all = total.map { (totalIsEstimate ? "~" : "") + Self.grouped($0) }
         guard !rows.isEmpty else {
             if let total, total > 0 {
                 return "No rows on this page · \(Self.grouped(total)) \(appliedFilters.isEmpty ? "in the table" : "match the filter")"
@@ -616,6 +691,7 @@ public final class TableGridModel {
             try await browser.applyEdits(table: table, schema: schema, edits: editSet())
         } catch {
             editProblem = error.localizedDescription
+            onFailure?()
             return
         }
         onCommitted?(sent, originals)

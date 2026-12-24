@@ -41,7 +41,8 @@ tool() {
     fi
 }
 
-stop_app() { pkill -x TableGlass 2>/dev/null || true; }
+# Ends only the copy built here, never an installed TableGlass that is in use.
+stop_app() { pkill -f "^$APP/Contents/MacOS/TableGlass" 2>/dev/null || true; }
 trap stop_app EXIT
 stop_app
 sleep 0.5

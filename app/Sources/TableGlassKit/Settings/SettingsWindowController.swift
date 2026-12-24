@@ -56,7 +56,8 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
     case newTabOpens
-    case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers
+    case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
+    case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, estimatesRowsOver
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
     case completeKey, uppercasesKeywords, closesPairs, indentsWithTabs, indentWidth, keptTabs, resultMode
     case asksParameters, parametersInQuotes, parameterFormat, parameterExample
@@ -69,6 +70,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
     public var pane: SettingsPane {
         switch self {
         case .newTabOpens: .general
+        case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
+        case .estimatesRowsOver: .table
         case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers: .table
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
@@ -84,6 +87,15 @@ public enum SettingItem: String, CaseIterable, Sendable {
     public var label: String {
         switch self {
         case .newTabOpens: "Command + T to open"
+        case .queryTimeout: "Query time-out in seconds (0: never ask)"
+        case .keepsAlive: "Keep connections alive (ping every 30 seconds)"
+        case .progressStyle: "Progress in the status area"
+        case .offersFolder: "Offer to open the folder after an export"
+        case .csvDelimiter: "Default CSV delimiter"
+        case .csvQuote: "Default CSV quote character"
+        case .csvLineBreak: "Default CSV line break"
+        case .csvDecimal: "Default CSV decimal mark"
+        case .estimatesRowsOver: "Estimate the row count above (0: always count)"
         case .numbersTableRows: "Show line numbers in table view"
         case .numbersResultRows: "Show line numbers in query results"
         case .shadesRows: "Alternating row background colors"
@@ -122,6 +134,12 @@ public enum SettingItem: String, CaseIterable, Sendable {
     var keywords: String {
         switch self {
         case .newTabOpens: "new tab ⌘T"
+        case .queryTimeout: "slow long timeout"
+        case .keepsAlive: "idle keepalive"
+        case .progressStyle: "running spinner bar"
+        case .offersFolder: "finder"
+        case .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: "export separator"
+        case .estimatesRowsOver: "statistics total big tables"
         case .numbersTableRows, .numbersResultRows: "row numbers grid"
         case .shadesRows: "stripes zebra shade colour grid"
         case .hidesScrollers: "scroll bar grid"
@@ -269,6 +287,21 @@ struct SettingsView: View {
             .labelsHidden()
             .frame(width: 200, alignment: .leading)
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
+        case .queryTimeout: number($settings.queryTimeout, id: "settings.queryTimeout")
+        case .estimatesRowsOver: number($settings.estimatesRowsOver, id: "settings.estimatesRowsOver")
+        case .keepsAlive: toggle($settings.keepsAlive, id: "settings.keepsAlive")
+        case .offersFolder: toggle($settings.offersFolder, id: "settings.offersFolder")
+        case .progressStyle: choice($settings.progressStyle, id: "settings.progressStyle")
+        case .csvDelimiter:
+            // One's own delimiter is typed in the export window.
+            Picker("", selection: $settings.csvDelimiter) {
+                ForEach(ExportOptions.Delimiter.allCases.filter { $0 != .custom }, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden().frame(width: 240, alignment: .leading)
+            .uiID("settings.csvDelimiter", text: settings.csvDelimiter.rawValue)
+        case .csvQuote: choice($settings.csvQuote, id: "settings.csvQuote")
+        case .csvLineBreak: choice($settings.csvLineBreak, id: "settings.csvLineBreak")
+        case .csvDecimal: choice($settings.csvDecimal, id: "settings.csvDecimal")
         case .numbersTableRows: toggle($grid.numbersTableRows, id: "settings.numbersTableRows")
         case .numbersResultRows: toggle($grid.numbersResultRows, id: "settings.numbersResultRows")
         case .shadesRows: toggle($grid.shadesRows, id: "settings.shadesRows")
@@ -378,7 +411,7 @@ struct SettingsView: View {
     @ViewBuilder private var footer: some View {
         switch model.pane {
         case .general:
-            EmptyView()
+            note("The time-out asks what to do with a query that is still running; it does not stop it by itself. The CSV settings are what an export starts with.")
         case .table:
             note("These apply to every table and query result.")
         case .editor:
@@ -412,6 +445,21 @@ struct SettingsView: View {
         .labelsHidden()
         .frame(width: 240, alignment: .leading)
         .uiID(id, text: value.wrappedValue.rawValue)
+    }
+
+    /// A whole number, 0 or more; anything else keeps the old one.
+    private func number(_ value: Binding<Int>, id: String) -> some View {
+        TextField("", text: Binding(
+            get: { String(value.wrappedValue) },
+            set: { typed in
+                let digits = typed.filter(\.isNumber)
+                if let number = Int(digits.isEmpty ? "0" : digits), number <= 1_000_000_000 { value.wrappedValue = number }
+            }
+        ))
+        .textFieldStyle(.roundedBorder)
+        .multilineTextAlignment(.trailing)
+        .frame(width: 130)
+        .uiID(id, text: String(value.wrappedValue))
     }
 
     private func note(_ text: String) -> some View {

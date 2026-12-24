@@ -6,7 +6,7 @@ import SwiftUI
 @Observable
 public final class ResultsExportModel: Identifiable {
     public nonisolated let id = UUID()
-    public var options = ExportOptions()
+    public var options = ExportOptions.standard
     public private(set) var problem: String?
     public private(set) var result: String?
     public private(set) var files: [URL] = []
@@ -79,7 +79,7 @@ struct ResultsExportSheet: View {
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction).uiID("exportAll.cancel")
                     Button("Export...") { Task { await export() } }.keyboardShortcut(.defaultAction).uiID("exportAll.export")
                 } else {
-                    Button("Open containing folder") { NSWorkspace.shared.activateFileViewerSelecting(model.files) }.uiID("exportAll.openFolder")
+                    if AppSettings.shared.offersFolder { Button("Open containing folder") { NSWorkspace.shared.activateFileViewerSelecting(model.files) }.uiID("exportAll.openFolder") }
                     Button("Done", action: close).keyboardShortcut(.defaultAction).uiID("exportAll.done")
                 }
             }

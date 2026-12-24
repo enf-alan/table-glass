@@ -262,6 +262,16 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn ping_and_estimate() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_ping(&f, "SELECT CONNECTION_ID()", |n| format!("KILL {n}")).await;
+                check_estimate(&f, "ANALYZE TABLE big_table").await;
+                assert!(f.connect().await.tls_cipher().await.is_ok());
+            }
+
+            #[tokio::test]
             async fn several_statements() {
                 let Some(f) = ready($engine).await else {
                     return;

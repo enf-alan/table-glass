@@ -50,7 +50,7 @@ struct RowExportSheet: View {
                 }
                 Spacer()
                 if model.result != nil {
-                    Button("Open containing folder") { model.openFolder() }.uiID("export.openFolder")
+                    if AppSettings.shared.offersFolder { Button("Open containing folder") { model.openFolder() }.uiID("export.openFolder") }
                     Button("Done", action: close).keyboardShortcut(.defaultAction).uiID("export.done")
                 } else {
                     Button("Cancel") {

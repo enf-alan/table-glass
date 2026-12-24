@@ -438,8 +438,54 @@ public final class QueryTabModel {
             }
         }
         onAutoSave?()
+        repeat {
+            triesAgain = false
+            await send(statements, runner)
+        } while triesAgain
+    }
+
+    // MARK: The time-out
+
+    /// After how many seconds a statement counts as slow; 0 never asks.
+    @ObservationIgnored public var timeLimit: () -> Int = { 0 }
+    /// Told when a statement failed: the connection may be gone.
+    @ObservationIgnored public var onFailure: (() -> Void)?
+    /// How long the running statement has taken, while the user is asked what to do about it.
+    public private(set) var waitedSeconds: Int?
+    public private(set) var runningStatement = ""
+    @ObservationIgnored private var triesAgain = false
+    /// Sending several statements again could do the first ones twice.
+    public private(set) var canTryAgain = false
+
+    public func keepWaiting() { waitedSeconds = nil }
+
+    /// Stops the statement and sends it once more.
+    public func tryAgain() async {
+        waitedSeconds = nil
+        guard isRunning, canTryAgain else { return }
+        triesAgain = true
+        await cancel()
+    }
+
+    /// Asks each time the limit has passed again.
+    private func watchTime() -> Task<Void, Never>? {
+        let limit = timeLimit()
+        guard limit > 0 else { return nil }
+        return Task { [weak self] in
+            var waited = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(limit))
+                guard !Task.isCancelled, let self, self.isRunning else { return }
+                waited += limit
+                self.waitedSeconds = waited
+            }
+        }
+    }
+
+    private func send(_ statements: [String], _ runner: QueryRunning) async {
         isRunning = true
         cancelRequested = false
+        canTryAgain = statements.count == 1
         entries = []
         shownEntry = nil
         status = statements.count == 1 ? "Running..." : "Running \(statements.count) statements..."
@@ -450,7 +496,11 @@ public final class QueryTabModel {
         var stopped = false
         for (position, sql) in statements.enumerated() {
             if cancelRequested { stopped = true; break }
+            runningStatement = sql
+            let watch = watchTime()
             let outcome = await runner.run(sql: sql, maxRows: limit)
+            watch?.cancel()
+            waitedSeconds = nil
             for result in outcome.results {
                 var made = entry(position + 1, sql, result)
                 if result.truncated, outcome.results.count == 1, isSQL, Self.onlyReads(sql, backslashEscapes: runner.usesBackslashEscapes) { made.block = limit }
@@ -461,6 +511,7 @@ public final class QueryTabModel {
                 let text = outcome.cancelled ? "Cancelled." : failure
                 entries.append(Entry(number: position + 1, sql: sql, outcome: .failed(text), elapsedMs: 0))
                 onStatement?(sql, text)
+                if !outcome.cancelled { onFailure?() }
                 if outcome.cancelled || returnOnError { stopped = position < statements.count - 1 || outcome.cancelled; break }
             } else {
                 onStatement?(sql, outcome.results.last.map { summary(of: $0) } ?? "Done")

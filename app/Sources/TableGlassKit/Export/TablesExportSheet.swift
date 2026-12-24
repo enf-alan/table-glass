@@ -67,7 +67,7 @@ struct TablesExportSheet: View {
                 }
                 Spacer()
                 if model.result != nil {
-                    Button("Open containing folder") { model.openFolder() }.uiID("exportTables.openFolder")
+                    if AppSettings.shared.offersFolder { Button("Open containing folder") { model.openFolder() }.uiID("exportTables.openFolder") }
                     Button("Done", action: close).keyboardShortcut(.defaultAction).uiID("exportTables.done")
                 } else {
                     Button("Cancel") {

@@ -48,7 +48,9 @@ async fn postgres_with_a_client_certificate() {
             .starts_with("PostgreSQL ")
     );
 
-    check_late_cancel(connect_sql(config.clone()).await.unwrap(), 40).await;
+    let secure = connect_sql(config.clone()).await.unwrap();
+    assert!(!secure.tls_cipher().await.unwrap().is_empty());
+    check_late_cancel(secure, 40).await;
 
     let mut direct = config.clone();
     direct.tls_direct = true;
