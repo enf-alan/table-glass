@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 use crate::config::{ConnectionConfig, TlsMode};
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
+use crate::log::Log;
 use crate::sql::SqlDriver;
 use crate::sql::run::{Collector, affected_result, rows_result};
 use crate::sqlgen::{self, Dialect, Statement};
@@ -34,6 +35,7 @@ pub(crate) struct MysqlDriver {
     /// does) is still reported as cancelled.
     cancel_requested: AtomicBool,
     is_mariadb: bool,
+    log: Log,
 }
 
 fn engine_name(config: &ConnectionConfig) -> &'static str {
@@ -487,15 +489,27 @@ impl MysqlDriver {
             cancel_requested: AtomicBool::new(false),
             is_mariadb,
             local_infile: config.local_infile,
+            log: Log::default(),
         })
     }
 
     /// Runs a statement with parameters and returns its (first) rows.
     async fn query(&self, sql: &str, params: Params) -> Result<(Vec<Column>, Vec<Vec<MyValue>>)> {
+        self.query_as(sql, sql, params).await
+    }
+
+    /// The same, listed as `shown`: with the values written in.
+    async fn query_as(
+        &self,
+        shown: &str,
+        sql: &str,
+        params: Params,
+    ) -> Result<(Vec<Column>, Vec<Vec<MyValue>>)> {
         let mut guard = self.conn.lock().await;
         let conn = guard
             .as_mut()
             .ok_or_else(|| CoreError::database("The connection is closed."))?;
+        let sending = self.log.sending(shown);
         let mut result = conn.exec_iter(sql, params).await.map_err(map_err)?;
         let columns: Vec<Column> = result.columns().map(|c| c.to_vec()).unwrap_or_default();
         let mut rows = Vec::new();
@@ -503,11 +517,14 @@ impl MysqlDriver {
             rows.push(row.unwrap());
         }
         result.drop_result().await.map_err(map_err)?;
+        sending.done();
         Ok((columns, rows))
     }
 
     async fn query_typed(&self, statement: &Statement) -> Result<ResultSet> {
-        let (columns, rows) = self.query(&statement.sql, params_of(statement)).await?;
+        let (columns, rows) = self
+            .query_as(&statement.preview, &statement.sql, params_of(statement))
+            .await?;
         Ok(ResultSet {
             columns: columns_meta(&columns),
             rows: rows
@@ -556,6 +573,7 @@ impl MysqlDriver {
             });
         }
         check_size(conn, sql).await?;
+        let sending = self.log.sending(sql);
         let mut result = conn.query_iter(sql).await.map_err(map_err)?;
         while let Some(columns) = result.columns() {
             let affected = result.affected_rows();
@@ -583,6 +601,7 @@ impl MysqlDriver {
         // When a later statement failed, the driver keeps the error until the
         // result is read once more.
         result.next().await.map_err(map_err)?;
+        sending.done();
         Ok(())
     }
 }
@@ -626,6 +645,10 @@ fn check_expression(clause: &str) -> String {
 impl SqlDriver for MysqlDriver {
     fn dialect(&self) -> Dialect {
         Dialect::Mysql
+    }
+
+    fn log(&self) -> &Log {
+        &self.log
     }
 
     async fn server_version(&self) -> Result<String> {
@@ -972,6 +995,7 @@ impl SqlDriver for MysqlDriver {
         let mut affected = Vec::with_capacity(statements.len());
         let mut outcome = Ok(());
         for (index, statement) in statements.iter().enumerate() {
+            let sending = self.log.sending(&statement.preview);
             let result: Result<u64> = async {
                 let result = conn
                     .exec_iter(statement.sql.as_str(), params_of(statement))
@@ -983,7 +1007,7 @@ impl SqlDriver for MysqlDriver {
                 Ok(n)
             }
             .await;
-            match result {
+            match sending.ended(result) {
                 Ok(n) => affected.push(n),
                 Err(e) => {
                     outcome = Err(e);

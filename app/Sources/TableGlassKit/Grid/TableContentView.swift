@@ -167,13 +167,13 @@ struct TableContentView: View {
                 .uiID("grid.search")
             }
             // The order of the reference app: the views, add a row, the row count in the middle, then filters, columns and pages.
-            if !model.isQueryResult {
+            if !model.isQueryResult || model.isEditable {
             Button { model.addRowInView() } label: {
                 Label("Row", systemImage: "plus")
             }
             .disabled(!model.isEditable)
             .fixedSize()
-            .help(model.readOnlyReason ?? "Add a row (⌘I)")
+            .help(model.readOnlyReason ?? (model.isQueryResult ? "Add a row" : "Add a row (⌘I)"))
             .uiID("grid.addRow")
             }
             if model.hasChanges {

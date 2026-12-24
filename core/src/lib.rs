@@ -17,6 +17,7 @@ mod config;
 mod engine;
 mod error;
 mod keyvalue;
+mod log;
 mod mongo;
 mod mysql;
 mod pg_cancel;
@@ -40,6 +41,7 @@ pub use keyvalue::{
     CommandResult, KeyDatabase, KeyInfo, KeyScanPage, KeyValueConnection, RedisReply,
     connect_key_value,
 };
+pub use log::{SentStatement, StatementWatcher};
 pub use mongo::{
     CollectionInfo, CollectionKind, DocumentConnection, DocumentDatabase, DocumentIndex,
     FindRequest, FindResult, connect_document,

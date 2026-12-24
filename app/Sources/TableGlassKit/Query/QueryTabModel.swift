@@ -29,6 +29,8 @@ public final class QueryTabModel {
         public let elapsedMs: Double
         /// The row limit it ran with, when the statement can be run again for more rows.
         public fileprivate(set) var block: Int?
+        /// The rows as they came, for its chart.
+        fileprivate var rows: ResultRows?
 
         public var grid: TableGridModel? {
             if case .rows(let grid) = outcome { return grid }
@@ -98,10 +100,96 @@ public final class QueryTabModel {
     public private(set) var statusIsError = false
 
     @ObservationIgnored public var runner: QueryRunning?
+    /// Writes to the tables that results come from; `nil`: results are only read.
+    @ObservationIgnored public var writer: () -> TableBrowsing? = { nil }
+    /// Told the statements a commit of a result ran, and the values from before.
+    @ObservationIgnored public var onCommitted: (([String], [String]) -> Void)?
+    @ObservationIgnored private var opening: [Task<Void, Never>] = []
+
+    /// Waits until it is known which results can be changed.
+    func settle() async { for task in opening { await task.value } }
+
+    // MARK: Charts
+
+    private var charts: [UUID: ResultChart] = [:]
+    /// The chart last drawn, for the next result with the same columns.
+    @ObservationIgnored private var lastChart: (columns: [String], spec: ChartSpec, isShown: Bool)?
+
+    /// The chart of the result in front, when it is shown in place of the rows.
+    public var shownChart: ResultChart? { shownEntry.flatMap { charts[$0] }.flatMap { $0.isShown ? $0 : nil } }
+
+    /// Between the rows and the chart of the result in front.
+    public func showChart(_ shows: Bool) {
+        guard let entry = shown, let rows = entry.rows else { return }
+        let table = ChartTable(columns: rows.columns, rows: rows.rows)
+        if let chart = charts[entry.id] {
+            // The rows may have been changed since.
+            if shows { chart.use(table) }
+            chart.isShown = shows
+        } else if shows {
+            let chart = ResultChart(table: table, spec: .suggested(for: table))
+            chart.isShown = true
+            charts[entry.id] = chart
+        }
+    }
+
+    /// A new result gets the chart its query asks for in a comment, else the one its predecessor had.
+    private func drawChart(for entry: Entry) {
+        guard let rows = entry.rows else { return }
+        let table = ChartTable(columns: rows.columns, rows: rows.rows)
+        if let asked = ChartSpec.find(in: entry.sql) {
+            var spec = asked
+            let suggested = ChartSpec.suggested(for: table)
+            if spec.x.isEmpty { spec.x = suggested.x }
+            if spec.ys.isEmpty { spec.ys = suggested.ys }
+            // As the result writes its columns.
+            spec.x = table.index(of: spec.x).map { table.columns[$0] } ?? spec.x
+            spec.ys = spec.ys.map { name in table.index(of: name).map { table.columns[$0] } ?? name }
+            let chart = ResultChart(table: table, spec: spec)
+            chart.isShown = true
+            charts[entry.id] = chart
+        } else if let lastChart, lastChart.columns == table.columns {
+            let chart = ResultChart(table: table, spec: lastChart.spec)
+            chart.isShown = lastChart.isShown
+            charts[entry.id] = chart
+        }
+    }
+
+    private func rememberChart() {
+        guard let entry = entries.last(where: { charts[$0.id] != nil }), let chart = charts[entry.id] else { return }
+        lastChart = (chart.table.columns, chart.spec, chart.isShown)
+    }
+
+    /// The results with changes that wait for Commit.
+    public var changedResults: [TableGridModel] {
+        (pinned.map(\.entry) + entries.filter { entry in !pinned.contains { $0.id == entry.id } }).compactMap(\.grid).filter(\.hasChanges)
+    }
+
+    private static let holdText = "Commit or discard first."
+    @ObservationIgnored private var statusBefore = ("", false)
+
+    /// Nothing waits any more: the line under the editor goes back to what it said.
+    private func changesMoved() {
+        if status == Self.holdText, changedResults.isEmpty { (status, statusIsError) = statusBefore }
+        onFileStateChanged?()
+    }
+
+    /// Says so when changes of a result that is about to go still wait.
+    private func holdsChanges(_ going: [Entry]) -> Bool {
+        guard let grid = going.lazy.compactMap(\.grid).first(where: \.hasChanges) else { return false }
+        // The line under the editor is short: the grid says it in full.
+        if status != Self.holdText { statusBefore = (status, statusIsError) }
+        fail(Self.holdText)
+        grid.editProblem = "The changes of this result are not saved. Commit them (⌘S) or discard them (⇧⌘⌫) first."
+        return true
+    }
     /// The names of the database, for suggestions; asked each time, so it is always the current list.
     @ObservationIgnored public var catalog: () -> CompletionCatalog = { CompletionCatalog() }
     /// Told every statement that runs, for the console log and the history.
     @ObservationIgnored public var onStatement: ((String, String) -> Void)?
+    /// How long the statement took that `onStatement` tells of, and whether it failed.
+    @ObservationIgnored public private(set) var statementMs: Double?
+    @ObservationIgnored public private(set) var statementFailed = false
     @ObservationIgnored private var cancelRequested = false
     @ObservationIgnored public var settings = EditorSettings.shared
     /// Told every change of the text, to keep it for the next time.
@@ -233,6 +321,7 @@ public final class QueryTabModel {
     /// A pinned result stays when the next query runs.
     public func togglePin(_ id: UUID) {
         if let index = pinned.firstIndex(where: { $0.id == id }) {
+            if !entries.contains(where: { $0.id == id }), holdsChanges([pinned[index].entry]) { return }
             pinned.remove(at: index)
             // One of an earlier run is gone now.
             if shownEntry == id, !resultTabs.contains(where: { $0.id == id }) {
@@ -248,25 +337,29 @@ public final class QueryTabModel {
 
     /// Runs the statement of the result in front again, for as many rows more as the limit was, and shows the first new one.
     public func loadMore() async {
-        guard canLoadMore, let runner, let old = shown, let grid = old.grid, let block = old.block else { return }
+        guard canLoadMore, let runner, let old = shown, let grid = old.grid, let block = old.block, !holdsChanges([old]) else { return }
         isRunning = true
         cancelRequested = false
         defer { isRunning = false }
         let before = grid.resultRowCount
-        let outcome = await runner.run(sql: old.sql, maxRows: before + block)
+        let began = Date()
+        let outcome = await StatementLog.$isTyped.withValue(true) { await runner.run(sql: old.sql, maxRows: before + block) }
+        statementMs = Date().timeIntervalSince(began) * 1000
+        statementFailed = outcome.failure != nil
         guard outcome.failure == nil, let result = outcome.results.first else {
             fail(outcome.cancelled ? "Cancelled." : outcome.failure ?? "The server sent no rows.")
             onStatement?(old.sql, status)
             return
         }
         onStatement?(old.sql, summary(of: result))
-        var new = entry(old.number, old.sql, result)
+        var new = entry(old.number, old.sql, result, limit: before + block)
         new.id = old.id
         new.block = block
         guard let shownNow = new.grid else { return }
         await shownNow.load()
         if let index = entries.firstIndex(where: { $0.id == old.id }) { entries[index] = new }
         if let index = pinned.firstIndex(where: { $0.id == old.id }) { pinned[index].entry = new }
+        charts[old.id]?.use(ChartTable(columns: result.columns, rows: result.rows))
         shownNow.showCell(row: before, column: 0)
         status = new.summary
         statusIsError = false
@@ -316,7 +409,9 @@ public final class QueryTabModel {
 
     /// The names of the result tabs: the comment written before the statement ("-- Orders of May"), else "Query 1" and so on.
     public static func resultTitle(_ sql: String, position: Int) -> String {
-        let first = sql.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map(String.init) ?? ""
+        // The comment that asks for a chart is not a name.
+        let first = sql.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !($0.hasPrefix("-") && ChartSpec.find(in: $0) != nil) } ?? ""
         guard first.hasPrefix("--") else { return "Query \(position)" }
         let name = first.drop { $0 == "-" }.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? "Query \(position)" : name.count > 40 ? name.prefix(39) + "…" : name
@@ -434,6 +529,7 @@ public final class QueryTabModel {
 
     public func run(_ scope: Scope, explain: Bool = false) async {
         guard !isRunning, variables == nil else { return }
+        guard !holdsChanges(entries.filter { entry in !pinned.contains { $0.id == entry.id } }) else { return }
         guard let runner else {
             fail("Not connected. Press ⇧⌘R to connect again.")
             return
@@ -516,7 +612,10 @@ public final class QueryTabModel {
         isRunning = true
         cancelRequested = false
         canTryAgain = statements.count == 1
+        rememberChart()
         entries = []
+        opening = []
+        charts = charts.filter { chart in pinned.contains { $0.id == chart.key } }
         shownEntry = nil
         status = statements.count == 1 ? "Running..." : "Running \(statements.count) statements..."
         statusIsError = false
@@ -529,18 +628,22 @@ public final class QueryTabModel {
             if cancelRequested { stopped = true; break }
             runningStatement = sql
             let watch = watchTime()
+            let sent = Date()
             let outcome: QueryOutcome
             if usesCommands, !sql.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
                 outcome = QueryOutcome(failure: "The syntax is Mongo Command: a document such as {ping: 1}. Choose Mongo Shell under the editor for db.orders.find().")
             } else {
-                outcome = await runner.run(sql: sql, maxRows: limit)
+                outcome = await StatementLog.$isTyped.withValue(true) { await runner.run(sql: sql, maxRows: limit) }
             }
+            statementMs = Date().timeIntervalSince(sent) * 1000
+            statementFailed = outcome.failure != nil
             watch?.cancel()
             waitedSeconds = nil
             for result in outcome.results {
-                var made = entry(position + 1, sql, result)
+                var made = entry(position + 1, sql, result, limit: limit, alone: outcome.results.count == 1)
                 if result.truncated, outcome.results.count == 1, isSQL, Self.onlyReads(sql, backslashEscapes: runner.usesBackslashEscapes) { made.block = limit }
                 entries.append(made)
+                drawChart(for: made)
             }
             if let failure = outcome.failure {
                 failures += 1
@@ -607,18 +710,57 @@ public final class QueryTabModel {
         return "Done"
     }
 
-    private func entry(_ number: Int, _ sql: String, _ result: QueryResult) -> Entry {
+    private func entry(_ number: Int, _ sql: String, _ result: QueryResult, limit: Int?, alone: Bool = true) -> Entry {
         guard !result.columns.isEmpty else {
             return Entry(number: number, sql: sql, outcome: .done(summary(of: result)), elapsedMs: result.elapsedMs)
         }
+        let rows = ResultRows(columns: result.columns, rows: result.rows)
         let grid = TableGridModel(
-            table: "Result \(number)", schema: nil, browser: ResultRows(columns: result.columns, rows: result.rows),
-            readOnlyReason: ResultRows.readOnlyReason, isQueryResult: true, limit: max(result.rows.count, 1)
+            table: "Result \(number)", schema: nil, browser: rows,
+            readOnlyReason: ResultRows.readOnlyReason, isQueryResult: true, limit: Int(Int32.max)
         )
         grid.exportPlace = { [weak self] in self?.exportPlace() ?? .init() }
         grid.resultRowCount = result.rows.count
         grid.resultWasCut = result.truncated
-        return Entry(number: number, sql: sql, outcome: .rows(grid), elapsedMs: result.elapsedMs)
+        if alone { link(grid, rows, sql, limit: limit) }
+        var made = Entry(number: number, sql: sql, outcome: .rows(grid), elapsedMs: result.elapsedMs)
+        made.rows = rows
+        return made
+    }
+
+    /// Finds the table the result comes from: its name for INSERT statements at once, and in a moment
+    /// whether the rows can be changed there.
+    private func link(_ grid: TableGridModel, _ rows: ResultRows, _ sql: String, limit: Int?) {
+        guard let writer = writer(), let runner else { return }
+        if isMongo {
+            // db.orders.find(...)
+            if let match = sql.firstMatch(of: /^\s*db\.([A-Za-z_][\w.]*)\.(?:find|findOne|aggregate)\(/) {
+                rows.target = .init(table: String(match.1), schema: nil, writer: writer)
+            }
+            return
+        }
+        guard isSQL else { return }
+        let resolver = writer as? TableResolving
+        guard let source = ResultSource.find(in: sql, foldsNames: resolver?.foldsNames ?? false, backslashEscapes: runner.usesBackslashEscapes) else {
+            // Rows of no one table: the statements are to be given a name.
+            rows.target = .init(table: "result", schema: nil, writer: writer)
+            return
+        }
+        rows.target = .init(table: source.table, schema: source.schema, writer: writer)
+        guard let resolver, Self.onlyReads(sql, backslashEscapes: runner.usesBackslashEscapes) else { return }
+        grid.confirm = { [weak self] in await self?.confirm?($0) ?? true }
+        grid.onCommitted = { [weak self] in self?.onCommitted?($0, $1) }
+        grid.onFailure = { [weak self] in self?.onFailure?() }
+        grid.onPendingChanged = { [weak self] _ in self?.changesMoved() }
+        rows.readAgain = { await runner.run(sql: sql, maxRows: limit) }
+        opening.append(Task { [weak grid] in
+            // The schema of now is written down: another one can be the current one when the changes are saved.
+            guard let home = try? await resolver.home(of: source.table, schema: source.schema),
+                  let info = try? await writer.columnInfo(table: source.table, schema: home),
+                  let editable = source.editableColumns(rows.columns, info: info), let grid else { return }
+            rows.target = .init(table: source.table, schema: home, writer: writer, info: info)
+            grid.allowEditing(info: info, columns: editable, of: rows.columns.count)
+        })
     }
 
     static func time(_ ms: Double) -> String {

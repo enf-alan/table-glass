@@ -73,7 +73,7 @@ struct HistoryList: View {
     private func row(_ entry: HistoryEntry, position: Int) -> some View {
         let id = entry.id.uuidString
         return VStack(alignment: .leading, spacing: 2) {
-            Text(entry.sql.replacingOccurrences(of: "\n", with: " "))
+            Text(SQLScanner.oneLine(entry.sql))
                 .font(.system(size: 12, design: .monospaced))
                 .lineLimit(2)
                 .truncationMode(.tail)

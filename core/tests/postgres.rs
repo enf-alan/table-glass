@@ -1100,3 +1100,9 @@ async fn counter() {
     let Some(f) = ready().await else { return };
     check_counter(&f, "serial PRIMARY KEY").await;
 }
+
+#[tokio::test]
+async fn tells_every_statement() {
+    let Some(f) = ready().await else { return };
+    check_statement_log(&f).await;
+}

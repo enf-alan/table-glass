@@ -662,3 +662,9 @@ async fn counter() {
     let Some(f) = ready() else { return };
     check_counter(&f, "INTEGER PRIMARY KEY AUTOINCREMENT").await;
 }
+
+#[tokio::test]
+async fn tells_every_statement() {
+    let Some(f) = ready() else { return };
+    check_statement_log(&f).await;
+}

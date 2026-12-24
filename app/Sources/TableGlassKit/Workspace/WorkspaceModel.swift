@@ -59,6 +59,9 @@ public struct ConsoleEntry: Identifiable, Equatable, Sendable {
     public let time: Date
     public let text: String
     public let kind: Kind
+    /// Until the answer was there; `nil` where that was not measured.
+    public let elapsedMs: Double?
+    public let failed: Bool
 
     public enum Kind: Sendable {
         /// Sent by the user: from an editor, or with Commit.
@@ -69,7 +72,9 @@ public struct ConsoleEntry: Identifiable, Equatable, Sendable {
         case note
     }
 
-    public init(id: UUID = UUID(), time: Date = Date(), text: String, kind: Kind = .note) {
+    public init(id: UUID = UUID(), time: Date = Date(), text: String, kind: Kind = .note, elapsedMs: Double? = nil, failed: Bool = false) {
+        self.elapsedMs = elapsedMs
+        self.failed = failed
         self.id = id
         self.time = time
         self.text = text
@@ -187,6 +192,8 @@ public protocol WorkspaceBackend: Sendable {
     var browser: TableBrowsing? { get }
     /// Runs SQL from the editor; `nil` for engines that have no SQL.
     var runner: QueryRunning? { get }
+    /// Tells of every statement; `nil` where nothing is told.
+    var statementLog: StatementLog? { get }
 }
 
 extension WorkspaceBackend {
@@ -194,6 +201,7 @@ extension WorkspaceBackend {
     public func cipher() async -> String { "" }
     public var browser: TableBrowsing? { nil }
     public var runner: QueryRunning? { nil }
+    public var statementLog: StatementLog? { nil }
 }
 
 /// Opens connections for workspace windows.
@@ -263,6 +271,8 @@ public final class WorkspaceModel {
     public private(set) var sidebarSearchFocus = 0
 
     public private(set) var console: [ConsoleEntry] = []
+    public private(set) var networkStats = NetworkStats()
+    public var showsNetworkStats = false
 
     /// The tab being renamed and the text typed so far; `nil` when no rename is open.
     public var renaming: (id: UUID, text: String)?
@@ -294,7 +304,7 @@ public final class WorkspaceModel {
 
     /// The grid of the tab in front, if that tab shows rows.
     /// The rows the row detail sidebar shows: the table's, or the result under the editor.
-    public var detailGrid: TableGridModel? { currentGrid ?? currentQuery?.shownGrid }
+    public var detailGrid: TableGridModel? { currentGrid ?? currentQuery?.shownGrid ?? currentQuery?.changedResults.first }
     /// What is typed in the sidebar's search field; it stays from tab to tab.
     public let detailSearch = DetailSearch()
 
@@ -327,7 +337,8 @@ public final class WorkspaceModel {
             grid.timeLimit = { [weak self] in self?.settings?.queryTimeout ?? 0 }
             grid.stop = { [weak self] in await self?.backend?.runner?.cancelQuery() }
             grid.onRead = { [weak self, weak grid] page in
-                guard let self, let grid, let sent = grid.readStatements else { return }
+                // The connection tells of it itself, where it can.
+                guard let self, self.backend?.statementLog == nil, let grid, let sent = grid.readStatements else { return }
                 self.logStatement(page ? sent.page : sent.count, kind: .background)
             }
             grid.documentView?.showSidebar = { [weak self] in self?.showsDetail = true }
@@ -740,8 +751,10 @@ public final class WorkspaceModel {
             let made = QueryTabModel(runner: backend?.runner)
             made.exportPlace = { [weak self] in self?.exportPlace(nil) ?? .init() }
             made.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
-            made.onStatement = { [weak self] sql, outcome in
-                self?.logStatement(sql, outcome: outcome, kind: .query)
+            made.writer = { [weak self] in self?.backend?.browser }
+            made.onCommitted = { [weak self] statements, originals in self?.recordCommit(statements, originals: originals) }
+            made.onStatement = { [weak self, weak made] sql, outcome in
+                self?.logStatement(sql, outcome: outcome, kind: .query, elapsedMs: made?.statementMs, failed: made?.statementFailed ?? false)
                 self?.library?.record(sql)
             }
             if let kept = keptRowLimit { made.rowLimit = kept > 0 ? kept : nil }
@@ -765,7 +778,7 @@ public final class WorkspaceModel {
             made.onFileStateChanged = { [weak self, weak made] in
                 guard let self, let made, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
                 self.tabs[index].fileName = made.fileURL?.lastPathComponent
-                self.tabs[index].hasPendingChanges = made.hasUnsavedChanges
+                self.tabs[index].hasPendingChanges = made.hasUnsavedChanges || !made.changedResults.isEmpty
             }
             showKeptText(in: made)
             made.onTextChanged = { [weak self, weak made] in
@@ -1156,6 +1169,8 @@ public final class WorkspaceModel {
                 return
             }
             backend = opened
+            networkStats = NetworkStats()
+            listen(to: opened)
             serverVersion = (try? await opened.serverVersion()) ?? ""
             link = .connected
             // Tabs that were open before a reconnect read their rows over the new connection.
@@ -1618,8 +1633,9 @@ public final class WorkspaceModel {
 
     // MARK: Console
 
-    public func log(_ text: String, at time: Date = Date(), kind: ConsoleEntry.Kind = .note) {
-        console.append(ConsoleEntry(time: time, text: text, kind: kind))
+    public func log(_ text: String, at time: Date = Date(), kind: ConsoleEntry.Kind = .note, elapsedMs: Double? = nil, failed: Bool = false) {
+        console.append(ConsoleEntry(time: time, text: text, kind: kind, elapsedMs: elapsedMs, failed: failed))
+        if let elapsedMs { networkStats.add(elapsedMs, failed: failed) }
         // The log is for looking back a while, not for ever.
         if console.count > Self.consoleLimit {
             console.removeFirst(console.count - Self.consoleLimit)
@@ -1630,11 +1646,31 @@ public final class WorkspaceModel {
     static let longStatement = 2000
 
     /// A statement that was sent; of a very long one only the beginning, with a note.
-    func logStatement(_ sql: String, outcome: String? = nil, kind: ConsoleEntry.Kind) {
-        let line = sql.replacingOccurrences(of: "\n", with: " ")
+    func logStatement(_ sql: String, outcome: String? = nil, kind: ConsoleEntry.Kind, at time: Date = Date(), elapsedMs: Double? = nil, failed: Bool = false) {
+        let line = SQLScanner.oneLine(sql)
         let shown = line.count > Self.longStatement
             ? "\(line.prefix(Self.longStatement))… -- the first \(Self.longStatement.formatted()) of \(line.count.formatted()) characters" : line
-        log(shown + (outcome.map { " -- \($0)" } ?? ""), kind: kind)
+        log(shown + (outcome.map { " -- \($0)" } ?? ""), at: time, kind: kind, elapsedMs: elapsedMs, failed: failed)
+    }
+
+    /// Lists what the connection tells of.
+    func listen(to backend: WorkspaceBackend) {
+        backend.statementLog?.onSent { [weak self] line in
+            // In the order they were sent.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.logStatement(line.text, kind: .background, at: line.time, elapsedMs: line.elapsedMs, failed: line.failed)
+                }
+            }
+        }
+    }
+
+    /// Asks the server for a sign of life and notes how long that took.
+    public func measureRoundTrip() async {
+        guard let backend, link == .connected else { return }
+        let began = Date()
+        guard (try? await backend.ping()) != nil else { return }
+        networkStats.roundTripMs = Date().timeIntervalSince(began) * 1000
     }
 
     /// The lines the log's switch lets through.

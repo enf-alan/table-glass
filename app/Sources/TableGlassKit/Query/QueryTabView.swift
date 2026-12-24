@@ -279,6 +279,17 @@ struct QueryTabView: View {
                             }
                             .padding(.vertical, 4)
                         }
+                        if model.shownGrid != nil {
+                            Picker("View", selection: Binding(get: { model.shownChart != nil }, set: { model.showChart($0) })) {
+                                Text("Data").tag(false)
+                                Text("Chart").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
+                            .help("The rows, or a chart of them")
+                            .uiID("query.view", text: model.shownChart == nil ? "Data" : "Chart")
+                        }
                         if model.canLoadMore {
                             Button("Load more") { Task { await model.loadMore() } }
                                 .help("The row limit cut this result. Runs the query again for the next rows.")
@@ -298,7 +309,9 @@ struct QueryTabView: View {
                     .padding(.horizontal, 8)
                     Divider()
                 }
-                if let grid = model.shownGrid {
+                if let chart = model.shownChart {
+                    ResultChartView(model: chart, style: style)
+                } else if let grid = model.shownGrid {
                     TableContentView(model: grid, style: style)
                         .id(ObjectIdentifier(grid))
                 } else if showsAll {
@@ -319,7 +332,7 @@ struct QueryTabView: View {
                 ForEach(Array(model.lastResults.enumerated()), id: \.element.id) { position, tab in
                     if let grid = tab.entry.grid {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(tab.entry.sql.replacingOccurrences(of: "\n", with: " "))
+                            Text(SQLScanner.oneLine(tab.entry.sql))
                                 .font(.system(size: 12, design: .monospaced))
                                 .lineLimit(2)
                                 .foregroundStyle(style.foreground.color)
@@ -383,7 +396,7 @@ struct QueryTabView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.entries) { entry in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.sql.replacingOccurrences(of: "\n", with: " "))
+                        Text(SQLScanner.oneLine(entry.sql))
                             .font(.system(size: 12, design: .monospaced))
                             .lineLimit(2)
                             .foregroundStyle(style.foreground.color)

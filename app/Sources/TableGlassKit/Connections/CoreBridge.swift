@@ -806,12 +806,12 @@ extension DocumentBackend: DatabaseSwitching {
             throw ConnectionFailure("\"\(name)\" cannot be the name of a database: at most 63 characters, without spaces, dots and / \\ \" $ * < > : | ?")
         }
         guard !(try await listDatabases().contains { $0.name.lowercased() == name.lowercased() }) else { throw ConnectionFailure("There is already a database \"\(name)\".") }
-        _ = try await CoreMongo(link: link, databaseName: name).command(JSONValue.object(["create": .string(Self.firstCollection)]).text, admin: false)
+        _ = try await CoreMongo(link: link, databaseName: name, log: log).command(JSONValue.object(["create": .string(Self.firstCollection)]).text, admin: false)
     }
 
     func dropDatabase(named name: String) async throws {
         guard !["admin", "config", "local"].contains(name) else { throw ConnectionFailure("\"\(name)\" belongs to the server itself and is not dropped here.") }
-        _ = try await CoreMongo(link: link, databaseName: name).command(JSONValue.object(["dropDatabase": .number("1")]).text, admin: false)
+        _ = try await CoreMongo(link: link, databaseName: name, log: log).command(JSONValue.object(["dropDatabase": .number("1")]).text, admin: false)
     }
 }
 
@@ -1184,6 +1184,14 @@ extension SQLBackend: StructureEditing {
 
 struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRunning {
     let link: SqlConnection
+    let statementLog: StatementLog?
+
+    init(link: SqlConnection) {
+        self.link = link
+        let log = StatementLog()
+        link.watchStatements(watcher: log)
+        statementLog = log
+    }
 
     var browser: TableBrowsing? { self }
     var runner: QueryRunning? { self }
@@ -1197,7 +1205,8 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
         if SQLDump.isClientCopy(sql) {
             return QueryOutcome(failure: "COPY ... FROM STDIN and COPY ... TO STDOUT pass their rows through the psql command line tool and cannot be run here. Use a file on the server (COPY ... FROM '/path'), or INSERT statements.")
         }
-        let run = await link.runQuery(sql: sql, maxRows: maxRows.map { UInt64(clamping: $0) })
+        let limit = maxRows.map { UInt64(clamping: $0) }
+        let run = StatementLog.isTyped ? await link.runTyped(sql: sql, maxRows: limit) : await link.runQuery(sql: sql, maxRows: limit)
         return QueryOutcome(
             results: run.results.map { result in
                 QueryResult(
@@ -1263,7 +1272,7 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
 
     func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {
         let set = EditSet(TableRef(schema: schema, name: table), edits)
-        _ = try await translating { try await link.applyEdits(edits: set) }
+        _ = try await translating { StatementLog.isTyped ? try await link.applyEditsTyped(edits: set) : try await link.applyEdits(edits: set) }
     }
 
     func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
@@ -1302,6 +1311,26 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
     func cipher() async -> String { (try? await link.tlsCipher()) ?? "" }
 }
 
+extension SQLBackend: TableResolving {
+    var foldsNames: Bool { link.engine() == .postgres }
+
+    func home(of table: String, schema: String?) async throws -> String? {
+        let sql: String
+        switch link.engine() {
+        case .postgres:
+            let name = (schema.map { quoted($0) + "." } ?? "") + quoted(table)
+            sql = "SELECT n.nspname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass(\(literal(name)))"
+        case .sqlite:
+            if let schema { return schema }
+            sql = "SELECT 'temp' FROM temp.sqlite_master WHERE name = \(literal(table)) COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master WHERE name = \(literal(table)) COLLATE NOCASE LIMIT 1"
+        default:
+            if let schema { return schema }
+            sql = "SELECT DATABASE()"
+        }
+        return try await texts(sql).first?.first.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 extension SQLBackend: RowEstimating {
     func estimateRows(table: String, schema: String?) async throws -> Int? {
         try await translating { try await link.estimateRows(table: TableRef(schema: schema, name: table)) }.map { Int(clamping: $0) }
@@ -1311,6 +1340,7 @@ extension SQLBackend: RowEstimating {
 /// The core's Redis and Valkey connection, as the key browser and the editor ask it.
 struct CoreRedis: RedisCommanding {
     let link: KeyValueConnection
+    let log: StatementLog
 
     static func value(_ reply: RedisReply) -> RedisValue {
         switch reply {
@@ -1326,17 +1356,23 @@ struct CoreRedis: RedisCommanding {
     }
 
     func send(_ words: [String]) async throws -> RedisValue {
-        try await translating { Self.value(try await link.runCommand(arguments: words.map { Data($0.utf8) }).reply) }
+        try await log.timing(RedisText.line(words)) { try await translating { Self.value(try await link.runCommand(arguments: words.map { Data($0.utf8) }).reply) } }
     }
 
     func scan(cursor: UInt64, pattern: String?, type: String?) async throws -> (keys: [RedisKey], next: UInt64) {
-        let page = try await translating { try await link.scanKeys(cursor: cursor, pattern: pattern, count: 1000, keyType: type) }
+        let words = ["SCAN", String(cursor)] + (pattern.map { ["MATCH", $0] } ?? []) + ["COUNT", "1000"] + (type.map { ["TYPE", $0] } ?? [])
+        // The type and the time to live of each key are asked for with it.
+        let page = try await log.timing(RedisText.line(words) + "  # and TYPE, PTTL of each key") {
+            try await translating { try await link.scanKeys(cursor: cursor, pattern: pattern, count: 1000, keyType: type) }
+        }
         let keys = page.keys.map { RedisKey(name: $0.name, type: $0.keyType, ttl: $0.ttlMs.map { Int(($0 + 999) / 1000) }) }
         return (keys, page.nextCursor)
     }
 
     func transact(_ commands: [[String]]) async throws -> [RedisValue] {
-        try await translating { try await link.runTransaction(commands: commands.map { $0.map { Data($0.utf8) } }).map(Self.value) }
+        try await log.timing((["MULTI"] + commands.map(RedisText.line) + ["EXEC"]).joined(separator: "; ")) {
+            try await translating { try await link.runTransaction(commands: commands.map { $0.map { Data($0.utf8) } }).map(Self.value) }
+        }
     }
 
     func cancel() {
@@ -1348,14 +1384,17 @@ struct KeyValueBackend: WorkspaceBackend {
     let link: KeyValueConnection
     let rows: RedisBrowser
     let commands: RedisRunner
+    let statementLog: StatementLog?
 
     init(link: KeyValueConnection) {
         self.link = link
-        let redis = CoreRedis(link: link)
+        let log = StatementLog()
+        statementLog = log
+        let redis = CoreRedis(link: link, log: log)
         rows = RedisBrowser(link: redis)
         commands = RedisRunner(link: redis) { line in
             // The core splits the line the way redis-cli does.
-            try await translating { CoreRedis.value(try await link.runCommandLine(line: line).reply) }
+            try await log.timing(line) { try await translating { CoreRedis.value(try await link.runCommandLine(line: line).reply) } }
         }
     }
 
@@ -1396,29 +1435,35 @@ extension KeyValueBackend: DatabaseSwitching {
 struct CoreMongo: MongoCommanding {
     let link: DocumentConnection
     let databaseName: String
+    let log: StatementLog
 
     func find(collection: String, filter: String?, projection: String?, sort: String?, skip: Int, limit: Int) async throws -> [String] {
         let request = FindRequest(
             database: databaseName, collection: collection, filter: filter, projection: projection, sort: sort,
             skip: UInt64(max(skip, 0)), limit: UInt32(clamping: max(limit, 0)), canonical: false
         )
-        return try await translating { try await link.find(request: request).documents }
+        let shown = "db.\(collection).find(\(filter ?? "{}")\(projection.map { ", " + $0 } ?? ""))\(sort.map { ".sort(\($0))" } ?? "")\(skip > 0 ? ".skip(\(skip))" : "")\(limit > 0 ? ".limit(\(limit))" : "")"
+        return try await log.timing(shown) { try await translating { try await link.find(request: request).documents } }
     }
 
     func count(collection: String, filter: String?) async throws -> Int {
-        Int(try await translating { try await link.count(database: databaseName, collection: collection, filter: filter) })
+        try await log.timing("db.\(collection).countDocuments(\(filter ?? "{}"))") {
+            Int(try await translating { try await link.count(database: databaseName, collection: collection, filter: filter) })
+        }
     }
 
     func command(_ json: String, admin: Bool) async throws -> String {
-        try await translating { try await link.runCommand(database: admin ? "admin" : databaseName, command: json, canonical: false) }
+        try await log.timing("db.\(admin ? "adminCommand" : "runCommand")(\(json))") {
+            try await translating { try await link.runCommand(database: admin ? "admin" : databaseName, command: json, canonical: false) }
+        }
     }
 
     func collectionNames() async throws -> [String] {
-        try await translating { try await link.listCollections(database: databaseName) }.map(\.name)
+        try await log.timing("db.getCollectionNames()") { try await translating { try await link.listCollections(database: databaseName) }.map(\.name) }
     }
 
     func databaseNames() async throws -> [String] {
-        try await translating { try await link.listDatabases() }.map(\.name)
+        try await log.timing("show dbs") { try await translating { try await link.listDatabases() }.map(\.name) }
     }
 
     func cancel() {
@@ -1432,11 +1477,15 @@ struct DocumentBackend: WorkspaceBackend {
     let rows: MongoBrowser
     let statements: MongoRunner
     let structure: MongoStructure
+    let log: StatementLog
+    var statementLog: StatementLog? { log }
 
     init(link: DocumentConnection, database: String) {
         self.link = link
         self.database = database
-        let mongo = CoreMongo(link: link, databaseName: database)
+        let log = StatementLog()
+        self.log = log
+        let mongo = CoreMongo(link: link, databaseName: database, log: log)
         let rows = MongoBrowser(link: mongo)
         self.rows = rows
         structure = MongoStructure(link: mongo) { rows.forget($0) }
@@ -1453,11 +1502,11 @@ struct DocumentBackend: WorkspaceBackend {
 
     func loadItems() async throws -> [SidebarSection] {
         guard !database.isEmpty else {
-            let databases = try await translating { try await link.listDatabases() }
+            let databases = try await log.timing("show dbs") { try await translating { try await link.listDatabases() } }
             let items = databases.map { SidebarItem(name: $0.name, kind: .database, group: "Databases") }
             return items.isEmpty ? [] : [SidebarSection(title: "Databases", items: items)]
         }
-        let collections = try await translating { try await link.listCollections(database: database) }
+        let collections = try await log.timing("db.getCollectionInfos()") { try await translating { try await link.listCollections(database: database) } }
         // One list with no heading, collections and views together by name, as the reference app shows them.
         let items = collections.map { SidebarItem(name: $0.name, kind: $0.kind == .view ? .view : .table, group: $0.kind == .view ? "Views" : "Collections") }
         return items.isEmpty ? [] : [SidebarSection(title: "", items: SidebarLayout.sorted(items))]

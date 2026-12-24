@@ -17,6 +17,7 @@ use tokio_postgres::{CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::config::{ConnectionConfig, TlsMode};
 use crate::error::{CoreError, Result};
+use crate::log::Log;
 use crate::pg_cancel::Place;
 use crate::split::split_statements;
 use crate::sql::SqlDriver;
@@ -40,6 +41,7 @@ pub(crate) struct PostgresDriver {
     busy: RwLock<()>,
     tls: Option<MakeTlsConnector>,
     task: tokio::task::JoinHandle<()>,
+    log: Log,
 }
 
 /// A parameter sent as text, whatever type the server expects: the server
@@ -220,6 +222,7 @@ impl PostgresDriver {
             tls,
             task,
             system_schemas: config.system_schemas,
+            log: Log::default(),
         })
     }
 
@@ -228,6 +231,16 @@ impl PostgresDriver {
     async fn settled(&self) -> RwLockReadGuard<'_, ()> {
         drop(self.cancelling.lock().await);
         self.busy.read().await
+    }
+
+    /// A question of our own about names and structure.
+    async fn ask(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> std::result::Result<Vec<tokio_postgres::Row>, tokio_postgres::Error> {
+        let sending = self.log.sending(sql);
+        sending.ended(self.client.query(sql, params).await)
     }
 
     /// Runs a statement with bound parameters whose result columns are all text.
@@ -294,6 +307,7 @@ impl PostgresDriver {
             Affected(u64),
         }
 
+        let sending = self.log.sending(sql);
         let stream = self.client.simple_query_raw(sql).await.map_err(map_err)?;
         pin_mut!(stream);
         let mut open: Option<RowSet> = None;
@@ -350,13 +364,13 @@ impl PostgresDriver {
                 }
             }
         }
+        sending.done();
         Ok(())
     }
 
     async fn table_oid(&self, table: &TableRef) -> Result<(u32, Option<String>)> {
         let row = self
-            .client
-            .query_opt(
+            .ask(
                 "SELECT c.oid, obj_description(c.oid, 'pg_class') \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.relname = $1::text AND n.nspname = COALESCE($2::text, current_schema())",
@@ -364,6 +378,8 @@ impl PostgresDriver {
             )
             .await
             .map_err(map_err)?
+            .into_iter()
+            .next()
             .ok_or_else(|| {
                 CoreError::database(format!(
                     "The table {} does not exist.",
@@ -541,21 +557,23 @@ impl SqlDriver for PostgresDriver {
         Dialect::Postgres
     }
 
+    fn log(&self) -> &Log {
+        &self.log
+    }
+
     async fn server_version(&self) -> Result<String> {
-        let row = self
-            .client
-            .query_one("SHOW server_version", &[])
+        let rows = self
+            .ask("SHOW server_version", &[])
             .await
             .map_err(map_err)?;
-        let version: String = row.get(0);
+        let version: String = rows.first().map(|row| row.get(0)).unwrap_or_default();
         let number = version.split_whitespace().next().unwrap_or(&version);
         Ok(format!("PostgreSQL {number}"))
     }
 
     async fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
         let rows = self
-            .client
-            .query(
+            .ask(
                 "SELECT datname::text, datname = current_database() FROM pg_database \
                  WHERE NOT datistemplate AND datallowconn ORDER BY datname",
                 &[],
@@ -573,8 +591,7 @@ impl SqlDriver for PostgresDriver {
 
     async fn list_schemas(&self) -> Result<Vec<SchemaInfo>> {
         let rows = self
-            .client
-            .query(
+            .ask(
                 "SELECT nspname::text, COALESCE(nspname = current_schema(), false) \
                  FROM pg_namespace \
                  WHERE (nspname !~ '^pg_' AND nspname <> 'information_schema') \
@@ -596,8 +613,7 @@ impl SqlDriver for PostgresDriver {
         let _busy = self.settled().await;
         let mut objects = Vec::new();
         let relations = self
-            .client
-            .query(
+            .ask(
                 "SELECT n.nspname::text, c.relname::text, c.relkind::text, \
                         obj_description(c.oid, 'pg_class') \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -623,8 +639,7 @@ impl SqlDriver for PostgresDriver {
             });
         }
         let routines = self
-            .client
-            .query(
+            .ask(
                 "SELECT n.nspname::text, p.proname::text, p.prokind::text, \
                         pg_get_function_identity_arguments(p.oid), \
                         obj_description(p.oid, 'pg_proc') \
@@ -654,8 +669,7 @@ impl SqlDriver for PostgresDriver {
         }
         // Types that belong to an extension, and the row types of tables, are left out.
         let others = self
-            .client
-            .query(
+            .ask(
                 "SELECT n.nspname::text, c.relname::text, true, obj_description(c.oid, 'pg_class') \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.relkind = 'S' AND n.nspname = COALESCE($1::text, current_schema()) \
@@ -692,9 +706,7 @@ impl SqlDriver for PostgresDriver {
         let _busy = self.settled().await;
         let (oid, comment) = self.table_oid(table).await?;
 
-        let rows = self
-            .client
-            .query(
+        let rows = self.ask(
                 "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, \
                         pg_get_expr(d.adbin, d.adrelid), \
                         EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
@@ -728,8 +740,7 @@ impl SqlDriver for PostgresDriver {
             .collect();
 
         let rows = self
-            .client
-            .query(
+            .ask(
                 "SELECT ic.relname::text, i.indisunique, i.indisprimary, am.amname::text, \
                         ARRAY(SELECT COALESCE(a.attname::text, \
                                               pg_get_indexdef(i.indexrelid, s.n, true)) \
@@ -757,8 +768,7 @@ impl SqlDriver for PostgresDriver {
             .collect();
 
         let rows = self
-            .client
-            .query(
+            .ask(
                 "SELECT con.conname::text, \
                         ARRAY(SELECT a.attname::text \
                               FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
@@ -792,8 +802,7 @@ impl SqlDriver for PostgresDriver {
             .collect();
 
         let rows = self
-            .client
-            .query(
+            .ask(
                 "SELECT t.tgname::text, t.tgtype::int4, pg_get_triggerdef(t.oid, true) \
                  FROM pg_trigger t WHERE t.tgrelid = $1 AND NOT t.tgisinternal ORDER BY t.tgname",
                 &[&oid],
@@ -830,9 +839,7 @@ impl SqlDriver for PostgresDriver {
             })
             .collect();
 
-        let rows = self
-            .client
-            .query(
+        let rows = self.ask(
                 "SELECT con.conname::text, pg_get_expr(con.conbin, con.conrelid, true), \
                         concat_ws(' ', CASE WHEN con.connoinherit THEN 'NO INHERIT' END, \
                                   CASE WHEN to_jsonb(con)->>'conenforced' = 'false' THEN 'NOT ENFORCED' \
@@ -921,7 +928,11 @@ impl SqlDriver for PostgresDriver {
             .collect::<Vec<_>>()
             .join(", ");
         let statement = sqlgen::page_query(Dialect::Postgres, request, Some(&select_list))?;
-        let rows = self.query_text(&statement).await?;
+        // Listed in its readable form: the rows are the same.
+        let sending = self
+            .log
+            .sending(&sqlgen::page_query(Dialect::Postgres, request, None)?.preview);
+        let rows = sending.ended(self.query_text(&statement).await)?;
         Ok(ResultSet {
             columns: columns_meta(&names, &types),
             rows: typed_rows(rows, &types),
@@ -933,7 +944,8 @@ impl SqlDriver for PostgresDriver {
         statement.sql = statement
             .sql
             .replacen("SELECT COUNT(*)", "SELECT COUNT(*)::text", 1);
-        let rows = self.query_text(&statement).await?;
+        let sending = self.log.sending(&statement.preview);
+        let rows = sending.ended(self.query_text(&statement).await)?;
         rows.first()
             .and_then(|r| r.first())
             .and_then(|c| c.as_deref())
@@ -948,6 +960,7 @@ impl SqlDriver for PostgresDriver {
         let mut outcome = Ok(());
         for (index, statement) in statements.iter().enumerate() {
             let params = text_params(statement);
+            let sending = self.log.sending(&statement.preview);
             let result = self
                 .client
                 .execute_raw(
@@ -957,7 +970,7 @@ impl SqlDriver for PostgresDriver {
                 .await
                 .map_err(map_err)
                 .and_then(|n| sqlgen::check_one_row(index, statement, n).map(|_| n));
-            match result {
+            match sending.ended(result) {
                 Ok(n) => affected.push(n),
                 Err(e) => {
                     outcome = Err(e);
