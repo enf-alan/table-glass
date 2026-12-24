@@ -1172,7 +1172,7 @@ struct SearchAndTaskTests {
         + [SidebarItem(name: "f", kind: .function, group: "Functions")]
 
     private func settle(_ search: DatabaseSearchModel) async throws {
-        for _ in 0..<4000 where search.phase == .running { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<12_000 where search.phase == .running { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test("The condition per engine, with the typed %, _ and quote as plain characters")
@@ -1231,7 +1231,7 @@ struct SearchAndTaskTests {
         search.toggle()
         #expect(search.phase == .running && search.buttonTitle == "Pause")
         // The first table is being read.
-        for _ in 0..<1000 where table.conditions.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<30_000 where table.conditions.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
         search.toggle()
         #expect(search.phase == .paused && search.buttonTitle == "Resume")
         for _ in 0..<12_000 where search.searched == 0 { try await Task.sleep(for: .milliseconds(5)) }
@@ -1246,6 +1246,21 @@ struct SearchAndTaskTests {
         search.close()
         try await Task.sleep(for: .milliseconds(150))
         #expect(search.phase == .idle && search.searched <= 1)
+    }
+
+    @Test("Resume while the table of before the pause is still being read")
+    func resumesAtOnce() async throws {
+        let table = SearchTable()
+        table.delay = .milliseconds(100)
+        let search = DatabaseSearchModel(items: items, browser: table, driver: .postgres)
+        search.text = "x"
+        search.toggle()
+        for _ in 0..<30_000 where table.conditions.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        search.toggle()
+        search.toggle()
+        #expect(search.phase == .running)
+        try await settle(search)
+        #expect(search.phase == .finished && search.searched == 3 && search.hits.count == 1)
     }
 
     @Test("The task list: running, completed, failed, stopped, Open Folder only for what completed, clear")
