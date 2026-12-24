@@ -41,7 +41,7 @@ private final class FakeKeys: StructureEditing, @unchecked Sendable {
             switch edit {
             case .dropForeignKey(let name): now.foreignKeys.removeAll { $0.name == name }
             case .addForeignKey(let key): now.foreignKeys.append(key)
-            case .createTable(let columns, let indexes, let keys): now = TableDefinition(columns: columns, indexes: indexes, foreignKeys: keys)
+            case .createTable(let columns, let indexes, let keys, _): now = TableDefinition(columns: columns, indexes: indexes, foreignKeys: keys)
             default: break
             }
         }

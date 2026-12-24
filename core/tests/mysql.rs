@@ -286,6 +286,14 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn checks() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_checks(&f).await;
+            }
+
+            #[tokio::test]
             async fn triggers() {
                 let Some(f) = ready($engine).await else {
                     return;

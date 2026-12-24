@@ -7,7 +7,19 @@ struct TableContentView: View {
     let style: AppStyle
 
     var body: some View {
-        if model.showsStructure, let structure = model.structure {
+        if model.showsDefinition, let definition = model.viewDefinition {
+            VStack(spacing: 0) {
+                DefinitionView(model: definition, workspace: nil, style: style)
+                Divider()
+                HStack {
+                    TableModePicker(grid: model)
+                    Spacer()
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+            }
+        } else if model.showsStructure, let structure = model.structure {
             StructureView(model: structure, grid: model, style: style)
         } else {
             rows

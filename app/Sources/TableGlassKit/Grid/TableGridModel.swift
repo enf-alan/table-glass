@@ -29,6 +29,9 @@ public final class TableGridModel {
     /// The structure of the same table, when the database lets it be read; shown in place of the rows while `showsStructure` is on.
     public var structure: StructureModel?
     public var showsStructure = false
+    /// How a view is defined, for its "DDL" segment; `nil` for a table.
+    public var viewDefinition: DefinitionModel?
+    public var showsDefinition = false
 
     // Changes that wait for Commit.
     /// New values of cells of the rows on screen: row, then column.

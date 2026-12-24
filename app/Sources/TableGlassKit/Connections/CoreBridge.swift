@@ -418,6 +418,12 @@ extension ForeignKeyInfo {
     }
 }
 
+extension CheckInfo {
+    init(_ check: StructureCheck) {
+        self.init(name: check.name, expression: check.expression, options: check.options)
+    }
+}
+
 extension StructureChange {
     init(_ edit: StructureEdit) {
         switch edit {
@@ -430,10 +436,16 @@ extension StructureChange {
         case .renameTable(let name): self = .renameTable(name: name)
         case .addForeignKey(let key): self = .addForeignKey(key: ForeignKeyInfo(key))
         case .dropForeignKey(let name): self = .dropForeignKey(name: name)
-        case .createTable(let columns, let indexes, let foreignKeys):
+        case .addCheck(let check): self = .addCheck(check: CheckInfo(check))
+        case .changeCheck(let from, let to): self = .changeCheck(from: CheckInfo(from), to: CheckInfo(to))
+        case .dropCheck(let name): self = .dropCheck(name: name)
+        case .createSequence(let name): self = .createSequence(name: name)
+        case .changePrimaryKey(let oldName, let columns): self = .changePrimaryKey(oldName: oldName, columns: columns)
+        case .createTable(let columns, let indexes, let foreignKeys, let checks):
             self = .createTable(
                 columns: columns.map(ColumnSpec.init), primaryKey: columns.filter(\.isPrimaryKey).map(\.name),
-                indexes: indexes.map(IndexSpec.init), foreignKeys: foreignKeys.map(ForeignKeyInfo.init)
+                indexes: indexes.map(IndexSpec.init), foreignKeys: foreignKeys.map(ForeignKeyInfo.init),
+                checks: checks.map(CheckInfo.init)
             )
         }
     }
@@ -470,8 +482,7 @@ extension SQLBackend: DefinitionReading {
         switch item.kind {
         case .function: link.engine() != .sqlite
         case .view: true
-        // PostgreSQL does not write out a table's CREATE statement.
-        case .table: link.engine() != .postgres
+        case .table: true
         case .key, .database: false
         }
     }
@@ -779,6 +790,17 @@ enum PostgresTypeName {
     }
 }
 
+extension SQLBackend: TableScripting {
+    func tableScript(table: String, schema: String?) async throws -> String {
+        try await translating { try await link.objectDefinition(object: TableRef(schema: schema, name: table), kind: .table) }
+    }
+
+    func tableSummary(table: String, schema: String?) async throws -> TableSummary {
+        let facts = try await translating { try await link.tableFacts(table: TableRef(schema: schema, name: table)) }
+        return TableSummary(rows: facts.rows, rowsAreEstimated: facts.rowsEstimated, bytes: facts.sizeBytes, created: facts.created)
+    }
+}
+
 extension SQLBackend: StructureEditing {
     func definition(table: String, schema: String?) async throws -> TableDefinition {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }
@@ -801,7 +823,8 @@ extension SQLBackend: StructureEditing {
                     name: $0.name, columns: $0.columns, referencedSchema: $0.referencedSchema, referencedTable: $0.referencedTable,
                     referencedColumns: $0.referencedColumns, onUpdate: $0.onUpdate, onDelete: $0.onDelete
                 )
-            }
+            },
+            checks: structure.checks.map { StructureCheck(name: $0.name, expression: $0.expression, options: $0.options) }
         )
     }
 
@@ -818,6 +841,15 @@ extension SQLBackend: StructureEditing {
         try await translating { try await link.applyStructure(table: TableRef(schema: schema, name: table), changes: changes) }
     }
 
+    var changesChecks: Bool { link.engine() != .sqlite }
+    var hasSequences: Bool { link.engine() == .postgres }
+    var defaultChoices: [String] {
+        switch link.engine() {
+        case .postgres: ["now()", "CURRENT_DATE", "gen_random_uuid()", "true", "false", "0"]
+        case .sqlite: ["CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "0"]
+        default: ["CURRENT_TIMESTAMP", "(uuid())", "0"]
+        }
+    }
     var hasColumnComments: Bool { link.engine() != .sqlite }
     var hasAutoIncrement: Bool { link.engine() == .mysql || link.engine() == .mariadb }
     var changesForeignKeys: Bool { link.engine() != .sqlite }

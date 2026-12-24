@@ -624,3 +624,23 @@ async fn definitions() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn table_script_and_facts() {
+    let Some(f) = ready() else { return };
+    let conn = f.connect().await;
+    let script = conn
+        .object_definition(TableRef::in_schema("main", "orders"), ObjectKind::Table)
+        .await
+        .unwrap();
+    assert!(script.starts_with("CREATE TABLE"), "{script}");
+    assert!(script.contains("CHECK (status IN"), "{script}");
+    let facts = conn
+        .table_facts(TableRef::in_schema("main", "big_table"))
+        .await
+        .unwrap();
+    assert_eq!(facts.rows, Some(1_000_000));
+    assert!(!facts.rows_estimated);
+    assert!(facts.size_bytes.unwrap() > 1_000_000);
+    conn.disconnect().await;
+}

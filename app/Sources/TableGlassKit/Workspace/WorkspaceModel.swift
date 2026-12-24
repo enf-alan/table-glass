@@ -256,6 +256,26 @@ public final class WorkspaceModel {
                 }
                 grid.structure = structure
             }
+            if item.kind == .view, let reader = backend as? DefinitionReading, reader.hasDefinition(item) {
+                let definition = DefinitionModel(item: item, reader: reader)
+                wire(definition, tab: tab, onReplaced: { [weak self] made in
+                    // The view has another name now: its tab follows it.
+                    guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+                    self.tabs[index].kind = .item(name: made.name)
+                    self.tabs[index].hasPendingChanges = false
+                    self.attachGrid(to: tab, made)
+                    self.grids[tab]?.showsDefinition = true
+                    if self.selectedItemID == item.id { self.selectedItemID = made.id }
+                }, onSame: { [weak grid] in
+                    guard let grid else { return }
+                    // The columns may be others now.
+                    Task {
+                        await grid.reloadAfterStructureChange()
+                        await grid.structure?.load()
+                    }
+                })
+                grid.viewDefinition = definition
+            }
             if item.kind == .table, backendEditsStructure {
                 grid.onImport = { [weak self] kind in self?.startImport(kind, into: item) }
             }
@@ -542,6 +562,7 @@ public final class WorkspaceModel {
     /// Shows the rows or the structure of the table in the tab in front.
     public func showStructure(_ shows: Bool) {
         guard let grid = currentGrid, grid.structure != nil else { return }
+        grid.showsDefinition = false
         grid.showsStructure = shows
     }
 

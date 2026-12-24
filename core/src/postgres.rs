@@ -22,9 +22,9 @@ use crate::sql::run::{Collector, affected_result, rows_result};
 use crate::sqlgen::{self, Dialect, Statement, quote_ident, quote_table};
 use crate::tls::root_cause;
 use crate::types::{
-    ColumnInfo, ColumnMeta, DatabaseInfo, DbObject, Filter, ForeignKeyInfo, IndexInfo, ObjectKind,
-    PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo, Value,
-    unhex,
+    CheckInfo, ColumnInfo, ColumnMeta, DatabaseInfo, DbObject, Filter, ForeignKeyInfo, IndexInfo,
+    ObjectKind, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure,
+    TriggerInfo, Value, unhex,
 };
 
 pub(crate) struct PostgresDriver {
@@ -778,7 +778,30 @@ impl SqlDriver for PostgresDriver {
             })
             .collect();
 
+        let rows = self
+            .client
+            .query(
+                "SELECT con.conname::text, pg_get_expr(con.conbin, con.conrelid, true), \
+                        concat_ws(' ', CASE WHEN con.connoinherit THEN 'NO INHERIT' END, \
+                                  CASE WHEN to_jsonb(con)->>'conenforced' = 'false' THEN 'NOT ENFORCED' \
+                                       WHEN NOT con.convalidated THEN 'NOT VALID' END) \
+                 FROM pg_constraint con \
+                 WHERE con.conrelid = $1 AND con.contype = 'c' ORDER BY con.conname",
+                &[&oid],
+            )
+            .await
+            .map_err(map_err)?;
+        let checks = rows
+            .iter()
+            .map(|r| CheckInfo {
+                name: r.get(0),
+                expression: r.get(1),
+                options: r.get(2),
+            })
+            .collect();
+
         Ok(TableStructure {
+            checks,
             columns,
             indexes,
             foreign_keys,

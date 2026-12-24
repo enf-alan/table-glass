@@ -15,7 +15,7 @@ use crate::types::{
     ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
     Page, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo,
 };
-use crate::types::{ObjectKind, Value};
+use crate::types::{ObjectKind, TableFacts, Value};
 
 /// What every SQL engine can do. One value is one open connection.
 #[async_trait]
@@ -267,6 +267,33 @@ impl SqlConnection {
             )));
         }
         Ok(structure::definition_text(dialect, &object, kind, &answers))
+    }
+
+    /// How many rows the table has, how much room it takes and when it was made.
+    pub async fn table_facts(&self, table: TableRef) -> Result<TableFacts> {
+        let dialect = self.driver.dialect();
+        let run = self
+            .driver
+            .run(&structure::facts_query(dialect, &table), None)
+            .await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        let row = run.results.first().and_then(|r| r.rows.first());
+        let number = |at: usize| match row.and_then(|r| r.get(at)) {
+            Some(Value::Int { value }) => Some(*value),
+            Some(Value::Text { value }) => value.parse().ok(),
+            _ => None,
+        };
+        Ok(TableFacts {
+            rows: number(0),
+            rows_estimated: dialect != Dialect::Sqlite,
+            size_bytes: number(1),
+            created: match row.and_then(|r| r.get(2)) {
+                Some(Value::Text { value }) => Some(value.clone()),
+                _ => None,
+            },
+        })
     }
 
     /// The statements that would save this definition. Nothing is run.

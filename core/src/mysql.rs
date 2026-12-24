@@ -19,8 +19,9 @@ use crate::sql::run::{Collector, affected_result, rows_result};
 use crate::sqlgen::{self, Dialect, Statement};
 use crate::tls::root_cause;
 use crate::types::{
-    ColumnInfo, ColumnMeta, DatabaseInfo, DbObject, Filter, ForeignKeyInfo, IndexInfo, ObjectKind,
-    PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo, Value,
+    CheckInfo, ColumnInfo, ColumnMeta, DatabaseInfo, DbObject, Filter, ForeignKeyInfo, IndexInfo,
+    ObjectKind, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure,
+    TriggerInfo, Value,
 };
 
 pub(crate) struct MysqlDriver {
@@ -553,6 +554,41 @@ impl MysqlDriver {
     }
 }
 
+/// MySQL writes the condition with the backslashes and quotes of its texts escaped
+/// once more, and with one pair of brackets around all of it.
+fn check_expression(clause: &str) -> String {
+    let mut out = String::new();
+    let mut chars = clause.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            c => out.push(c),
+        }
+    }
+    // The outer brackets go only when the first one is closed by the last one.
+    let mut depth = 0;
+    let mut quote = None;
+    for (at, c) in out.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => {
+                depth -= 1;
+                if depth == 0 && at + 1 < out.len() {
+                    return out;
+                }
+            }
+            _ => {}
+        }
+    }
+    match out.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        Some(inner) => inner.to_string(),
+        None => out,
+    }
+}
+
 #[async_trait]
 impl SqlDriver for MysqlDriver {
     fn dialect(&self) -> Dialect {
@@ -801,7 +837,46 @@ impl SqlDriver for MysqlDriver {
             .filter(|r| !some_text(&r[1]).contains("VIEW"))
             .and_then(|r| non_empty(&r[0]));
 
+        // Servers before MySQL 8.0.16 and MariaDB 10.2.22 have no such list: no checks then.
+        let rows = self
+            .meta(
+                if self.is_mariadb {
+                    // A check written on a column (a json column has one) belongs to that column.
+                    "SELECT CONSTRAINT_NAME, CHECK_CLAUSE, 'YES' FROM information_schema.CHECK_CONSTRAINTS \
+                     WHERE CONSTRAINT_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? \
+                       AND LEVEL = 'Table' ORDER BY CONSTRAINT_NAME"
+                } else {
+                    "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE, t.ENFORCED \
+                     FROM information_schema.TABLE_CONSTRAINTS t \
+                     JOIN information_schema.CHECK_CONSTRAINTS c \
+                       ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA \
+                      AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
+                     WHERE t.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND t.TABLE_NAME = ? \
+                       AND t.CONSTRAINT_TYPE = 'CHECK' ORDER BY c.CONSTRAINT_NAME"
+                },
+                table,
+            )
+            .await
+            .unwrap_or_default();
+        let checks = rows
+            .iter()
+            .map(|r| CheckInfo {
+                name: some_text(&r[0]),
+                expression: if is_mariadb {
+                    some_text(&r[1])
+                } else {
+                    check_expression(&some_text(&r[1]))
+                },
+                options: if some_text(&r[2]) == "NO" {
+                    "NOT ENFORCED".to_string()
+                } else {
+                    String::new()
+                },
+            })
+            .collect();
+
         Ok(TableStructure {
+            checks,
             columns,
             indexes,
             foreign_keys,

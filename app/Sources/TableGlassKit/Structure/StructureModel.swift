@@ -29,6 +29,8 @@ public final class StructureModel {
             }
         }
         public var isAutoIncrement: Bool { didSet { owner?.rowChanged() } }
+        /// A sequence Commit makes first, when the default takes its values from it.
+        public internal(set) var newSequence: String?
         @ObservationIgnored weak var owner: StructureModel?
 
         init(original: StructureColumn?, draft: StructureColumn) {
@@ -109,10 +111,24 @@ public final class StructureModel {
     @ObservationIgnored private var backend: StructureEditing
 
     /// Each of the two lists has its own search: changing the list empties the field.
-    public var section = Section.columns { didSet { if section != oldValue { search = "" } } }
-    public private(set) var columns: [ColumnRow] = []
-    public private(set) var indexes: [IndexRow] = []
+    public var section = Section.columns { didSet { if section != oldValue { search = ""; pickedRows = [] } } }
+    public internal(set) var columns: [ColumnRow] = []
+    public internal(set) var indexes: [IndexRow] = []
     public internal(set) var foreignKeys: [ForeignKeyRow] = []
+    public internal(set) var checks: [CheckRow] = []
+    /// True while the popover with the checks is open (see Checks.swift).
+    public var showsChecks = false
+    public var checkSearch = ""
+    /// The columns of the primary key as typed in the field "Primary"; `nil` while nobody changed them.
+    public internal(set) var primaryDraft: String? { didSet { rowChanged() } }
+    /// The column whose "Advanced" default window is open, and what is typed in it.
+    public internal(set) var defaultColumn: UUID?
+    public var defaultDraft = DefaultDraft()
+    /// The rows picked by their numbers; Copy, Duplicate and Delete take all of them.
+    public internal(set) var pickedRows: Set<UUID> = []
+    /// Counts up when ⌘F asks for the search field.
+    public private(set) var searchRequest = 0
+    public func focusSearch() { searchRequest += 1 }
     /// The column whose foreign key popover is open, and the key it shows (`nil` for a new one).
     public internal(set) var keyColumn: UUID?
     public internal(set) var keyRow: UUID?
@@ -150,6 +166,8 @@ public final class StructureModel {
 
     /// The triggers of the table, where the database has triggers; `nil` for a table that is still to be made.
     public private(set) var triggers: TriggersModel?
+    /// The CREATE statement of the table and its size; `nil` for a view and a table that is still to be made.
+    public private(set) var script: TableScriptModel?
     /// True while the triggers of the table are shown.
     public var showsTriggers = false
 
@@ -159,6 +177,7 @@ public final class StructureModel {
         isNew = true
         isFirstLoad = false
         triggers = nil
+        script = nil
     }
 
     public init(table: String, schema: String?, backend: StructureEditing, readOnlyReason: String? = nil) {
@@ -167,6 +186,12 @@ public final class StructureModel {
         self.backend = backend
         self.readOnlyReason = readOnlyReason
         tableName = table
+        if backend is TableScripting, !table.isEmpty, readOnlyReason == nil {
+            script = TableScriptModel { [weak self] in
+                guard let self, let reader = self.backend as? TableScripting else { throw ConnectionFailure("There is no connection.") }
+                return (reader, self.table, self.schema)
+            }
+        }
         if backend is TriggerEditing, !table.isEmpty {
             let triggers = TriggersModel(table: table, schema: schema) { [weak self] in self?.backend as? TriggerEditing }
             triggers.confirm = { [weak self] statements in
@@ -187,14 +212,14 @@ public final class StructureModel {
     public var isEditable: Bool { readOnlyReason == nil && !isFirstLoad && error == nil }
     public var dataTypes: [String] { backend.dataTypes }
     public var hasColumnComments: Bool { backend.hasColumnComments }
-    /// The columns of the primary key, with commas between them.
-    public var primaryKeyText: String {
-        columns.filter { $0.isPrimaryKey && !$0.isDeleted }.map(\.name).joined(separator: ",")
-    }
     public var hasAutoIncrement: Bool { backend.hasAutoIncrement }
     public var foreignKeyActions: [String] { backend.foreignKeyActions }
     var backendChangesForeignKeys: Bool { backend.changesForeignKeys }
     var structureBackend: StructureEditing { backend }
+    /// Whether the checks can be changed: always while the table is being made; not on a SQLite table that exists.
+    public var canChangeChecks: Bool { isNew || backend.changesChecks }
+    public var defaultChoices: [String] { backend.defaultChoices }
+    public var hasSequences: Bool { backend.hasSequences }
 
     public var visibleColumns: [ColumnRow] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -221,6 +246,8 @@ public final class StructureModel {
             columns = definition.columns.map { row(for: $0, original: $0) }
             indexes = definition.indexes.map { row(for: $0, original: $0) }
             foreignKeys = definition.foreignKeys.map { row(for: $0) }
+            checks = definition.checks.map { checkRow($0, original: $0) }
+            forgetDrafts()
             closeForeignKey()
             tableName = table
             error = nil
@@ -243,13 +270,13 @@ public final class StructureModel {
         await load()
     }
 
-    private func row(for column: StructureColumn, original: StructureColumn?) -> ColumnRow {
+    func row(for column: StructureColumn, original: StructureColumn?) -> ColumnRow {
         let row = ColumnRow(original: original, draft: column)
         row.owner = self
         return row
     }
 
-    private func row(for index: StructureIndex, original: StructureIndex?) -> IndexRow {
+    func row(for index: StructureIndex, original: StructureIndex?) -> IndexRow {
         let row = IndexRow(original: original, draft: index)
         row.owner = self
         return row
@@ -265,7 +292,7 @@ public final class StructureModel {
 
     func keysChanged() { rowChanged() }
 
-    fileprivate func rowChanged() {
+    func rowChanged() {
         let pending = hasChanges
         if pending != wasPending {
             wasPending = pending
@@ -275,10 +302,11 @@ public final class StructureModel {
 
     public var changeCount: Int {
         if isNew {
-            return columns.count + indexes.count + foreignKeys.count + (newName.isEmpty ? 0 : 1)
+            return columns.count + indexes.count + foreignKeys.count + checks.count + (newName.isEmpty ? 0 : 1)
         }
         return columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count
-            + foreignKeys.filter { $0.state != .same }.count + (isRenamed ? 1 : 0)
+            + foreignKeys.filter { $0.state != .same }.count + checks.filter { $0.state != .same }.count
+            + (isRenamed ? 1 : 0) + (changesPrimaryKey ? 1 : 0)
     }
 
     public var hasChanges: Bool { changeCount > 0 }
@@ -303,7 +331,7 @@ public final class StructureModel {
         rowChanged()
     }
 
-    private func freeName(_ base: String, among taken: [String]) -> String {
+    func freeName(_ base: String, among taken: [String]) -> String {
         guard taken.contains(base) else { return base }
         var number = 2
         while taken.contains("\(base)_\(number)") { number += 1 }
@@ -363,6 +391,8 @@ public final class StructureModel {
         columns = columns.compactMap { $0.original.map { row(for: $0, original: $0) } }
         indexes = indexes.compactMap { $0.original.map { row(for: $0, original: $0) } }
         foreignKeys = foreignKeys.compactMap { $0.original.map { row(for: $0) } }
+        checks = checks.compactMap { $0.original.map { checkRow($0, original: $0) } }
+        forgetDrafts()
         closeForeignKey()
         tableName = table
         rowChanged()
@@ -372,9 +402,15 @@ public final class StructureModel {
     /// indexes and foreign keys that come, the new name. A changed key goes and comes again.
     public func edits() -> [StructureEdit] {
         if isNew {
-            return [.createTable(columns: columns.map(\.current), indexes: indexes.map(\.current), foreignKeys: foreignKeys.map(\.value))]
+            return newSequences + [.createTable(
+                columns: columns.map(\.current), indexes: indexes.map(\.current), foreignKeys: foreignKeys.map(\.value), checks: checks.map(\.current)
+            )]
         }
-        var out: [StructureEdit] = []
+        var out: [StructureEdit] = newSequences
+        // A check that goes may name a column that goes as well.
+        for row in checks where row.state == .deleted {
+            out.append(.dropCheck(row.original?.name ?? row.name))
+        }
         for row in foreignKeys where row.state == .deleted || row.state == .changed {
             out.append(.dropForeignKey(row.original?.name ?? row.value.name))
         }
@@ -386,6 +422,9 @@ public final class StructureModel {
         }
         for row in columns where row.state == .new {
             out.append(.addColumn(row.current))
+        }
+        if changesPrimaryKey {
+            out.append(.changePrimaryKey(oldName: primaryIndex?.name, columns: primaryColumns))
         }
         for row in columns where row.state == .deleted {
             out.append(.dropColumn(row.original?.name ?? row.name))
@@ -403,14 +442,27 @@ public final class StructureModel {
         for row in foreignKeys where row.state == .new || row.state == .changed {
             out.append(.addForeignKey(row.value))
         }
+        for row in checks {
+            if row.state == .new { out.append(.addCheck(row.current)) }
+            if row.state == .changed, let original = row.original { out.append(.changeCheck(from: original, to: row.current)) }
+        }
         if isRenamed {
             out.append(.renameTable(tableName.trimmingCharacters(in: .whitespaces)))
         }
         return out
     }
 
+    /// What must be put right before the changes can be written out.
+    private var mistake: String? {
+        unknownKeyColumn.map { "The table has no column \"\($0)\" for its primary key." }
+    }
+
     public func showPreview() {
         guard hasChanges else { return }
+        if let mistake {
+            problem = mistake
+            return
+        }
         do {
             preview = try backend.previewStructure(table: isNew ? newName : table, schema: schema, edits: edits())
             problem = nil
@@ -421,6 +473,10 @@ public final class StructureModel {
 
     public func commit() async {
         guard hasChanges, !isCommitting else { return }
+        if let mistake {
+            problem = mistake
+            return
+        }
         let edits = edits()
         let target = isNew ? newName : table
         let statements: [String]

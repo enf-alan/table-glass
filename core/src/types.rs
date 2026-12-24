@@ -333,6 +333,30 @@ pub struct TriggerInfo {
     pub definition: String,
 }
 
+/// A check constraint of a table.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CheckInfo {
+    /// Empty for a new check that the database names itself.
+    pub name: String,
+    /// The condition, without the word CHECK and the brackets around it.
+    pub expression: String,
+    /// What follows the condition: "NOT VALID", "NO INHERIT", "NOT ENFORCED"; else empty.
+    pub options: String,
+}
+
+/// What the database knows about a whole table.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TableFacts {
+    /// `None` when the server has not counted yet.
+    pub rows: Option<i64>,
+    /// Whether `rows` is the server's estimate and not a count.
+    pub rows_estimated: bool,
+    /// The bytes of the rows and the indexes together.
+    pub size_bytes: Option<i64>,
+    /// When the table was made, where the engine keeps that.
+    pub created: Option<String>,
+}
+
 /// Everything the structure view of a table shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TableStructure {
@@ -340,6 +364,8 @@ pub struct TableStructure {
     pub indexes: Vec<IndexInfo>,
     pub foreign_keys: Vec<ForeignKeyInfo>,
     pub triggers: Vec<TriggerInfo>,
+    /// Empty on SQLite, which does not list the checks of a table.
+    pub checks: Vec<CheckInfo>,
     pub comment: Option<String>,
 }
 

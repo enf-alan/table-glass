@@ -48,12 +48,30 @@ public struct StructureIndex: Equatable, Sendable {
     }
 }
 
+/// A check constraint of a table.
+public struct StructureCheck: Equatable, Sendable {
+    /// Empty for a new check that the database names itself.
+    public var name: String
+    /// The condition, without CHECK and the brackets around it.
+    public var expression: String
+    /// What the server keeps besides the condition: "NOT VALID", "NO INHERIT", "NOT ENFORCED".
+    public var options: String
+
+    public init(name: String = "", expression: String, options: String = "") {
+        self.name = name
+        self.expression = expression
+        self.options = options
+    }
+}
+
 public struct TableDefinition: Equatable, Sendable {
     public var columns: [StructureColumn]
     public var indexes: [StructureIndex]
     public var foreignKeys: [StructureForeignKey]
+    public var checks: [StructureCheck]
 
-    public init(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = []) {
+    public init(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = [], checks: [StructureCheck] = []) {
+        self.checks = checks
         self.columns = columns
         self.indexes = indexes
         self.foreignKeys = foreignKeys
@@ -71,8 +89,15 @@ public enum StructureEdit: Equatable, Sendable {
     case renameTable(String)
     case addForeignKey(StructureForeignKey)
     case dropForeignKey(String)
+    case addCheck(StructureCheck)
+    case changeCheck(from: StructureCheck, to: StructureCheck)
+    case dropCheck(String)
+    /// Makes a sequence unless it is there (PostgreSQL).
+    case createSequence(String)
+    /// Puts the key on these columns; `oldName` is the constraint that goes, `nil` when there is none.
+    case changePrimaryKey(oldName: String?, columns: [String])
     /// Makes the table itself, with its key (the columns marked as primary key), its indexes and its foreign keys.
-    case createTable(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = [])
+    case createTable(columns: [StructureColumn], indexes: [StructureIndex], foreignKeys: [StructureForeignKey] = [], checks: [StructureCheck] = [])
 }
 
 /// What the structure view needs from a database.
@@ -91,10 +116,19 @@ public protocol StructureEditing: Sendable {
     var changesForeignKeys: Bool { get }
     /// What a foreign key can do on update and on delete.
     var foreignKeyActions: [String] { get }
+    /// Whether the checks of a table that exists are listed and can be changed (not on SQLite).
+    var changesChecks: Bool { get }
+    /// The defaults offered in the menu of a column.
+    var defaultChoices: [String] { get }
+    /// Whether a default can come from a sequence (PostgreSQL).
+    var hasSequences: Bool { get }
 }
 
 extension StructureEditing {
     public var hasAutoIncrement: Bool { false }
     public var changesForeignKeys: Bool { true }
+    public var changesChecks: Bool { true }
+    public var defaultChoices: [String] { ["CURRENT_TIMESTAMP"] }
+    public var hasSequences: Bool { false }
     public var foreignKeyActions: [String] { ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"] }
 }

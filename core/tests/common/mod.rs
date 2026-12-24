@@ -1411,6 +1411,7 @@ pub async fn check_structure(f: &Flavor) {
             is_unique: false,
         }],
         foreign_keys: vec![],
+        checks: vec![],
     }];
     assert!(
         conn.preview_structure(copy.clone(), create.clone())
@@ -1460,6 +1461,7 @@ pub async fn check_structure(f: &Flavor) {
             primary_key: vec!["id".into()],
             indexes: vec![],
             foreign_keys: vec![],
+            checks: vec![],
         }],
     )
     .await
@@ -1483,6 +1485,7 @@ pub async fn check_structure(f: &Flavor) {
             primary_key: vec!["id".into()],
             indexes: vec![],
             foreign_keys: vec![key("CASCADE")],
+            checks: vec![],
         }],
     )
     .await
@@ -1882,5 +1885,100 @@ pub async fn check_definitions(f: &Flavor, wanted: &[(&str, ObjectKind, &str)]) 
             .await
             .is_err()
     );
+    conn.disconnect().await;
+}
+
+/// Adds, changes, renames and removes a check, and reads the facts of the table.
+pub async fn check_checks(f: &Flavor) {
+    let conn = f.connect().await;
+    let name = format!("tg_check_{}", std::process::id());
+    let table = f.table(&name);
+    let _ = conn
+        .run_query(format!("DROP TABLE IF EXISTS {name}"), None)
+        .await;
+    let check = |name: &str, expression: &str| CheckInfo {
+        name: name.to_string(),
+        expression: expression.to_string(),
+        options: String::new(),
+    };
+    let mut columns = vec![spec("id", "integer"), spec("word", "varchar(20)")];
+    columns[0].nullable = false;
+    conn.apply_structure(
+        table.clone(),
+        vec![StructureChange::CreateTable {
+            columns,
+            primary_key: vec!["id".to_string()],
+            indexes: vec![],
+            foreign_keys: vec![],
+            checks: vec![check("tg_positive", "id > 0")],
+        }],
+    )
+    .await
+    .unwrap();
+    run_ok(&conn, &format!("INSERT INTO {name} VALUES (5, 'it''s')")).await;
+    let refused = conn
+        .run_query(format!("INSERT INTO {name} VALUES (-1, 'x')"), None)
+        .await;
+    assert!(refused.failure.is_some());
+
+    // A text with a quote and brackets survives being read and written again.
+    let tricky = "word <> 'a''b (c' or (id > 1)";
+    conn.apply_structure(
+        table.clone(),
+        vec![StructureChange::AddCheck {
+            check: check("tg_word", tricky),
+        }],
+    )
+    .await
+    .unwrap();
+    let checks = conn.table_structure(table.clone()).await.unwrap().checks;
+    let names: Vec<&str> = checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["tg_positive", "tg_word"], "{checks:?}");
+    let word = checks[1].clone();
+    let mut again = word.clone();
+    again.name = "tg_word_b".to_string();
+    conn.apply_structure(
+        table.clone(),
+        vec![StructureChange::ChangeCheck {
+            from: word.clone(),
+            to: again,
+        }],
+    )
+    .await
+    .unwrap();
+    let checks = conn.table_structure(table.clone()).await.unwrap().checks;
+    assert_eq!(checks[1].name, "tg_word_b");
+    assert_eq!(checks[1].expression, word.expression);
+
+    // A condition the rows do not meet leaves the old check.
+    let failed = conn
+        .apply_structure(
+            table.clone(),
+            vec![StructureChange::ChangeCheck {
+                from: checks[0].clone(),
+                to: check("tg_positive", "id > 100"),
+            }],
+        )
+        .await;
+    assert!(failed.is_err());
+    let kept = conn.table_structure(table.clone()).await.unwrap().checks;
+    assert_eq!(kept, checks);
+
+    conn.apply_structure(
+        table.clone(),
+        vec![StructureChange::DropCheck {
+            name: "tg_positive".to_string(),
+        }],
+    )
+    .await
+    .unwrap();
+    let left = conn.table_structure(table.clone()).await.unwrap().checks;
+    assert_eq!(left.len(), 1);
+    run_ok(&conn, &format!("DROP TABLE {name}")).await;
+
+    let facts = conn.table_facts(f.table("big_table")).await.unwrap();
+    assert!(facts.rows.unwrap_or(0) > 500_000, "{facts:?}");
+    assert!(facts.size_bytes.unwrap_or(0) > 1_000_000, "{facts:?}");
+    assert_eq!(facts.created.is_some(), f.name != "PostgreSQL");
     conn.disconnect().await;
 }

@@ -7,8 +7,13 @@ struct TableModePicker: View {
 
     var body: some View {
         Picker("View", selection: Binding(
-            get: { !grid.showsStructure ? 0 : grid.structure?.section == .indexes ? 2 : 1 },
+            get: { grid.showsDefinition ? 3 : !grid.showsStructure ? 0 : grid.structure?.section == .indexes ? 2 : 1 },
             set: { choice in
+                grid.showsDefinition = choice == 3
+                if choice == 3 {
+                    grid.showsStructure = false
+                    return
+                }
                 if choice > 0 { grid.structure?.section = choice == 2 ? .indexes : .columns }
                 grid.showsStructure = choice > 0
             }
@@ -17,6 +22,7 @@ struct TableModePicker: View {
             Text("Structure").tag(1)
             // A view has no indexes of its own.
             if grid.structure?.readOnlyReason == nil { Text("Index").tag(2) }
+            if grid.viewDefinition != nil { Text("DDL").tag(3) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -32,6 +38,7 @@ struct StructureView: View {
     /// The table's rows, for the Data | Structure switch; a table that is still to be made has none.
     let grid: TableGridModel?
     let style: AppStyle
+    @FocusState private var searching: Bool
 
     private enum Width {
         static let number: CGFloat = 38
@@ -79,20 +86,19 @@ struct StructureView: View {
                 let key = model.primaryKeyText
                 Text("Primary")
                     .foregroundStyle(style.secondary)
-                Text(key.isEmpty ? "None" : key)
-                    .foregroundStyle(key.isEmpty ? style.secondary : style.foreground.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 60, maxWidth: 260, minHeight: 20, alignment: .leading)
-                    .background(style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-                    .help(key.isEmpty ? "This table has no primary key" : "The primary key: \(key)")
-                    .uiID("structure.primary", text: key)
+                TextField("None", text: $model.primaryKeyText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 60, maxWidth: 220)
+                    .disabled(!model.isEditable)
+                    .help(key.isEmpty ? "This table has no primary key. Name its columns, with commas between them" : "The columns of the primary key, with commas between them")
+                    .uiID("structure.primary")
             }
             Spacer()
             TextField(model.section == .columns ? "Search for column..." : "Search for index...", text: $model.search)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
+                .focused($searching)
+                .onChange(of: model.searchRequest) { searching = true }
                 .uiID("structure.search")
         }
         .controlSize(.small)
@@ -198,6 +204,7 @@ struct StructureView: View {
                 title("foreign_key", Width.foreign)
                 if model.hasColumnComments { title("comment", nil) } else { Spacer(minLength: 0) }
             case .indexes:
+                title("#", Width.number)
                 title("index_name", Width.name + 60)
                 title("index_algorithm", 120)
                 title("is_unique", Width.nullable)
@@ -246,6 +253,20 @@ struct StructureView: View {
                 Button("Triggers") { model.showsTriggers = true }
                     .help("See, add, change and delete the triggers of \(model.table)")
                     .uiID("structure.triggers", text: title)
+            }
+            if model.section == .columns, let script = model.script, !model.isFirstLoad, model.error == nil {
+                Button("DDL") { script.isShown = true }
+                    .help("Show the CREATE statement of \(model.table) and its size")
+                    .uiID("structure.ddl")
+                    .popover(isPresented: Binding(get: { script.isShown }, set: { script.isShown = $0 }), arrowEdge: .top) {
+                        TableScriptPopover(model: script, style: style)
+                    }
+            }
+            if model.section == .indexes, model.readOnlyReason == nil, !model.isFirstLoad, model.error == nil {
+                Button("Checks") { model.showsChecks = true }
+                    .help("See, add, change and delete the check constraints of the table")
+                    .uiID("structure.checks", text: model.checks.isEmpty ? "Checks" : "Checks (\(model.checks.count))")
+                    .popover(isPresented: $model.showsChecks, arrowEdge: .top) { ChecksPopover(model: model) }
             }
             if model.hasChanges {
                 let count = model.changeCount
@@ -314,12 +335,64 @@ struct StructureView: View {
     }
 
     /// The colour behind a line that has a change waiting, as in the data grid.
-    fileprivate static func tint(_ state: StructureModel.RowState) -> Color {
+    static func tint(_ state: StructureModel.RowState) -> Color {
         switch state {
         case .same: .clear
         case .changed: Color.yellow.opacity(0.22)
         case .new: Color.green.opacity(0.20)
         case .deleted: Color.red.opacity(0.20)
+        }
+    }
+
+    /// The number of a line; a click picks the line, ⌘ adds it and ⇧ picks up to it.
+    private struct RowNumber: View {
+        let model: StructureModel
+        let id: UUID
+        let index: Int
+        let style: AppStyle
+
+        var body: some View {
+            let isPicked = model.pickedRows.contains(id)
+            Button {
+                let keys = NSApp.currentEvent?.modifierFlags ?? []
+                model.pick(id, adding: keys.contains(.command), extending: keys.contains(.shift))
+            } label: {
+                Text("\(index + 1)")
+                    .font(.caption)
+                    .foregroundStyle(isPicked ? Color.white : style.secondary)
+                    .monospacedDigit()
+                    .frame(width: Width.number - 16, height: 26, alignment: .trailing)
+                    .padding(.horizontal, 8)
+                    .background(isPicked ? Color.accentColor : .clear)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Click to pick the row; ⌘ or ⇧ picks several")
+            .accessibilityLabel("Row \(index + 1)")
+        }
+    }
+
+    /// Copy and paste of whole lines, at the end of a line's menu.
+    private struct CopyRowsMenu: View {
+        let model: StructureModel
+        let id: UUID
+        let name: String
+
+        var body: some View {
+            Button("Copy name") { copy(name) }
+            Button("Copy Rows") { copy(model.copyText(rowsFor: id)) }
+            Menu("Copy Rows As") {
+                ForEach(GridCopyFormat.allCases.filter { $0 != .insert }, id: \.self) { format in
+                    Button(format.rawValue) { copy(model.copyText(rowsFor: id, as: format)) }
+                }
+            }
+            Button("Paste") { model.pasteRows(NSPasteboard.general.string(forType: .string) ?? "") }
+                .disabled(!model.isEditable)
+        }
+
+        private func copy(_ text: String) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
         }
     }
 
@@ -332,12 +405,7 @@ struct StructureView: View {
         var body: some View {
             let locked = !model.isEditable || row.isDeleted
             HStack(spacing: 0) {
-                Text("\(index + 1)")
-                    .font(.caption)
-                    .foregroundStyle(style.secondary)
-                    .monospacedDigit()
-                    .frame(width: Width.number - 16, alignment: .trailing)
-                    .padding(.horizontal, 8)
+                RowNumber(model: model, id: row.id, index: index, style: style)
                     .uiID("structure.row.\(index)", text: row.state.rawValue)
                 field("Name", $row.name, Width.name, "structure.name.\(index)")
                 HStack(spacing: 2) {
@@ -377,7 +445,7 @@ struct StructureView: View {
                 .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
                 .padding(.horizontal, 8)
                 .frame(width: Width.nullable, alignment: .leading)
-                field("No default", $row.defaultText, Width.value, "structure.default.\(index)")
+                defaultCell
                 if model.isNew {
                     // While the table is being made, the key is chosen here.
                     Menu {
@@ -424,20 +492,54 @@ struct StructureView: View {
             .contextMenu {
                 Button("New Column") { model.add() }
                     .disabled(!model.isEditable)
-                Button("Duplicate") { model.duplicate(row) }
+                Button("Duplicate") { model.duplicate(rowsFor: row.id) }
                     .disabled(!model.isEditable)
                 Divider()
                 if row.isDeleted {
                     Button("Restore") { model.restore(row) }
                 } else {
-                    Button("Delete") { model.delete(row) }
+                    Button("Delete") { model.delete(rowsFor: row.id) }
                         .disabled(!model.isEditable)
                 }
                 Divider()
-                Button("Copy name") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(row.name, forType: .string)
+                CopyRowsMenu(model: model, id: row.id, name: row.name)
+            }
+        }
+
+        /// The default: typed, picked from the menu, or made in the window behind "Advanced...".
+        private var defaultCell: some View {
+            HStack(spacing: 2) {
+                TextField("No default", text: $row.defaultText)
+                    .textFieldStyle(.plain)
+                    .uiID("structure.default.\(index)")
+                Menu {
+                    Button("No default") { row.defaultText = "" }
+                    Button("Empty text") { row.defaultText = "''" }
+                    ForEach(model.defaultChoices, id: \.self) { choice in
+                        Button(choice) { row.defaultText = choice }
+                    }
+                    Divider()
+                    Button("Advanced...") { model.openDefault(of: row) }
+                } label: {
+                    Image(systemName: "chevron.up.chevron.down")
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Choose a default")
+                .accessibilityLabel("Defaults")
+                .uiID("structure.defaultMenu.\(index)")
+            }
+            .padding(.horizontal, 8)
+            .frame(width: Width.value, alignment: .leading)
+            .popover(
+                isPresented: Binding(
+                    get: { model.defaultColumn == row.id },
+                    set: { shown in if !shown, model.defaultColumn == row.id { model.defaultColumn = nil } }
+                ),
+                arrowEdge: .bottom
+            ) {
+                DefaultPopover(model: model, column: row)
             }
         }
 
@@ -507,6 +609,8 @@ struct StructureView: View {
         var body: some View {
             let locked = !model.isEditable || row.isDeleted || row.isPrimary
             HStack(spacing: 0) {
+                RowNumber(model: model, id: row.id, index: index, style: style)
+                    .uiID("index.number.\(index)")
                 TextField("Name", text: $row.name)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
@@ -549,20 +653,17 @@ struct StructureView: View {
             .contextMenu {
                 Button("New Index") { model.add() }
                     .disabled(!model.isEditable)
-                Button("Duplicate") { model.duplicate(row) }
+                Button("Duplicate") { model.duplicate(rowsFor: row.id) }
                     .disabled(!model.isEditable || row.isPrimary)
                 Divider()
                 if row.isDeleted {
                     Button("Restore") { model.restore(row) }
                 } else {
-                    Button("Delete") { model.delete(row) }
+                    Button("Delete") { model.delete(rowsFor: row.id) }
                         .disabled(!model.isEditable || row.isPrimary)
                 }
                 Divider()
-                Button("Copy name") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(row.name, forType: .string)
-                }
+                CopyRowsMenu(model: model, id: row.id, name: row.name)
             }
         }
     }

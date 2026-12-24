@@ -294,7 +294,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             // ⌘I adds a row in a table and lays out the SQL in an editor.
             item.title = model.currentQuery != nil ? "Beautify" : model.currentStructure.map { $0.section == .columns ? "Add Column" : "Add Index" } ?? "Add Row"
         case #selector(NSResponder.performTextFinderAction(_:)):
-            return item.tag == NSTextFinder.Action.showFindInterface.rawValue && model.currentGrid?.columns.isEmpty == false
+            return item.tag == NSTextFinder.Action.showFindInterface.rawValue && (model.currentStructure != nil || model.currentGrid?.columns.isEmpty == false)
         default:
             break
         }
@@ -499,6 +499,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     /// Edit > Find > Find… (⌘F) on a table tab shows or hides the filter bar, as in TablePlus.
     @objc override func performTextFinderAction(_ sender: Any?) {
         guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
+        if let structure = model.currentStructure {
+            structure.focusSearch()
+            return
+        }
         model.currentGrid?.toggleFilterBar()
     }
 
