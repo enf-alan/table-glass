@@ -30,6 +30,8 @@ import AppKit
     func selectCurrentWord(_ sender: Any?)
     func selectAllWords(_ sender: Any?)
     func deleteSelection(_ sender: Any?)
+    func beautifyQuery(_ sender: Any?)
+    func uglifyQuery(_ sender: Any?)
     func toggleLineComment(_ sender: Any?)
     func toggleBlockComment(_ sender: Any?)
     func increaseFontSize(_ sender: Any?)

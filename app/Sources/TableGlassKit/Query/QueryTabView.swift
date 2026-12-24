@@ -8,12 +8,15 @@ struct QueryTabView: View {
     /// False for a database that takes no SQL (Redis, MongoDB).
     let canRun: Bool
     /// Saves the text as a saved query, or to a file of the user's choice.
+    var settings = EditorSettings.shared
     var addToQueries: () -> Void = {}
     var saveAs: () -> Void = {}
 
     var body: some View {
         VSplitView {
-            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, revision: model.textRevision)
+            SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, revision: model.textRevision,
+                edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines
+            )
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
                     if model.text.isEmpty {
@@ -65,6 +68,9 @@ struct QueryTabView: View {
                         ForEach(QueryTabModel.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     Divider()
+                    Button("Explain Current") { Task { await model.run(.current, explain: true) } }
+                        .disabled(!model.canExplain)
+                    Divider()
                     Button("Add to Queries") { addToQueries() }
                     Button("Save SQL as...") { saveAs() }
                 } label: {
@@ -90,8 +96,27 @@ struct QueryTabView: View {
             .fixedSize()
             .help("How many rows of each statement to keep")
             .uiID("query.limit", text: QueryTabModel.label(for: model.rowLimit))
+            Button("Beautify") { model.perform(.beautify) }
+                .help("Lay the SQL out over lines (⌘I). With a selection, only the selection.")
+                .uiID("query.beautify")
+            Menu {
+                Button("Beautify  ⌘I") { model.perform(.beautify) }
+                Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
+            } label: {
+                Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Beautify or Uglify")
+            .accessibilityLabel("Beautify options")
+            .uiID("query.beautifyMenu")
             Menu {
                 Toggle("Return on Error", isOn: $model.returnOnError)
+                Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
+                Picker("Font Size", selection: Binding(get: { settings.fontSize }, set: { settings.fontSize = $0 })) {
+                    ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }
+                }
             } label: {
                 Label("Editor settings", systemImage: "gearshape").labelStyle(.iconOnly)
             }
@@ -109,6 +134,13 @@ struct QueryTabView: View {
                 .truncationMode(.tail)
                 .help(model.status)
                 .uiID("query.status", text: model.status)
+            Text(model.caretText)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(style.secondary)
+                .fixedSize()
+                .help("Line, column and offset of the caret")
+                .uiID("query.caret", text: model.caretText)
         }
         .controlSize(.small)
         .padding(.horizontal, 10)

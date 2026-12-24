@@ -255,6 +255,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
             return model.tabs.indices.contains(item.tag - 1)
+        case #selector(AppCommands.addRow(_:)):
+            // ⌘I adds a row in a table and lays out the SQL in an editor.
+            item.title = model.currentQuery != nil ? "Beautify" : "Add Row"
         case #selector(NSResponder.performTextFinderAction(_:)):
             return item.tag == NSTextFinder.Action.showFindInterface.rawValue && model.currentGrid?.columns.isEmpty == false
         default:
@@ -275,7 +278,14 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.saveAs(_:)):
             return model.currentQuery != nil
         case #selector(AppCommands.addRow(_:)):
-            return model.currentGrid?.isEditable == true
+            return model.currentGrid?.isEditable == true || model.currentQuery != nil
+        case #selector(AppCommands.beautifyQuery(_:)), #selector(AppCommands.uglifyQuery(_:)),
+             #selector(AppCommands.toggleLineComment(_:)), #selector(AppCommands.toggleBlockComment(_:)):
+            return model.currentQuery != nil
+        case #selector(AppCommands.increaseFontSize(_:)):
+            return EditorSettings.shared.canIncrease
+        case #selector(AppCommands.decreaseFontSize(_:)):
+            return EditorSettings.shared.canDecrease
         case #selector(AppCommands.duplicateRows(_:)):
             return model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
         case #selector(AppCommands.runCurrentQuery(_:)), #selector(AppCommands.runAllQueries(_:)):
@@ -419,8 +429,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func addRow(_ sender: Any?) {
-        model.currentGrid?.addRow()
+        if let query = model.currentQuery {
+            query.perform(.beautify)
+        } else {
+            model.currentGrid?.addRow()
+        }
     }
+
+    @objc func beautifyQuery(_ sender: Any?) { model.currentQuery?.perform(.beautify) }
+    @objc func uglifyQuery(_ sender: Any?) { model.currentQuery?.perform(.uglify) }
+    @objc func toggleLineComment(_ sender: Any?) { model.currentQuery?.perform(.toggleLineComment) }
+    @objc func toggleBlockComment(_ sender: Any?) { model.currentQuery?.perform(.toggleBlockComment) }
+    @objc func increaseFontSize(_ sender: Any?) { EditorSettings.shared.increaseFontSize() }
+    @objc func decreaseFontSize(_ sender: Any?) { EditorSettings.shared.decreaseFontSize() }
 
     @objc func duplicateRows(_ sender: Any?) {
         model.currentGrid?.duplicateSelectedRows()
@@ -478,6 +499,10 @@ final class WorkspaceWindow: NSWindow {
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
         }
         let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if keys == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "i" {
+            // ⇧⌘I: Uglify, in an editor.
+            if NSApp.sendAction(#selector(AppCommands.uglifyQuery(_:)), to: nil, from: self) { return true }
+        }
         if event.keyCode == 36 || event.keyCode == 76, keys == .command || keys == [.command, .shift] {
             // ⌘↩ and ⇧⌘↩: the menu cannot tell the two apart (it reads Return with and without Shift as one key).
             let action = keys.contains(.shift) ? #selector(AppCommands.runAllQueries(_:)) : #selector(AppCommands.runCurrentQuery(_:))
