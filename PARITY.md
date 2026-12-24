@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 838 built, 96 partly, 246 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 850 built, 95 partly, 235 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -96,6 +96,10 @@ Compared so far:
   read, change, make and delete them. Functions and procedures can be deleted; two functions of one name are listed
   with what they take. Several items can be selected (⌘ and ⇧) and deleted or emptied in one window, with ⌘⌫ and ⌥⌫.
   The sections for sequences and types start hidden; what TablePlus does at first is not checked.
+- 2026-12-24, the item list: the schema popup, "New Schema...", system schemas, columns under a table, the recent
+  section, tabs kept by a double-click, and search options behind the magnifier (loose at first, as the docs say).
+  Choosing a schema also sets the search path of the connection, so a query that names a table without its schema
+  means the one in the list. Whether TablePlus does that too is not checked.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -661,13 +665,13 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-01 | List the objects of the open database in sections (exact titles and order ?) | Left sidebar > "Items" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-02 | Open the data of an item in the current tab | Click the item | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-03 | Open the selected item with the keyboard | Space | SQL; Redis ?; Mongo ? | open, built |
-| SIDE-04 | Open an item in a tab that later single clicks do not replace | Double-click the item | SQL; Redis ?; Mongo ? | open, not built: A double-click does the same as a click and no tab is kept from later clicks |
+| SIDE-04 | Open an item in a tab that later single clicks do not replace | Double-click the item | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-05 | Open an item in a new tab | Right-click > "Open in new tab" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-06 | Open the structure of an item | Right-click > "Open structure" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-07 | Open a tab that lists all items with their details in a grid | Right-click > "Item overview" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-08 | Open the diagram for the item (see Extras) | Right-click > "Show Diagram" | SQL | open, built |
 | SIDE-09 | Copy the name of the item | Right-click > "Copy name" | SQL; Redis ?; Mongo ? | open, built |
-| SIDE-10 | Copy the name of a column shown under a table | Right-click a column > "Copy name" | SQL; Redis ?; Mongo ? | open, not built: The list shows no columns under a table |
+| SIDE-10 | Copy the name of a column shown under a table | Right-click a column > "Copy name" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-11 | Pin an item so it stays at the top of the list, and unpin it | Right-click > "Pin to top" / "Unpin from top" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-12 | Export from the item list | Right-click > "Export > Export Tables..." ⇧⌘E or "Export this Table with Column Selection..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-13 | Import into the item | Right-click > "Import > From CSV...", "From JSON...", "From SQL Dump..." | SQL; Redis ?; Mongo ? | open, built |
@@ -679,18 +683,18 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-19 | Work on several selected items at once (which commands ?) | Select several items, then right-click | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-20 | Find items by name while typing | Field "Search for item..." | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-21 | Jump to the search field from anywhere in the workspace | ⇧⌘F; menu "Edit > Find > Find Items in left sidebar..." | all | open, built |
-| SIDE-22 | Choose how the search matches: loosely (default) or by containing the text (where ?) | ? | all | open, not built: The search always matches by containing the text and there is no loose matching or choice |
+| SIDE-22 | Choose how the search matches: loosely (default) or by containing the text (where ?) | ? | all | open, built |
 | SIDE-23 | Add a table with the + button | Button "+" of the Items tab | SQL | open, built |
-| SIDE-24 | Add another kind of object or a group from the arrow next to + | Arrow menu: "New Table", "New View", "New Materialized View", "New Function/Procedure", "New Schema...", "New Group..." | SQL | open, partly: The arrow menu has no New Schema... entry |
-| SIDE-25 | Choose which schema the list shows | Schema popup at the bottom of the list | PG; MySQL ?; SQLite ? | open, not built: There is no schema popup at the bottom of the list |
-| SIDE-26 | Show the columns of each table under it, with a mark on key columns | Settings button > "Settings > Show table columns"; then expand a table | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no settings button and shows no table columns |
-| SIDE-27 | Sort those columns by name or by their position in the table | Settings button > "Settings > Sort table columns > Sort A-Z" or "Sort by Ordinal Position" | SQL; Redis ?; Mongo ? | open, not built: No table columns in the list so no sort for them |
-| SIDE-28 | Show or hide the section of recently opened items | Settings button > "Settings > Show recently section" | SQL; Redis ?; Mongo ? | open, not built: There is no recently opened section |
+| SIDE-24 | Add another kind of object or a group from the arrow next to + | Arrow menu: "New Table", "New View", "New Materialized View", "New Function/Procedure", "New Schema...", "New Group..." | SQL | open, built |
+| SIDE-25 | Choose which schema the list shows | Schema popup at the bottom of the list | PG; MySQL ?; SQLite ? | open, built |
+| SIDE-26 | Show the columns of each table under it, with a mark on key columns | Settings button > "Settings > Show table columns"; then expand a table | SQL; Redis ?; Mongo ? | open, built |
+| SIDE-27 | Sort those columns by name or by their position in the table | Settings button > "Settings > Sort table columns > Sort A-Z" or "Sort by Ordinal Position" | SQL; Redis ?; Mongo ? | open, built |
+| SIDE-28 | Show or hide the section of recently opened items | Settings button > "Settings > Show recently section" | SQL; Redis ?; Mongo ? | open, built |
 | SIDE-29 | Show or hide the function section | Settings button > "Settings > Show function section" | PG, MySQL | open, built |
 | SIDE-30 | Show or hide the sequence section | Settings button > "Settings > Show sequence section" | PG | open, built |
 | SIDE-31 | Show or hide the user defined type section | Settings button > "Settings > Show user defined type section" | PG | open, built |
-| SIDE-32 | Also list system schemas | Settings button > "Settings > Load system schemas" | PG | open, not built: The sidebar has no Load system schemas setting (only a field of the connection form) |
-| SIDE-33 | Load the items of a schema only when it is opened | Settings button > "Settings > Lazy load item in schema" | PG; MySQL ?; SQLite ? | open, not built: There is no lazy load of schema items |
+| SIDE-32 | Also list system schemas | Settings button > "Settings > Load system schemas" | PG | open, built |
+| SIDE-33 | Load the items of a schema only when it is opened | Settings button > "Settings > Lazy load item in schema" | PG; MySQL ?; SQLite ? | open, built |
 
 ### Item groups
 
@@ -724,7 +728,7 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-49 | List saved queries and folders; they are files in the queries folder | Left sidebar > "Queries" | all | open, partly: Saved queries are listed but folders are not |
 | SIDE-50 | Show a hint while there is no saved query | Queries tab, empty list | all | open, built |
 | SIDE-51 | Find a saved query | Field "Search for query..." | all | open, built |
-| SIDE-52 | Search options: match case, whole word, regular expression; a wrong expression is reported (on which sidebar fields ?) | Menu "Search Options" of a search field ? | all | open, not built: The sidebar search fields have no Search Options menu |
+| SIDE-52 | Search options: match case, whole word, regular expression; a wrong expression is reported (on which sidebar fields ?) | Menu "Search Options" of a search field ? | all | open, built |
 | SIDE-53 | Create a query file | + menu > "New File..."; right-click > "New > File..." | all | open, partly: A plain + button makes a query file and there is no + menu or right-click New > File... entry |
 | SIDE-54 | Create a folder | + menu > "New Folder..."; right-click > "New > Folder..." | all | open, not built: Folders cannot be made |
 | SIDE-55 | Add an existing folder from disk, for example one shared with a team | + menu > "Add a shared Folder to Queries..."; right-click > "New > Add a shared Folder to Queries..." | all | open, not built: A shared folder cannot be added |
@@ -1094,7 +1098,7 @@ Creating, copying and removing tables and other objects.
 | OBJ-04 | Create a function or procedure by writing its CREATE statement | + arrow menu "New Function/Procedure"; right-click > "New > Function/Procedure"; ⌘S creates it | PG, MySQL | open, built |
 | OBJ-05 | Open a function or procedure to read and change its definition | Click it in the item list; edit; ⌘S | PG, MySQL | open, built |
 | OBJ-06 | Show the name of the function or procedure above its definition | Function tab, field "Name" | PG, MySQL | open, built |
-| OBJ-07 | Create a schema by name | + arrow menu "New Schema..."; small window with the schema name | PG; MySQL ?; SQLite ? | open, not built: There is no New Schema... entry or window |
+| OBJ-07 | Create a schema by name | + arrow menu "New Schema..."; small window with the schema name | PG; MySQL ?; SQLite ? | open, built |
 | OBJ-08 | Clone a table under a new name, with or without its rows (what else is copied ?) | Right-click > "Clone..."; window with "Clone name" and "Duplicate table content" | SQL | open, built |
 | OBJ-09 | Truncate one or more tables, with options (which option on which engine ?) | Right-click > "Truncate..."; ⌥⌫; window with "Cascade" and "Restart identity" | SQL | open, built |
 | OBJ-10 | Delete one or more tables, with options (which option on which engine ?) | Right-click > "Delete..."; ⌘⌫; Delete key; window with "Cascade" and "Ignore foreign key checks" | SQL | open, built |

@@ -92,6 +92,12 @@ public final class QueryLibrary {
         return needle.isEmpty ? history : history.filter { $0.sql.localizedCaseInsensitiveContains(needle) }
     }
 
+    public func history(matching search: TextSearch) -> [HistoryEntry] {
+        guard !search.text.isEmpty else { return history }
+        guard let matcher = search.matcher() else { return [] }
+        return history.filter { matcher.matches($0.sql) }
+    }
+
     private func writeHistory() {
         // History is a convenience: a disk that cannot be written does not stop a query.
         try? FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -136,6 +142,12 @@ public final class QueryLibrary {
     public func saved(matching search: String) -> [SavedQuery] {
         let needle = search.trimmingCharacters(in: .whitespaces)
         return needle.isEmpty ? saved : saved.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+    }
+
+    public func saved(matching search: TextSearch) -> [SavedQuery] {
+        guard !search.text.isEmpty else { return saved }
+        guard let matcher = search.matcher() else { return [] }
+        return saved.filter { matcher.matches($0.name) }
     }
 
     /// The file a query of this name is kept in; throws when the name cannot be a file name or is taken.

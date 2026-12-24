@@ -14,7 +14,7 @@ struct HistoryList: View {
     }()
 
     var body: some View {
-        let entries = library.history(matching: model.sidebarSearch)
+        let entries = library.history(matching: model.sidebarFilter)
         if entries.isEmpty {
             if library.history.isEmpty {
                 Placeholder(symbol: "clock", title: "No history yet", text: "Every query you run in the SQL editor is listed here.", style: style)
@@ -78,7 +78,7 @@ struct SavedQueryList: View {
     let style: AppStyle
 
     var body: some View {
-        let queries = library.saved(matching: model.sidebarSearch)
+        let queries = library.saved(matching: model.sidebarFilter)
         VStack(spacing: 4) {
             if queries.isEmpty {
                 if library.saved.isEmpty {

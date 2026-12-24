@@ -306,7 +306,7 @@ extension WorkspaceModel {
     /// "New > Sequence", "New > Type": a tab to fill in; ⌘S makes it.
     public func newObject(group: String) {
         guard let editor = objectEditor, link == .connected else { return }
-        let schema = sections.flatMap(\.items).first { $0.schema != nil }?.schema
+        let schema = currentSchema
         let model = ServerObjectModel(newIn: group, schema: schema, backend: editor, reader: definitionReader)
         let tab = newTab(.definition(title: group == "Sequences" ? "New Sequence" : "New Type"))
         objects[tab] = model

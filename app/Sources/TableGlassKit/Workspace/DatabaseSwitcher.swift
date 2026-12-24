@@ -93,6 +93,7 @@ extension WorkspaceModel {
             closeTab(tab.id, discardingChanges: true)
         }
         openedDatabase = name
+        shownSchema = nil
         await connect()
     }
 
