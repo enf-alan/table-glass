@@ -272,6 +272,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.currentGrid?.isEditable == true
         case #selector(AppCommands.duplicateRows(_:)):
             return model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
+        case #selector(AppCommands.runCurrentQuery(_:)), #selector(AppCommands.runAllQueries(_:)):
+            return model.selectedTab?.kind == .query && model.currentQuery?.isRunning == false
         case #selector(AppCommands.toggleFilterBar(_:)):
             return model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
@@ -335,6 +337,16 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc override func performTextFinderAction(_ sender: Any?) {
         guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
         model.currentGrid?.toggleFilterBar()
+    }
+
+    @objc func runCurrentQuery(_ sender: Any?) {
+        guard let query = model.currentQuery else { return }
+        Task { await query.run(.current) }
+    }
+
+    @objc func runAllQueries(_ sender: Any?) {
+        guard let query = model.currentQuery else { return }
+        Task { await query.run(.all) }
     }
 
     @objc func commitChanges(_ sender: Any?) {
@@ -412,6 +424,12 @@ final class WorkspaceWindow: NSWindow {
         if modifiers == .command, event.charactersIgnoringModifiers == "e" {
             // ⌘E: a SQL editor tab, as the toolbar's "SQL File" button.
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
+        }
+        let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.keyCode == 36 || event.keyCode == 76, keys == .command || keys == [.command, .shift] {
+            // ⌘↩ and ⇧⌘↩: the menu cannot tell the two apart (it reads Return with and without Shift as one key).
+            let action = keys.contains(.shift) ? #selector(AppCommands.runAllQueries(_:)) : #selector(AppCommands.runCurrentQuery(_:))
+            if NSApp.sendAction(action, to: nil, from: self) { return true }
         }
         return super.performKeyEquivalent(with: event)
     }

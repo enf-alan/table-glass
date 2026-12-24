@@ -118,10 +118,13 @@ public protocol WorkspaceBackend: Sendable {
     func disconnect() async
     /// Reads table rows; `nil` for engines whose screens are not tables of rows.
     var browser: TableBrowsing? { get }
+    /// Runs SQL from the editor; `nil` for engines that have no SQL.
+    var runner: QueryRunning? { get }
 }
 
 extension WorkspaceBackend {
     public var browser: TableBrowsing? { nil }
+    public var runner: QueryRunning? { nil }
 }
 
 /// Opens connections for workspace windows.
@@ -137,7 +140,10 @@ public final class WorkspaceModel {
     public var link: WorkspaceLink = .notConnected
 
     public private(set) var tabs: [WorkspaceTab] = [] {
-        didSet { if tabs.map(\.id) != oldValue.map(\.id) { pruneGrids() } }
+        didSet {
+            if tabs.map(\.id) != oldValue.map(\.id) { pruneGrids() }
+            syncQueries()
+        }
     }
     public private(set) var selectedTabID: UUID?
 
@@ -196,6 +202,32 @@ public final class WorkspaceModel {
         }
     }
 
+    // MARK: SQL editor tabs
+
+    /// The editors of the query tabs, kept while their tabs are open (also across a reconnect, so the text stays).
+    public private(set) var queries: [UUID: QueryTabModel] = [:]
+
+    /// Whether this kind of database takes SQL.
+    public var runsSQL: Bool { backend?.runner != nil }
+
+    /// One editor for every query tab; the editors of closed tabs are let go.
+    private func syncQueries() {
+        let wanted = Set(tabs.filter { $0.kind == .query }.map(\.id))
+        guard wanted != Set(queries.keys) else { return }
+        queries = queries.filter { wanted.contains($0.key) }
+        for tab in wanted where queries[tab] == nil {
+            let made = QueryTabModel(runner: backend?.runner)
+            made.onStatement = { [weak self] sql, outcome in
+                self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
+            }
+            queries[tab] = made
+        }
+    }
+
+    public var currentQuery: QueryTabModel? {
+        selectedTabID.flatMap { queries[$0] }
+    }
+
     /// Why a foreign key could not be followed; shown as an alert.
     public var followProblem: String?
 
@@ -217,11 +249,15 @@ public final class WorkspaceModel {
     private func pruneGrids() {
         let itemTabs = Set(tabs.filter { if case .item = $0.kind { true } else { false } }.map(\.id))
         grids = grids.filter { itemTabs.contains($0.key) }
+
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
     }
 
     @ObservationIgnored private let connector: WorkspaceConnector?
-    @ObservationIgnored private var backend: WorkspaceBackend?
+    @ObservationIgnored private var backend: WorkspaceBackend? {
+        // The editors run on the connection of the moment.
+        didSet { for query in queries.values { query.runner = backend?.runner } }
+    }
     /// Counts connection attempts, so that a slow old one cannot overwrite a newer one.
     @ObservationIgnored private var attempt = 0
 
