@@ -213,6 +213,9 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
             let mut tls = TlsOptions::default();
             tls.allow_invalid_certificates = Some(mode == TlsMode::Required);
             tls.ca_file_path = config.tls_ca_path.clone().map(PathBuf::from);
+            // The driver wants certificate and key in one file.
+            let cert = config.tls_cert_path.clone().or(config.tls_key_path.clone());
+            tls.cert_key_file_path = cert.map(PathBuf::from);
             Tls::Enabled(tls)
         }
     });

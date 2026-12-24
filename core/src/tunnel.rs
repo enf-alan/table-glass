@@ -40,6 +40,48 @@ impl Drop for Tunnel {
     }
 }
 
+/// The fingerprint ("SHA256:…") of the key an SSH server shows. Nothing is
+/// logged in to.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn ssh_host_key(host: String, port: u16) -> Result<String> {
+    let seen = Arc::new(Mutex::new(None));
+    let checker = KeyChecker {
+        // No key has this fingerprint, so the server is refused after it showed its own.
+        expected: Some("none".to_string()),
+        seen: Arc::clone(&seen),
+    };
+    let connecting = client::connect(
+        Arc::new(client::Config::default()),
+        (host.as_str(), port),
+        checker,
+    );
+    let timeout = std::time::Duration::from_secs(10);
+    let result = tokio::time::timeout(timeout, connecting).await;
+    if let Some(fingerprint) = seen.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        return Ok(fingerprint);
+    }
+    Err(match result {
+        Err(_) => CoreError::unreachable(format!(
+            "The SSH server at {host}:{port} did not answer within {} seconds.",
+            timeout.as_secs()
+        )),
+        Ok(Err(russh::Error::IO(e))) => CoreError::unreachable(format!(
+            "Could not reach the SSH server at {host}:{port}: {e}"
+        )),
+        Ok(Err(e)) => CoreError::ssh(format!("Could not set up SSH with {host}:{port}: {e}")),
+        Ok(Ok(_)) => CoreError::ssh(format!("{host}:{port} showed no SSH key.")),
+    })
+}
+
+/// Whether a private key file cannot be read without a passphrase.
+#[uniffi::export]
+pub fn ssh_key_needs_passphrase(path: String) -> bool {
+    matches!(
+        load_secret_key(path, None),
+        Err(russh::keys::Error::KeyIsEncrypted)
+    )
+}
+
 struct KeyChecker {
     expected: Option<String>,
     /// The fingerprint the server showed, when it was not the expected one.

@@ -40,13 +40,18 @@ public final class ConnectionFormModel: Identifiable {
     @ObservationIgnored private let store: ConnectionStore
     @ObservationIgnored private let secrets: SecretStore
     @ObservationIgnored private let tester: ConnectionTester?
+    /// The connection as the form opened, to tell what was typed here.
+    @ObservationIgnored private let original: SavedConnection
+    @ObservationIgnored private let allowed: AllowedCommands
 
     public init(
         connection: SavedConnection, isNew: Bool, group: UUID? = nil,
         store: ConnectionStore, secrets: SecretStore, tester: ConnectionTester? = nil,
-        password: String? = nil, sshPassword: String? = nil
+        password: String? = nil, sshPassword: String? = nil, allowed: AllowedCommands = .shared
     ) {
         draft = connection
+        original = connection
+        self.allowed = allowed
         self.isNew = isNew
         self.group = group
         self.store = store
@@ -146,6 +151,7 @@ public final class ConnectionFormModel: Identifiable {
             }
             try store.save(saved, in: group)
             let id = draft.id
+            allowTypedCommands()
             try secrets.setSecret(storedPassword, .password, for: id)
             let ssh = draft.driver.supportsSSH && draft.ssh.isEnabled
             try secrets.setSecret(ssh && draft.ssh.passwordMode == .keychain ? sshPassword : nil, .sshPassword, for: id)
@@ -171,6 +177,7 @@ public final class ConnectionFormModel: Identifiable {
             message = .failure("This build cannot open connections yet.")
             return
         }
+        allowTypedCommands()
         message = .testing
         do {
             let info = try await tester.test(draft, password: password, sshPassword: sshPassword)
@@ -178,6 +185,13 @@ public final class ConnectionFormModel: Identifiable {
         } catch {
             message = .failure(error.localizedDescription)
         }
+    }
+
+    /// The commands typed or changed in this form may run without a question. One that came with an
+    /// imported connection and was left as it is still gets asked about.
+    private func allowTypedCommands() {
+        if draft.bootstrapScript != original.bootstrapScript { allowed.allow(draft.bootstrapScript, for: draft.id) }
+        if draft.passwordCommand != original.passwordCommand { allowed.allow(draft.passwordCommand, for: draft.id) }
     }
 
     public func clearMessage() {

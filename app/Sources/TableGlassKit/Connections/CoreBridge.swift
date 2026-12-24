@@ -2,47 +2,194 @@ import Foundation
 import TableGlassCore
 
 /// Turns a saved connection into what the database core needs, and opens it.
-public struct CoreConnector: ConnectionTester, WorkspaceConnector {
+public final class CoreConnector: ConnectionTester, WorkspaceConnector, @unchecked Sendable {
     private let secrets: SecretStore
+    private let asking: ConnectionAsking?
+    private let knownHosts: KnownSSHHosts
+    private let allowed: AllowedCommands
+    /// Passwords of "Ask every time", kept in memory while the connection is in use, so that
+    /// a reconnect or another database of the same workspace does not ask again.
+    private let lock = NSLock()
+    private var asked: [String: String] = [:]
 
-    public init(secrets: SecretStore) {
+    public init(
+        secrets: SecretStore, asking: ConnectionAsking? = nil, knownHosts: KnownSSHHosts = .shared, allowed: AllowedCommands = .shared
+    ) {
         self.secrets = secrets
+        self.asking = asking
+        self.knownHosts = knownHosts
+        self.allowed = allowed
+    }
+
+    public func forgetAsked(_ connection: UUID) {
+        lock.withLock { asked = asked.filter { !$0.key.hasPrefix(connection.uuidString) } }
     }
 
     // MARK: Test (the connection form, with the passwords typed in the form)
 
     public func test(_ connection: SavedConnection, password: String, sshPassword: String) async throws -> String {
-        do {
-            let passphrase = (try? secrets.secret(.sshKeyPassphrase, for: connection.id)) ?? nil
-            let config = try await Self.config(
-                for: connection, password: password, sshPassword: sshPassword, sshKeyPassphrase: passphrase
-            )
-            return try await testConnection(config: config)
-        } catch let error as CoreError {
-            throw ConnectionFailure(error.text)
+        defer { forgetAsked(connection.id) }
+        return try await connecting(connection, password: password, sshPassword: sshPassword) { config in
+            try await testConnection(config: config)
         }
     }
 
     // MARK: Open (a workspace window, with the saved passwords)
 
     public func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
-        do {
-            let password = (try? secrets.secret(.password, for: connection.id)) ?? nil
-            let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
-            let passphrase = (try? secrets.secret(.sshKeyPassphrase, for: connection.id)) ?? nil
-            let config = try await Self.config(
-                for: connection, password: password ?? "", sshPassword: sshPassword ?? "", sshKeyPassphrase: passphrase
-            )
+        let password = (try? secrets.secret(.password, for: connection.id)) ?? nil
+        let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+        return try await connecting(connection, password: password ?? "", sshPassword: sshPassword ?? "") { config -> WorkspaceBackend in
             switch connection.driver {
             case .postgres, .mysql, .mariadb, .sqlite:
-                return SQLBackend(link: try await connectSql(config: config))
+                let link = try await connectSql(config: config)
+                try await Self.runBootstrapSQL(connection, on: link)
+                return SQLBackend(link: link)
             case .redis, .valkey:
                 return KeyValueBackend(link: try await connectKeyValue(config: config))
             case .mongodb:
                 return DocumentBackend(link: try await connectDocument(config: config), database: config.database)
             }
-        } catch let error as CoreError {
-            throw ConnectionFailure(error.text)
+        }
+    }
+
+    /// Everything around making a connection: the script before it, the passwords to ask for, the
+    /// SSH server's key, and one more try when the user accepts a key that changed.
+    private func connecting<T>(
+        _ connection: SavedConnection, password: String, sshPassword: String, _ connect: (ConnectionConfig) async throws -> T
+    ) async throws -> T {
+        do {
+            try await checkCommand(connection.bootstrapScript, "a script", of: connection)
+            if connection.passwordMode == .commandLine { try await checkCommand(connection.passwordCommand, "a command", of: connection) }
+            try await Self.runBootstrapScript(connection)
+            var password = password
+            if connection.passwordMode == .askEveryTime, !connection.driver.passwordModes.isEmpty, password.isEmpty {
+                password = try await ask("password", for: connection, title: "Password for \(connection.title)", message: "\(connection.driver.displayName) user: \(connection.user.isEmpty ? "(none)" : connection.user)")
+            }
+            var config = try await Self.config(for: connection, password: password, sshPassword: sshPassword, sshKeyPassphrase: nil)
+            try await finishSSH(&config, of: connection)
+            do {
+                return try await connect(config)
+            } catch let error as CoreError {
+                guard case .Ssh = error, let changed = try await acceptedNewHostKey(config, of: connection) else { throw error }
+                config.ssh?.hostKeyFingerprint = changed
+                return try await connect(config)
+            }
+        } catch {
+            // A wrong password must be asked for again, not used again.
+            forgetAsked(connection.id)
+            if let error = error as? CoreError { throw ConnectionFailure(error.text) }
+            throw error
+        }
+    }
+
+    private func ask(_ kind: String, for connection: SavedConnection, title: String, message: String) async throws -> String {
+        let key = "\(connection.id.uuidString).\(kind)"
+        if let known = lock.withLock({ asked[key] }) { return known }
+        guard let asking else { throw ConnectionFailure("This connection asks for its password every time.") }
+        guard let answer = await asking.secret(title: title, message: message, offersToKeep: false) else {
+            throw ConnectionFailure("Not connected: no password was given.", isCancelled: true)
+        }
+        lock.withLock { asked[key] = answer.text }
+        return answer.text
+    }
+
+    /// A command that came with a connection file runs only after the user has seen it.
+    private func checkCommand(_ command: String, _ what: String, of connection: SavedConnection) async throws {
+        guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !allowed.isAllowed(command, for: connection.id) else { return }
+        guard let asking, await asking.confirm(
+            title: "Run \(what) on this Mac?",
+            message: "\(connection.title) runs \(what) before it connects. It was not typed on this Mac. Run it only when you know what it does.",
+            detail: command, button: "Run"
+        ) else {
+            throw ConnectionFailure("Not connected: \(what) of this connection was not allowed to run.", isCancelled: true)
+        }
+        allowed.allow(command, for: connection.id)
+    }
+
+    /// The parts of the SSH settings that need this Mac: ~/.ssh/config, the key's passphrase, the server's known key.
+    private func finishSSH(_ config: inout ConnectionConfig, of connection: SavedConnection) async throws {
+        guard var ssh = config.ssh else { return }
+        if case .privateKey(let path, _) = ssh.auth {
+            var key = path
+            if key.isEmpty {
+                let entry = try await SSHConfigEntry.read(host: ssh.host)
+                ssh.host = entry.host.isEmpty ? ssh.host : entry.host
+                if connection.ssh.port.trimmingCharacters(in: .whitespaces).isEmpty { ssh.port = entry.port }
+                if ssh.user.isEmpty { ssh.user = entry.user }
+                guard let found = entry.keys.first(where: { FileManager.default.isReadableFile(atPath: $0) }) else {
+                    throw ConnectionFailure("No SSH key is chosen, and ~/.ssh/config names none for \(connection.ssh.host) that exists.")
+                }
+                key = found
+            }
+            var passphrase = ((try? secrets.secret(.sshKeyPassphrase, for: connection.id)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+            if passphrase == nil, sshKeyNeedsPassphrase(path: key) {
+                let slot = "\(connection.id.uuidString).passphrase"
+                if let known = lock.withLock({ asked[slot] }) {
+                    passphrase = known
+                } else {
+                    guard let asking else { throw ConnectionFailure("The SSH key \(key) needs its passphrase.") }
+                    guard let answer = await asking.secret(title: "Passphrase of the SSH key", message: "\(key) is protected with a passphrase.", offersToKeep: true) else {
+                        throw ConnectionFailure("Not connected: the SSH key needs its passphrase.", isCancelled: true)
+                    }
+                    passphrase = answer.text
+                    lock.withLock { asked[slot] = answer.text }
+                    if answer.keep { try secrets.setSecret(answer.text, .sshKeyPassphrase, for: connection.id) }
+                }
+            }
+            ssh.auth = .privateKey(path: key, passphrase: passphrase)
+        } else if connection.ssh.passwordMode == .askEveryTime, case .password(let typed) = ssh.auth, typed.isEmpty {
+            ssh.auth = .password(password: try await ask("ssh", for: connection, title: "SSH password for \(connection.title)", message: "\(ssh.user) at \(ssh.host)"))
+        }
+        if let known = knownHosts.fingerprint(host: ssh.host, port: ssh.port) {
+            ssh.hostKeyFingerprint = known
+        } else {
+            let shown = try await sshHostKey(host: ssh.host, port: ssh.port)
+            knownHosts.remember(shown, host: ssh.host, port: ssh.port)
+            ssh.hostKeyFingerprint = shown
+        }
+        config.ssh = ssh
+    }
+
+    /// After a failed SSH connection: the server's new key, when it has changed and the user accepts it.
+    private func acceptedNewHostKey(_ config: ConnectionConfig, of connection: SavedConnection) async throws -> String? {
+        guard let ssh = config.ssh, let known = ssh.hostKeyFingerprint, let asking else { return nil }
+        let shown = try await sshHostKey(host: ssh.host, port: ssh.port)
+        guard shown != known else { return nil }
+        guard await asking.confirm(
+            title: "The key of the SSH server has changed",
+            message: "\(ssh.host) shows another key than before. The server may have been set up again, or someone may be listening in between. Go on only when you know why it changed.",
+            detail: "Before: \(known)\nNow:    \(shown)", button: "Accept New Key"
+        ) else {
+            throw ConnectionFailure("Not connected: the SSH server at \(ssh.host) shows another key than before.", isCancelled: true)
+        }
+        knownHosts.remember(shown, host: ssh.host, port: ssh.port)
+        return shown
+    }
+
+    // MARK: Bootstrap commands
+
+    static func runBootstrapScript(_ connection: SavedConnection) async throws {
+        let script = connection.bootstrapScript
+        guard connection.driver.supportsBootstrap, !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            let result = try await LocalCommand.run("/bin/bash", ["-c", script], timeout: 60)
+            guard result.status == 0 else {
+                throw ConnectionFailure("it ended with status \(result.status). \(result.errors.prefix(300))")
+            }
+        } catch {
+            throw ConnectionFailure("Not connected. The bash script of this connection failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// The statements may set a role or a limit that the user counts on, so a failure closes the connection.
+    private static func runBootstrapSQL(_ connection: SavedConnection, on link: SqlConnection) async throws {
+        let sql = connection.bootstrapSQL
+        guard !sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let run = await link.runQuery(sql: sql, maxRows: 1)
+        if let failure = run.failure {
+            await link.disconnect()
+            throw ConnectionFailure("Not connected. A bootstrap SQL statement of this connection failed: \(failure.message)")
         }
     }
 
@@ -52,7 +199,11 @@ public struct CoreConnector: ConnectionTester, WorkspaceConnector {
     public func password(for connection: SavedConnection) async throws -> String {
         switch connection.passwordMode {
         case .noPassword: return ""
-        case .commandLine: return try await Self.runPasswordCommand(connection.passwordCommand)
+        case .commandLine:
+            try await checkCommand(connection.passwordCommand, "a command", of: connection)
+            return try await Self.runPasswordCommand(connection.passwordCommand)
+        case .askEveryTime where !connection.driver.passwordModes.isEmpty:
+            return try await ask("password", for: connection, title: "Password for \(connection.title)", message: "\(connection.driver.displayName) user: \(connection.user)")
         case .keychain, .askEveryTime: return try secrets.secret(.password, for: connection.id) ?? ""
         }
     }
@@ -93,6 +244,8 @@ public struct CoreConnector: ConnectionTester, WorkspaceConnector {
         if connection.driver == .mongodb, !connection.url.trimmingCharacters(in: .whitespaces).isEmpty {
             // MongoDB connections are kept as a URL, with the password stored apart.
             config = try parseConnectionUrl(url: ConnectionURL.insertPassword(password, into: connection.url))
+            // "NO SSL" leaves it to the URL, so that the popup never takes away encryption the URL asks for.
+            if connection.effectiveSSLMode != "NO SSL" { config.tls = tls(connection.effectiveSSLMode) }
         } else {
             config = defaultConnectionConfig(engine: engine(connection.driver))
             config.user = connection.user
@@ -104,24 +257,40 @@ public struct CoreConnector: ConnectionTester, WorkspaceConnector {
                 config.createFile = true
             } else if connection.usesSocket {
                 config.socketPath = expand(connection.host)
+            } else if connection.driver == .postgres, connection.host.trimmingCharacters(in: .whitespaces).hasPrefix("/") {
+                // "Host/Socket": a path is the folder of the server's socket, as in psql.
+                config.socketPath = expand(connection.host)
+                config.port = connection.effectivePort.flatMap(UInt16.init(exactly:))
             } else {
                 config.host = connection.host.trimmingCharacters(in: .whitespaces)
                 guard let port = connection.effectivePort.flatMap(UInt16.init(exactly:)) else {
                     throw ConnectionFailure("Port must be a number from 1 to 65535.")
                 }
                 config.port = port
+                if connection.usesSentinel {
+                    config.sentinel = true
+                    // A Sentinel has a usual port of its own.
+                    if connection.port.trimmingCharacters(in: .whitespaces).isEmpty { config.port = nil }
+                }
             }
             config.tls = tls(connection.effectiveSSLMode)
-            let ca = connection.sslCAPath.trimmingCharacters(in: .whitespaces)
-            config.tlsCaPath = ca.isEmpty ? nil : expand(ca)
         }
+        func file(_ path: String) -> String? { path.trimmingCharacters(in: .whitespaces).isEmpty ? nil : expand(path) }
+        config.tlsCaPath = file(connection.sslCAPath) ?? config.tlsCaPath
+        config.tlsCertPath = file(connection.sslCertPath) ?? config.tlsCertPath
+        config.tlsKeyPath = file(connection.sslKeyPath) ?? config.tlsKeyPath
+        config.tlsDirect = connection.driver == .postgres && connection.sslNegotiation == "DIRECT"
+        config.disableChannelBinding = connection.options.contains(SavedConnection.Option.disableChannelBinding)
+        config.systemSchemas = connection.options.contains(SavedConnection.Option.loadSystemSchemas)
+        config.cleartextPassword = connection.options.contains(SavedConnection.Option.cleartextPlugin)
+        config.localInfile = connection.options.contains(SavedConnection.Option.loadDataLocalInfile)
 
         if connection.driver.supportsSSH, connection.ssh.isEnabled {
             guard let port = UInt16(exactly: connection.ssh.effectivePort) else {
                 throw ConnectionFailure("SSH port must be a number from 1 to 65535.")
             }
             let auth: SshAuth = connection.ssh.usesKey
-                ? .privateKey(path: expand(connection.ssh.keyPath), passphrase: sshKeyPassphrase.flatMap { $0.isEmpty ? nil : $0 })
+                ? .privateKey(path: file(connection.ssh.keyPath) ?? "", passphrase: sshKeyPassphrase.flatMap { $0.isEmpty ? nil : $0 })
                 : .password(password: sshPassword)
             config.ssh = SshTunnel(
                 host: connection.ssh.host.trimmingCharacters(in: .whitespaces), port: port,
@@ -188,9 +357,12 @@ public struct CoreConnector: ConnectionTester, WorkspaceConnector {
 /// A failure to connect, with a message ready to show.
 public struct ConnectionFailure: LocalizedError, Equatable {
     public let message: String
+    /// The user pressed Cancel at a question: nothing to tell them about.
+    public let isCancelled: Bool
 
-    public init(_ message: String) {
+    public init(_ message: String, isCancelled: Bool = false) {
         self.message = message
+        self.isCancelled = isCancelled
     }
 
     public var errorDescription: String? { message }

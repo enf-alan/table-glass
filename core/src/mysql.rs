@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::prelude::Queryable;
-use mysql_async::{Column, Conn, Opts, OptsBuilder, Params, SslOpts, Value as MyValue};
+use mysql_async::{
+    ClientIdentity, Column, Conn, Opts, OptsBuilder, Params, SslOpts, Value as MyValue,
+};
 use tokio::sync::Mutex;
 
 use crate::config::{ConnectionConfig, TlsMode};
@@ -22,6 +24,7 @@ use crate::types::{
 };
 
 pub(crate) struct MysqlDriver {
+    local_infile: bool,
     conn: Mutex<Option<Conn>>,
     /// To open a second connection that kills the running query.
     opts: Opts,
@@ -90,7 +93,45 @@ fn connect_error(e: mysql_async::Error, config: &ConnectionConfig) -> CoreError 
     }
 }
 
-fn build_opts(config: &ConnectionConfig, tls: bool) -> Opts {
+/// The file a LOAD DATA LOCAL INFILE statement names.
+fn local_file(sql: &str) -> Option<String> {
+    let mut words = sql.trim_start();
+    for word in ["LOAD", "DATA"] {
+        words = strip_word(words, word)?;
+    }
+    for word in ["LOW_PRIORITY", "CONCURRENT"] {
+        words = strip_word(words, word).unwrap_or(words);
+    }
+    words = strip_word(words, "LOCAL")?;
+    words = strip_word(words, "INFILE")?;
+    let quote = words.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let mut path = String::new();
+    let mut chars = words[1..].chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            path.push(chars.next()?);
+        } else if c == quote {
+            if chars.peek() == Some(&quote) {
+                chars.next();
+                path.push(quote);
+            } else {
+                return Some(path);
+            }
+        } else {
+            path.push(c);
+        }
+    }
+    None
+}
+
+fn strip_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let head = text.get(..word.len())?;
+    let rest = &text[word.len()..];
+    (head.eq_ignore_ascii_case(word) && rest.starts_with(char::is_whitespace))
+        .then(|| rest.trim_start())
+}
+
+fn build_opts(config: &ConnectionConfig, tls: bool) -> Result<Opts> {
     let mut builder = OptsBuilder::default()
         .user(Some(config.user.clone()))
         .pass(config.password.clone())
@@ -98,7 +139,8 @@ fn build_opts(config: &ConnectionConfig, tls: bool) -> Opts {
         .prefer_socket(false)
         // Report rows matched, not rows changed, so saving a cell with the
         // value it already has still counts as one row.
-        .client_found_rows(true);
+        .client_found_rows(true)
+        .enable_cleartext_plugin(config.cleartext_password);
     builder = match &config.socket_path {
         Some(socket) => builder.socket(Some(socket.clone())),
         None => builder
@@ -115,9 +157,14 @@ fn build_opts(config: &ConnectionConfig, tls: bool) -> Opts {
         if let Some(path) = &config.tls_ca_path {
             ssl = ssl.with_root_certs(vec![PathBuf::from(path).into()]);
         }
+        if let Some(archive) = crate::tls::client_archive(config)? {
+            ssl = ssl.with_client_identity(Some(
+                ClientIdentity::new(archive.der.into()).with_password(archive.password),
+            ));
+        }
         builder = builder.ssl_opts(ssl);
     }
-    builder.into()
+    Ok(builder.into())
 }
 
 async fn open(config: &ConnectionConfig, opts: Opts) -> Result<Conn> {
@@ -356,11 +403,11 @@ fn non_empty(value: &MyValue) -> Option<String> {
 impl MysqlDriver {
     pub async fn connect(config: &ConnectionConfig) -> Result<Self> {
         let want_tls = config.tls != TlsMode::Disabled && config.socket_path.is_none();
-        let mut opts = build_opts(config, want_tls);
+        let mut opts = build_opts(config, want_tls)?;
         let mut conn = match open(config, opts.clone()).await {
             // "Preferred": the server has no TLS, so go on without it.
             Err(CoreError::Tls { .. }) if config.tls == TlsMode::Preferred => {
-                opts = build_opts(config, false);
+                opts = build_opts(config, false)?;
                 open(config, opts.clone()).await?
             }
             other => other?,
@@ -376,6 +423,7 @@ impl MysqlDriver {
             opts,
             cancel_requested: AtomicBool::new(false),
             is_mariadb,
+            local_infile: config.local_infile,
         })
     }
 
@@ -427,6 +475,23 @@ impl MysqlDriver {
         let conn = guard
             .as_mut()
             .ok_or_else(|| CoreError::database("The connection is closed."))?;
+        if let Some(path) = local_file(sql) {
+            if !self.local_infile {
+                return Err(CoreError::not_supported(
+                    "LOAD DATA LOCAL INFILE is off for this connection. Turn it on under Other options of the connection.",
+                ));
+            }
+            let data = tokio::fs::read(&path)
+                .await
+                .map_err(|e| CoreError::invalid(format!("Could not read {path}: {e}")))?;
+            // The server names the file it wants, and a dishonest one could name
+            // any. It gets the file of the statement whatever it asks for.
+            conn.set_infile_handler(async move {
+                Ok(futures_util::StreamExt::boxed(futures_util::stream::once(
+                    async move { Ok(bytes::Bytes::from(data)) },
+                )))
+            });
+        }
         let mut result = conn.query_iter(sql).await.map_err(map_err)?;
         while let Some(columns) = result.columns() {
             let affected = result.affected_rows();
@@ -820,5 +885,28 @@ mod tests {
         assert_eq!(fraction(120000, 2), ".12");
         assert_eq!(fraction(500000, 0), ".500000");
         assert_eq!(fraction(0, 3), ".000");
+    }
+}
+
+#[cfg(test)]
+mod local_file_tests {
+    use super::local_file;
+
+    #[test]
+    fn finds_the_file_of_the_statement() {
+        assert_eq!(
+            local_file("LOAD DATA LOCAL INFILE '/tmp/a b.csv' INTO TABLE t").as_deref(),
+            Some("/tmp/a b.csv")
+        );
+        assert_eq!(
+            local_file(" load data concurrent local infile \"/tmp/o''k\" into table t").as_deref(),
+            Some("/tmp/o''k")
+        );
+        assert_eq!(
+            local_file("load data local infile '/tmp/o''k' into table t").as_deref(),
+            Some("/tmp/o'k")
+        );
+        assert_eq!(local_file("LOAD DATA INFILE '/tmp/x' INTO TABLE t"), None);
+        assert_eq!(local_file("SELECT 'LOAD DATA LOCAL INFILE'"), None);
     }
 }

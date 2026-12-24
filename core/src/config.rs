@@ -63,6 +63,24 @@ pub struct ConnectionConfig {
     pub tls: TlsMode,
     /// A PEM file with the certificate authority to trust, for the verify modes.
     pub tls_ca_path: Option<String>,
+    /// PEM files with the client's own certificate and private key, for servers
+    /// that ask who is connecting. The key may be in the certificate file.
+    pub tls_cert_path: Option<String>,
+    pub tls_key_path: Option<String>,
+    /// PostgreSQL only: start with TLS at once ("sslnegotiation=direct").
+    pub tls_direct: bool,
+    /// PostgreSQL only: log in without channel binding.
+    pub disable_channel_binding: bool,
+    /// PostgreSQL only: list the system schemas too.
+    pub system_schemas: bool,
+    /// MySQL only: allow the server to ask for the password in clear text.
+    pub cleartext_password: bool,
+    /// MySQL only: allow LOAD DATA LOCAL INFILE. Only the file that the
+    /// statement itself names is ever sent.
+    pub local_infile: bool,
+    /// Redis only: `host` holds Sentinel addresses ("a:26379,b:26379"); they are
+    /// asked for the master, and that is what is connected to.
+    pub sentinel: bool,
     /// A Unix socket to use in place of host and port.
     pub socket_path: Option<String>,
     /// The database file (SQLite only).
@@ -95,6 +113,14 @@ impl ConnectionConfig {
                 TlsMode::Preferred
             },
             tls_ca_path: None,
+            tls_cert_path: None,
+            tls_key_path: None,
+            tls_direct: false,
+            disable_channel_binding: false,
+            system_schemas: false,
+            cleartext_password: false,
+            local_infile: false,
+            sentinel: false,
             socket_path: None,
             file_path: None,
             create_file: false,
@@ -163,6 +189,11 @@ impl ConnectionConfig {
             }
             if ssh.user.trim().is_empty() {
                 return Err(CoreError::invalid("Enter the SSH user."));
+            }
+            if self.sentinel {
+                return Err(CoreError::invalid(
+                    "Redis Sentinel cannot be combined with an SSH tunnel: the Sentinel names an address that only its own network knows.",
+                ));
             }
         }
         Ok(())
@@ -274,6 +305,9 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
                 }
             }
             "sslrootcert" | "ssl-ca" | "tlscafile" => config.tls_ca_path = Some(value),
+            "sslcert" | "ssl-cert" | "tlscertificatekeyfile" => config.tls_cert_path = Some(value),
+            "sslkey" | "ssl-key" => config.tls_key_path = Some(value),
+            "sslnegotiation" => config.tls_direct = value.eq_ignore_ascii_case("direct"),
             "authsource" => config.auth_database = Some(value),
             "socket" | "unix_socket" => config.socket_path = Some(value),
             "host" if value.starts_with('/') => config.socket_path = Some(value),
