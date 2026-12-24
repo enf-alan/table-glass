@@ -230,7 +230,16 @@ impl PostgresDriver {
 
     /// The column types of a statement, without running it.
     async fn describe(&self, sql: &str) -> Option<Vec<Type>> {
-        let statement = self.client.prepare(sql).await.ok()?;
+        // A cancel that was sent while nothing ran can reach the server late and stop this
+        // question instead; asked once more, it is answered. Without the types every value
+        // would be shown as text.
+        let statement = match self.client.prepare(sql).await {
+            Ok(statement) => statement,
+            Err(e) if e.code() == Some(&SqlState::QUERY_CANCELED) => {
+                self.client.prepare(sql).await.ok()?
+            }
+            Err(_) => return None,
+        };
         Some(
             statement
                 .columns()
