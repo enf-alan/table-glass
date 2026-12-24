@@ -99,9 +99,14 @@ struct FilterBarView: View {
                         .textSelection(.enabled)
                         .uiID("filter.problem", text: problem)
                 } else {
-                    Text("Return applies a line · ⌘Return applies all checked lines, with ⇧ joined by OR · Esc closes the bar")
-                        .font(.caption)
-                        .foregroundStyle(style.secondary)
+                    // Without room for it the hint is left out.
+                    ViewThatFits(in: .horizontal) {
+                        Text("Return applies a line · ⌘Return applies all checked lines, with ⇧ joined by OR · Esc closes the bar")
+                            .font(.caption)
+                            .foregroundStyle(style.secondary)
+                            .lineLimit(1)
+                        Color.clear.frame(width: 0, height: 1)
+                    }
                 }
                 Spacer()
                 Button("Clear") { Task { await model.clearFilters() } }
@@ -163,7 +168,7 @@ struct FilterBarView: View {
                 Text("Raw SQL").tag(Self.rawSQL)
             }
             .labelsHidden()
-            .frame(width: 150)
+            .frame(minWidth: 70, idealWidth: 150, maxWidth: 150)
             .uiID("filter.column.\(number)")
             if value.column != nil {
                 Picker("Operator", selection: line.op) {
@@ -172,7 +177,7 @@ struct FilterBarView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 130)
+                .frame(minWidth: 60, idealWidth: 130, maxWidth: 130)
                 .uiID("filter.operator.\(number)")
             }
             fields(line, number: number)

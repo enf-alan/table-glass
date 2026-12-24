@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1011 built, 57 partly, 113 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1024 built, 55 partly, 102 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -123,6 +123,9 @@ Compared so far:
   collections and databases are made, renamed, copied, emptied and dropped as tables are. Chosen here: the type of a field
   that exists is shown and not changed; a new database gets an empty collection "default", because MongoDB keeps no empty
   database; `use` ends the run it is in. How TablePlus words these screens is still to be compared.
+- 2026-12-24, split panes: ⇧⌘D shows a second pane with its own tab bar; ⌥⌘] and ⌥⌘[ or a click move between them.
+  Chosen here: at most two panes; a pane closes with its last tab or with its × button, which moves its tabs to the other
+  pane, so nothing is lost. How TablePlus closes a pane, and whether it allows more than two, is still to be compared.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -290,8 +293,8 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-87 | Close the current tab | Menu "Navigate > Close Tab" ⌘W | all | open, built |
 | MENU-88 | Switch the current table tab to its data | Menu "Navigate > Show Table Data" ⌃⌘[ | SQL; Redis ?; Mongo ? | open, built |
 | MENU-89 | Switch the current table tab to its structure | Menu "Navigate > Show Table Structure" ⌃⌘] | SQL; Redis ?; Mongo ? | open, built |
-| MENU-90 | Move focus to the next split pane | Menu "Navigate > Select Next Pane" ⌥⌘] | all | open, not built: The item is in the menu but nothing implements selectNextPane |
-| MENU-91 | Move focus to the previous split pane | Menu "Navigate > Select Previous Pane" ⌥⌘[ | all | open, not built: The item is in the menu but nothing implements selectPreviousPane |
+| MENU-90 | Move focus to the next split pane | Menu "Navigate > Select Next Pane" ⌥⌘] | all | open, built |
+| MENU-91 | Move focus to the previous split pane | Menu "Navigate > Select Previous Pane" ⌥⌘[ | all | open, built |
 | MENU-92 | Go back to the item shown before in this tab | Menu "Navigate > Go Back" ⌃⌘← | all | open, built |
 | MENU-93 | Go forward again | Menu "Navigate > Go Forward" ⌃⌘→ | all | open, built |
 | MENU-94 | Select the next tab | Menu "Navigate > Select Next Tab" ⌘] | all | open, built |
@@ -299,7 +302,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-96 | Select tab number 1 to 9 | Menu "Navigate > Select Tab at Index > Tab 1" to "Tab 9", ⌘1 to ⌘9 | all | open, built |
 | MENU-97 | Go to the next open workspace | Menu "Navigate > Select Next Workspace" ⇧⌘] (the menu writes it ⇧⌘}) | all | open, built |
 | MENU-98 | Go to the previous open workspace | Menu "Navigate > Select Previous Workspace" ⇧⌘[ (the menu writes it ⇧⌘{) | all | open, built |
-| MENU-99 | Split the content area and show a second pane on the right | Menu "Navigate > Split Pane Right" ⇧⌘D | all | open, not built: The item is in the menu but nothing implements splitPaneRight |
+| MENU-99 | Split the content area and show a second pane on the right | Menu "Navigate > Split Pane Right" ⇧⌘D | all | open, built |
 
 ### Window and Help menus
 
@@ -586,13 +589,13 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-39 | Go to the next or previous tab | ⌘] and ⌘[ | all | open, built |
 | WORK-40 | Go straight to tab 1 to 9 | ⌘1 to ⌘9 | all | open, built |
 | WORK-41 | Open an item in the current tab when that tab has no pending change; the item takes the place of what was shown | Open an item from the left sidebar | all | open, built |
-| WORK-42 | When the current tab has pending changes or is a SQL editor, leave it alone: use an empty tab or an unchanged table, view or function tab, and make a new tab only when there is none | Open an item from the left sidebar | all | open, partly: With a pending or editor tab in front it uses an empty tab or a new tab and never an unchanged table or view tab |
-| WORK-43 | Open an item and keep its tab | Double-click the item | all | open, not built: A double-click on an item does nothing more than a click and there are no kept tabs |
+| WORK-42 | When the current tab has pending changes or is a SQL editor, leave it alone: use an empty tab or an unchanged table, view or function tab, and make a new tab only when there is none | Open an item from the left sidebar | all | open, built |
+| WORK-43 | Open an item and keep its tab | Double-click the item | all | open, built |
 | WORK-44 | Always open an item in a new tab | Right-click the item > "Open in new tab" | all | open, built |
 | WORK-45 | Ask before closing a tab or window that has pending changes, with a hint that ⌘S commits | Close a tab with uncommitted changes | all | open, built |
-| WORK-46 | Split the content area into two panes side by side | ⇧⌘D; menu "Navigate > Split Pane Right" | all | open, not built: Nothing answers splitPaneRight |
-| WORK-47 | Move focus between panes | ⌥⌘] and ⌥⌘[ | all | open, not built: Nothing answers selectNextPane and selectPreviousPane |
-| WORK-48 | Close a split pane again ? | ? | all | open, not built: There are no split panes |
+| WORK-46 | Split the content area into two panes side by side | ⇧⌘D; menu "Navigate > Split Pane Right" | all | open, built |
+| WORK-47 | Move focus between panes | ⌥⌘] and ⌥⌘[ | all | open, built |
+| WORK-48 | Close a split pane again ? | ? | all | open, built |
 | WORK-49 | Step back and forward through the items shown in a tab | ⌃⌘← and ⌃⌘→; menu "Navigate > Go Back" and "Go Forward" | all | open, built |
 | WORK-50 | Go to the next or previous open workspace | ⇧⌘] and ⇧⌘[ | all | open, built |
 | WORK-51 | Full screen | ⌃⌘F; menu "View > Enter Full Screen"; green window button | all | open, built |
@@ -1612,7 +1615,7 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 | THEME-39 | Application colours: Valid input background, Invalid input background, Success notification, Warning notification, Error notification, Command log text, Query message text, Search result count | Fonts & Themes, colour lists | all | open, built |
 | THEME-40 | Application colour: Plugin update text | Fonts & Themes, colour lists | all | left out (plugin system) |
 | THEME-41 | Application colours: Status border, Default status background, Error status background, Disconnected background, Reconnecting background | Fonts & Themes, colour lists | all | open, built |
-| THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open, partly: "Selected text (bar inactive)" can be set but has no effect until there are split panes |
+| THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open, built |
 | THEME-43 | The five preset status colours: Connection color 1 to 5 | Fonts & Themes, colour lists | all | open, built |
 | THEME-44 | Chart colours 1 to 5 (see Extras) | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
 | THEME-45 | Map colours: Geometry outline, Polygon fill 1 to 3 | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
@@ -1825,8 +1828,8 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-56 | Close tab | ⌘W | Workspace | menu nib, docs | open, built |
 | KEY-57 | Show table data | ⌃⌘[ | Table tab | menu nib, nib (tooltip) | open, built |
 | KEY-58 | Show table structure | ⌃⌘] | Table tab | menu nib, nib (tooltip) | open, built |
-| KEY-59 | Select next pane | ⌥⌘] | Workspace | menu nib | open, not built: Nothing implements selectNextPane |
-| KEY-60 | Select previous pane | ⌥⌘[ | Workspace | menu nib | open, not built: Nothing implements selectPreviousPane |
+| KEY-59 | Select next pane | ⌥⌘] | Workspace | menu nib | open, built |
+| KEY-60 | Select previous pane | ⌥⌘[ | Workspace | menu nib | open, built |
 | KEY-61 | Go back | ⌃⌘← | Workspace | menu nib | open, built |
 | KEY-62 | Go forward | ⌃⌘→ | Workspace | menu nib | open, built |
 | KEY-63 | Select next tab | ⌘] | Workspace | menu nib, docs | open, built |
@@ -1834,7 +1837,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-65 | Select tab 1 to 9 | ⌘1 to ⌘9 | Workspace | menu nib | open, built |
 | KEY-66 | Select next workspace | ⇧⌘] | Workspace | menu nib | open, built |
 | KEY-67 | Select previous workspace | ⇧⌘[ | Workspace | menu nib | open, built |
-| KEY-68 | Split pane right | ⇧⌘D | Workspace | menu nib | open, not built: Nothing implements splitPaneRight |
+| KEY-68 | Split pane right | ⇧⌘D | Workspace | menu nib | open, built |
 | KEY-69 | Open the SQL editor | ⌘E | Workspace | nib (toolbar tooltip), docs | open, built |
 | KEY-70 | Show all workspaces | ⇧⌘\ (backslash) | Workspace | nib (toolbar tooltip), docs | open, not built: No Show all workspaces command or Shift-Cmd-backslash key |
 
@@ -1842,7 +1845,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 
 | ID | Action | Default shortcut | Where it works | Confirmed by | Status |
 | --- | --- | --- | --- | --- | --- |
-| KEY-71 | Open the selected item | Space | Item list | docs | open, not built: No Space key handler in the item list (an item opens when it is selected) |
+| KEY-71 | Open the selected item | Space | Item list | docs | open, built |
 | KEY-72 | Delete the selected items | ⌘⌫ or Delete | Item list | nib (context menu) for ⌘⌫; docs for Delete | open, built |
 | KEY-73 | Truncate the selected tables | ⌥⌫ | Item list | nib (context menu) | open, built |
 

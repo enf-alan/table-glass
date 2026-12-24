@@ -32,12 +32,21 @@ struct TableModePicker: View {
             }
             if grid.viewDefinition != nil { Text("DDL").tag(3) }
         }
-        .pickerStyle(.segmented)
+        .modifier(ModeStyle())
         .labelsHidden()
         .fixedSize()
         .disabled(grid.structure == nil && grid.documentView == nil)
         .uiID("grid.mode", text: grid.shownRows.rawValue)
         .help("Show the rows (⌃⌘[), the structure (⌃⌘]) or the indexes of the table")
+    }
+}
+
+/// Segments, or a menu where the pane is narrow.
+private struct ModeStyle: ViewModifier {
+    @Environment(\.isNarrow) private var isNarrow
+
+    func body(content: Content) -> some View {
+        if isNarrow { content.pickerStyle(.menu) } else { content.pickerStyle(.segmented) }
     }
 }
 
@@ -87,7 +96,7 @@ struct StructureView: View {
                 .foregroundStyle(style.secondary)
             TextField("\(model.tableWord.capitalized) name", text: $model.tableName)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
+                .frame(minWidth: 70, idealWidth: 220, maxWidth: 220)
                 .disabled(!model.isEditable)
                 .uiID("structure.tableName")
             if model.section == .columns, !model.columnsAreFields {
@@ -105,7 +114,7 @@ struct StructureView: View {
             Spacer()
             TextField(model.section == .columns ? "Search for \(model.columnWord)..." : "Search for index...", text: $model.search)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
+                .frame(minWidth: 70, idealWidth: 200, maxWidth: 200)
                 .focused($searching)
                 .onChange(of: model.searchRequest) { searching = true }
                 .uiID("structure.search")
@@ -140,6 +149,9 @@ struct StructureView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ZStack(alignment: .bottom) {
+                GeometryReader { room in
+                // A narrow pane scrolls sideways; the columns keep their widths.
+                ScrollView(.horizontal, showsIndicators: room.size.width < neededWidth) {
                 VStack(spacing: 0) {
                     header
                     Divider()
@@ -161,6 +173,9 @@ struct StructureView: View {
                     }
                     .overlay(alignment: .top) { emptyNote }
                 }
+                .frame(width: max(room.size.width, neededWidth), height: room.size.height)
+                }
+                }
                 if let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
@@ -175,6 +190,16 @@ struct StructureView: View {
                         .uiID("structure.problem", text: problem)
                 }
             }
+        }
+    }
+
+    private var neededWidth: CGFloat {
+        switch model.section {
+        case .columns:
+            Width.number + Width.name + Width.type + Width.nullable + Width.value
+                + (model.columnsAreFields ? 140 : Width.foreign + (model.isNew || model.hasAutoIncrement ? Width.key : 0))
+                + (model.hasColumnComments ? 120 : 0) + 20
+        case .indexes: Width.number + Width.name + 60 + 120 + Width.nullable + 160
         }
     }
 
@@ -241,6 +266,15 @@ struct StructureView: View {
     }
 
     private var bottomBar: some View {
+        ViewThatFits(in: .horizontal) {
+            bar
+            bar.environment(\.isNarrow, true)
+            ScrollView(.horizontal, showsIndicators: false) { bar.environment(\.isNarrow, true) }
+        }
+        .frame(height: 30)
+    }
+
+    private var bar: some View {
         HStack(spacing: 10) {
             if let grid {
                 TableModePicker(grid: grid)
@@ -296,6 +330,8 @@ struct StructureView: View {
                     .font(.callout)
                     .foregroundStyle(style.secondary)
                     .lineLimit(1)
+                    .frame(idealWidth: 160, alignment: .leading)
+                    .help(reason)
                     .uiID("structure.readOnly", text: reason)
             }
             let count = model.section == .columns

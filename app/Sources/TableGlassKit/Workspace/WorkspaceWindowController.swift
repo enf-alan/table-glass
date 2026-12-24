@@ -320,7 +320,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.followSystemTheme(_:)):
             item.state = model.connection.look.mode == nil && appearanceStore.mode == .auto ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
-            return model.tabs.indices.contains(item.tag - 1)
+            return model.activeTabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.exportTables(_:)):
             return !model.exportableItems.isEmpty
         case #selector(AppCommands.copySelectedCells(_:)):
@@ -357,7 +357,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     private func isAvailable(_ action: Selector) -> Bool {
         switch action {
         case #selector(AppCommands.selectNextTab(_:)), #selector(AppCommands.selectPreviousTab(_:)):
-            return model.tabs.count > 1
+            return model.activeTabs.count > 1
+        case #selector(AppCommands.selectNextPane(_:)), #selector(AppCommands.selectPreviousPane(_:)):
+            return model.isSplit
+        case #selector(AppCommands.splitPaneRight(_:)):
+            return !model.isSplit
         case #selector(AppCommands.openDatabase(_:)):
             return model.switchesDatabases
         case #selector(AppCommands.showProcessList(_:)):
@@ -433,7 +437,18 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func findItemsInSidebar(_ sender: Any?) { model.focusSidebarSearch() }
 
     @objc func newTab(_ sender: Any?) { model.newTab(model.settings?.newTabOpens == .empty ? .empty : .query) }
-    @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
+    @objc func newQueryTab(_ sender: Any?) {
+        model.newTab(.query)
+        // What is typed next goes into the new editor, wherever the keyboard was. The editor is there once the window has drawn it.
+        let tab = model.selectedTabID
+        Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard let self, let window, model.selectedTabID == tab else { return }
+                if PaneFocus.focus(pane: model.activePane, in: window, editorOnly: true) { return }
+            }
+        }
+    }
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
     @objc func showDiagram(_ sender: Any?) { model.openDiagram() }
@@ -522,6 +537,16 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         }
         model.openAnything(commands: commands)
     }
+    @objc func splitPaneRight(_ sender: Any?) { model.splitPaneRight() }
+    @objc func selectNextPane(_ sender: Any?) { selectOtherPane() }
+    @objc func selectPreviousPane(_ sender: Any?) { selectOtherPane() }
+
+    private func selectOtherPane() {
+        guard let window, model.isSplit else { return }
+        model.selectOtherPane()
+        PaneFocus.focus(pane: model.activePane, in: window)
+    }
+
     @objc func selectNextTab(_ sender: Any?) { model.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { model.selectPreviousTab() }
 
@@ -848,10 +873,32 @@ final class WorkspaceWindow: NSWindow {
             controller.model.askSelected(.truncate)
             return
         }
+        guard let model = (windowController as? WorkspaceWindowController)?.model else { return super.sendEvent(event) }
+        if event.type == .keyDown, opensFromItemList(event) { return }
+        guard model.isSplit else { return super.sendEvent(event) }
+        // With two panes, a click in one makes it the active one, before the click does its own work.
+        let clicks = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+        if clicks, let pane = PaneFocus.pane(at: event.locationInWindow, in: self) { model.activate(pane: pane) }
         super.sendEvent(event)
+        guard clicks || event.type == .keyDown, model.isSplit, let keyboard = PaneFocus.paneOfKeyboard(in: self), keyboard != model.activePane else { return }
+        if clicks {
+            // The click was on something that takes no keys: they may not go on to the other pane.
+            PaneFocus.focus(pane: model.activePane, in: self)
+        } else {
+            model.activate(pane: keyboard)
+        }
+    }
+
+    /// Space in the item list opens the selected item, to stay. Elsewhere it is the menu's key for the right sidebar.
+    private func opensFromItemList(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49, event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+              let controller = windowController as? WorkspaceWindowController, controller.isInItemList
+        else { return false }
+        return controller.model.openSelectedItems()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if opensFromItemList(event) { return true }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers == .command, event.charactersIgnoringModifiers == "e" {
             // ⌘E: a SQL editor tab, as the toolbar's "SQL File" button.
