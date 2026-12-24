@@ -106,13 +106,13 @@ struct GroupEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.isNew ? "New Group" : "Edit Group")
+            Text(model.isSource ? "Rename Source" : model.isNew ? "New Group" : "Edit Group")
                 .font(.headline)
-            TextField("Group name", text: $model.name)
+            TextField(model.isSource ? "Name" : "Group name", text: $model.name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
                 .uiID("group.name")
-            VStack(alignment: .leading, spacing: 6) {
+            if !model.isSource { VStack(alignment: .leading, spacing: 6) {
                 Text("Choose icon")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -135,7 +135,7 @@ struct GroupEditorView: View {
                         .accessibilityAddTraits(isChosen ? .isSelected : [])
                     }
                 }
-            }
+            } }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: close)

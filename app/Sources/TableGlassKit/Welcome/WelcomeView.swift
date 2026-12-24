@@ -174,7 +174,7 @@ struct WelcomeView: View {
     private var content: some View {
         if let error = model.store.loadError {
             unreadable(error)
-        } else if model.store.items.isEmpty {
+        } else if model.store.items.isEmpty, model.store.sources.isEmpty {
             hint(
                 symbol: "cylinder.split.1x2",
                 title: "No connections yet",
@@ -197,7 +197,7 @@ struct WelcomeView: View {
         List(selection: $model.selection) {
             ForEach(model.rows) { row in
                 ConnectionRowView(
-                    row: row, style: style,
+                    row: row, style: style, sourceState: row.isSource ? model.store.source(row.id)?.state : nil,
                     tagColor: tagColor(row),
                     isSearching: model.isSearching,
                     toggle: { model.open(row.id) }
@@ -277,6 +277,26 @@ struct WelcomeView: View {
 
     @ViewBuilder
     private func rowMenu(_ id: UUID) -> some View {
+        if let source = model.store.source(id) {
+            sourceMenu(source)
+        } else {
+            itemMenu(id)
+        }
+    }
+
+    @ViewBuilder
+    private func sourceMenu(_ source: ConnectionSource) -> some View {
+        newMenu
+        Divider()
+        Button("Reload") { source.store.load() }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([source.folder]) }
+        Button("Rename...") { model.edit(source.id) }
+        Divider()
+        Button("Remove from the List...") { model.requestDelete(source.id) }
+    }
+
+    @ViewBuilder
+    private func itemMenu(_ id: UUID) -> some View {
         let isGroup = model.store.group(id) != nil
         if !isGroup {
             Button("Connect") { model.open(id) }
@@ -288,6 +308,15 @@ struct WelcomeView: View {
         if !isGroup {
             Button("Duplicate") { model.duplicate(id) }
             Button("Copy as URL") { model.copyAsURL(id) }
+        }
+        if !model.store.sources.isEmpty {
+            let holder = model.store.holder(of: id)
+            Menu("Move To") {
+                Button("This Mac") { model.move(id, to: nil) }.disabled(holder == nil)
+                ForEach(model.store.sources) { source in
+                    Button(source.name) { model.move(id, to: source.id) }.disabled(holder === source || source.state != .ready)
+                }
+            }
         }
         Divider()
         sortMenu
@@ -314,6 +343,7 @@ struct WelcomeView: View {
         Menu("New") {
             Button("Connection...") { model.newConnection() }
             Button("Group...") { model.newGroup() }
+            Button("Connection Source...") { model.addSource() }
             Divider()
             Menu("Import Connection") {
                 Button("From URL...") { model.importFromURL() }
@@ -381,6 +411,7 @@ struct WelcomeView: View {
 struct ConnectionRowView: View {
     let row: ConnectionStore.Row
     let style: AppStyle
+    var sourceState: ConnectionSource.State?
     let tagColor: HexColor?
     let isSearching: Bool
     let toggle: () -> Void
@@ -401,8 +432,18 @@ struct ConnectionRowView: View {
                     .font(.system(size: 17))
                     .frame(width: 30, height: 30)
                     .foregroundStyle(style.accent.color)
-                Text(group.name)
-                    .fontWeight(.medium)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.name)
+                        .fontWeight(.medium)
+                    switch sourceState {
+                    case .unavailable(let reason):
+                        Label(reason, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(style.error.color).lineLimit(2)
+                    case .readOnly:
+                        Label("Read only", systemImage: "lock").font(.caption).foregroundStyle(style.secondary)
+                    case .ready, nil:
+                        EmptyView()
+                    }
+                }
                 Spacer()
                 Text("\(ConnectionStore.count(in: group))")
                     .font(.caption)

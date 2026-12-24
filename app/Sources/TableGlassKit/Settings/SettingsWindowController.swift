@@ -58,7 +58,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
     case newTabOpens, reopensWorkspaces, language
-    case connectionsFolder, queriesFolder, othersFolder, restoreFolders
+    case connectionsFolder, queriesFolder, othersFolder, restoreFolders, sources
     case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
     case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, showsWKT, estimatesRowsOver
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
@@ -76,7 +76,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     public var pane: SettingsPane {
         switch self {
         case .newTabOpens, .reopensWorkspaces, .language: .general
-        case .connectionsFolder, .queriesFolder, .othersFolder, .restoreFolders: .connections
+        case .connectionsFolder, .queriesFolder, .othersFolder, .restoreFolders, .sources: .connections
         case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
         case .estimatesRowsOver: .table
         case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers, .showsWKT: .table
@@ -100,6 +100,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .queriesFolder: "Queries/History"
         case .othersFolder: "Others"
         case .restoreFolders: "Folders"
+        case .sources: "Connection Sources"
         case .acknowledgements: "Acknowledgements"
         case .queryTimeout: "Query time-out in seconds (0: never ask)"
         case .keepsAlive: "Keep connections alive (ping every 30 seconds)"
@@ -168,6 +169,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .queriesFolder: "saved queries folder path location storage"
         case .othersFolder: "boards recent folder path location storage"
         case .restoreFolders: "default path location"
+        case .sources: "shared team folder add remove"
         case .acknowledgements: "licences licenses open source libraries credits"
         case .queryTimeout: "slow long timeout"
         case .keepsAlive: "idle keepalive"
@@ -226,6 +228,12 @@ public final class SettingsModel {
     /// Counts up when a folder was chosen; the paths are read from the defaults.
     var folderChanges = 0
     var folderProblem: String?
+
+    /// The list of connections with its sources.
+    @ObservationIgnored weak var connections: WelcomeModel?
+    var sourceProblem: String?
+    /// The source "Remove" asks about.
+    var removing: ConnectionSource?
 
     func choose(_ folder: URL?, for kind: DataFolders.Kind) {
         do {
@@ -365,6 +373,10 @@ struct SettingsView: View {
         .sheet(isPresented: $model.showsLibraries) {
             if let list = Acknowledgements.bundled { AcknowledgementsView(model: model, list: list) { model.showsLibraries = false } }
         }
+        .alert("Remove \"\(model.removing?.name ?? "")\" from the list?", isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { source in
+            Button("Remove", role: .destructive) { model.connections?.store.removeSource(source.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(WelcomeModel.removalText($0)) }
         .alert("Change the language", isPresented: $model.explainsLanguage) {
             Button("Open System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension")!) }
             Button("OK", role: .cancel) {}
@@ -400,6 +412,7 @@ struct SettingsView: View {
             Button("Restore Defaults") { model.restoreFolders() }
                 .disabled(model.folderChanges >= 0 && DataFolders.Kind.allCases.allSatisfy { DataFolders().chosen($0) == nil })
                 .uiID("settings.restoreFolders")
+        case .sources: sources
         case .acknowledgements:
             Button("Show Libraries...") { model.showsLibraries = true }
                 .disabled(Acknowledgements.bundled == nil)
@@ -579,7 +592,7 @@ struct SettingsView: View {
             if let problem = model.folderProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).uiID("settings.folderProblem", text: problem)
             }
-            note("Others holds themes, metrics boards and the list of recent files. What TableGlass has so far is copied to a new folder; files that are there already are kept and used, and the old files stay where they are. Passwords stay in the Keychain of this Mac.")
+            note("A connection source is a folder that others can use too, for example on a synced drive. Its connections show in the list under its name.\n\nOthers holds themes, metrics boards and the list of recent files. What TableGlass has so far is copied to a new folder; files that are there already are kept and used, and the old files stay where they are. Passwords stay in the Keychain of this Mac.")
         case .security:
             if let problem = model.passcodeProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -601,6 +614,58 @@ struct SettingsView: View {
         }
     }
 
+    /// "This Mac" and the folders of shared connections.
+    @ViewBuilder private var sources: some View {
+        if let store = model.connections?.store {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "laptopcomputer").frame(width: 20)
+                    Text("This Mac")
+                }
+                ForEach(store.sources) { source in
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.connected.to.line.below").frame(width: 20)
+                        TextField("Name", text: Binding(get: { source.name }, set: { store.renameSource(source.id, to: $0) }))
+                            .textFieldStyle(.roundedBorder).frame(width: 130)
+                            .uiID("settings.source.\(source.name)", text: source.name)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(NSString(string: source.folder.path).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(source.folder.path)
+                            switch source.state {
+                            case .ready: EmptyView()
+                            case .readOnly: Text("Read only").font(.caption).foregroundStyle(.secondary)
+                            case .unavailable(let reason): Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2)
+                            }
+                        }
+                        .frame(width: 170, alignment: .leading)
+                        Button { model.removing = source } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).help("Remove").accessibilityLabel("Remove \(source.name)")
+                            .uiID("settings.source.\(source.name).remove")
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button { addSource() } label: { Image(systemName: "plus") }
+                        .help("Add a folder of shared connections").accessibilityLabel("Add a folder of shared connections")
+                        .uiID("settings.addSource")
+                    if let problem = model.sourceProblem {
+                        Text(problem).font(.caption).foregroundStyle(.red).uiID("settings.sourceProblem", text: problem)
+                    }
+                }
+            }
+        }
+    }
+
+    private func addSource() {
+        Task {
+            guard let store = model.connections?.store, let folder = await Self.pickFolder(prompt: "Add") else { return }
+            do {
+                try store.addSource(folder)
+                model.sourceProblem = nil
+            } catch {
+                model.sourceProblem = error.localizedDescription
+            }
+        }
+    }
+
     private func folder(_ kind: DataFolders.Kind) -> some View {
         // Read again after each choice.
         let path = model.folderChanges >= 0 ? NSString(string: DataFolders().folder(kind).path).abbreviatingWithTildeInPath : ""
@@ -614,7 +679,7 @@ struct SettingsView: View {
         }
     }
 
-    private static func pickFolder() async -> URL? {
+    static func pickFolder(prompt: String = "Choose") async -> URL? {
         #if DEBUG
         if let url = DebugDriver.panelURL() { return url }
         #endif
@@ -622,7 +687,7 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "Choose"
+        panel.prompt = prompt
         return await panel.begin() == .OK ? panel.url : nil
     }
 

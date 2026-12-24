@@ -43,15 +43,18 @@ public final class ConnectionFormModel: Identifiable {
     /// The connection as the form opened, to tell what was typed here.
     @ObservationIgnored private let original: SavedConnection
     @ObservationIgnored private let allowed: AllowedCommands
+    @ObservationIgnored private let targets: KnownTargets
 
     public init(
         connection: SavedConnection, isNew: Bool, group: UUID? = nil,
         store: ConnectionStore, secrets: SecretStore, tester: ConnectionTester? = nil,
-        password: String? = nil, sshPassword: String? = nil, allowed: AllowedCommands = .shared
+        password: String? = nil, sshPassword: String? = nil, allowed: AllowedCommands = .shared,
+        targets: KnownTargets = .shared
     ) {
         draft = connection
         original = connection
         self.allowed = allowed
+        self.targets = targets
         self.isNew = isNew
         self.group = group
         self.store = store
@@ -152,6 +155,7 @@ public final class ConnectionFormModel: Identifiable {
             try store.save(saved, in: group)
             let id = draft.id
             allowTypedCommands()
+            targets.remember(saved)
             try secrets.setSecret(storedPassword, .password, for: id)
             let ssh = draft.driver.supportsSSH && draft.ssh.isEnabled
             try secrets.setSecret(ssh && draft.ssh.passwordMode == .keychain ? sshPassword : nil, .sshPassword, for: id)

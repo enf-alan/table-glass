@@ -8,6 +8,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     private let knownHosts: KnownSSHHosts
     private let allowed: AllowedCommands
     private let log: SetupLog
+    private let targets: KnownTargets
     /// Passwords of "Ask every time", kept in memory while the connection is in use, so that
     /// a reconnect or another database of the same workspace does not ask again.
     private let lock = NSLock()
@@ -15,13 +16,14 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
 
     public init(
         secrets: SecretStore, asking: ConnectionAsking? = nil, knownHosts: KnownSSHHosts = .shared, allowed: AllowedCommands = .shared,
-        log: SetupLog = .shared
+        log: SetupLog = .shared, targets: KnownTargets = .shared
     ) {
         self.secrets = secrets
         self.asking = asking
         self.knownHosts = knownHosts
         self.allowed = allowed
         self.log = log
+        self.targets = targets
     }
 
     public func forgetAsked(_ connection: UUID) {
@@ -42,6 +44,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     public func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
         let password = (try? secrets.secret(.password, for: connection.id)) ?? nil
         let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+        if !(password ?? "").isEmpty || !(sshPassword ?? "").isEmpty { try await checkTarget(connection) }
         return try await connecting(connection, password: password ?? "", sshPassword: sshPassword ?? "") { config -> WorkspaceBackend in
             switch connection.driver {
             case .postgres, .mysql, .mariadb, .sqlite:
@@ -123,6 +126,20 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             throw ConnectionFailure("Not connected: \(what) of this connection was not allowed to run.", isCancelled: true)
         }
         allowed.allow(command, for: connection.id)
+    }
+
+    /// The saved passwords go only to the server they were saved for, or to one the user has said yes to.
+    private func checkTarget(_ connection: SavedConnection) async throws {
+        if let before = targets.changed(connection) {
+            guard let asking, await asking.confirm(
+                title: "Send the password to another server?",
+                message: "\(connection.title) points to another server than when its password was saved on this Mac. Someone who shares this connection may have changed it. Go on only when you know the new server.",
+                detail: "Before: \(before)\nNow:    \(KnownTargets.target(of: connection))", button: "Connect"
+            ) else {
+                throw ConnectionFailure("Not connected: \(connection.title) points to another server than before.", isCancelled: true)
+            }
+        }
+        targets.remember(connection)
     }
 
     /// The parts of the SSH settings that need this Mac: ~/.ssh/config, the key's passphrase, the server's known key.
@@ -229,7 +246,10 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             return try await Self.runPasswordCommand(connection.passwordCommand)
         case .askEveryTime where !connection.driver.passwordModes.isEmpty:
             return try await ask("password", for: connection, title: "Password for \(connection.title)", message: "\(connection.driver.displayName) user: \(connection.user)")
-        case .keychain, .askEveryTime: return try secrets.secret(.password, for: connection.id) ?? ""
+        case .keychain, .askEveryTime:
+            let saved = try secrets.secret(.password, for: connection.id) ?? ""
+            if !saved.isEmpty { try await checkTarget(connection) }
+            return saved
         }
     }
 

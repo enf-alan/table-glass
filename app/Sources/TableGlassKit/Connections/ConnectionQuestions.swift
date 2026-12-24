@@ -55,6 +55,40 @@ public final class AllowedCommands: @unchecked Sendable {
     }
 }
 
+/// Which server the saved passwords of a connection were typed for. A connection in a shared folder can be
+/// changed by others; its passwords are not sent to another server without asking.
+public final class KnownTargets: @unchecked Sendable {
+    public static let shared = KnownTargets(defaults: .standard)
+    private let defaults: UserDefaults
+    private static let key = "connection.targets"
+
+    public init(defaults: UserDefaults) { self.defaults = defaults }
+
+    /// "db.example.com:5432", with the SSH server when there is one.
+    static func target(of c: SavedConnection) -> String {
+        var place = "\(c.host):\(c.port)"
+        if c.driver == .mongodb {
+            // Only the servers: not the user, the password or the database.
+            let rest = c.url.components(separatedBy: "://").dropFirst().joined(separator: "://")
+            place = String((rest.split(separator: "/", omittingEmptySubsequences: false).first ?? "").split(separator: "@").last ?? "")
+        }
+        return c.ssh.isEnabled && c.driver.supportsSSH ? "\(place) through \(c.ssh.user)@\(c.ssh.host):\(c.ssh.port)" : place
+    }
+
+    public func remember(_ connection: SavedConnection) {
+        var all = defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:]
+        guard all[connection.id.uuidString] != Self.target(of: connection) else { return }
+        all[connection.id.uuidString] = Self.target(of: connection)
+        defaults.set(all, forKey: Self.key)
+    }
+
+    /// The server from before when it is another one now.
+    func changed(_ connection: SavedConnection) -> String? {
+        let known = (defaults.dictionary(forKey: Self.key) as? [String: String])?[connection.id.uuidString]
+        return known == Self.target(of: connection) ? nil : known
+    }
+}
+
 /// What ~/.ssh/config says about a server, asked of ssh itself so that Host patterns,
 /// Match blocks and included files count the way they do in the Terminal.
 struct SSHConfigEntry: Equatable {
