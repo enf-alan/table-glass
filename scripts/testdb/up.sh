@@ -6,7 +6,8 @@
 #                                     redis valkey mongodb sqlite tls)
 #
 # "tls" makes throwaway certificates and starts a second PostgreSQL and Valkey
-# that let in only a client with a certificate; it needs openssl and MySQL up.
+# that let in only a client with a certificate, and a MongoDB replica set of two
+# where one user logs in with a certificate; it needs openssl and MySQL up.
 #
 # Safe to run again: it reuses running containers and re-creates the seed data.
 # Needs podman (or docker: set CONTAINER=docker) and, for SQLite, the sqlite3 tool.
@@ -131,18 +132,18 @@ signed() {
 }
 
 up_tls() {
-    say "PostgreSQL on 127.0.0.1:$TG_TEST_POSTGRES_TLS_PORT and Valkey on 127.0.0.1:$TG_TEST_VALKEY_TLS_PORT (client certificate)"
+    say "PostgreSQL on 127.0.0.1:$TG_TEST_POSTGRES_TLS_PORT, Valkey on 127.0.0.1:$TG_TEST_VALKEY_TLS_PORT and MongoDB on 127.0.0.1:$TG_TEST_MONGODB_TLS_PORT and :$TG_TEST_MONGODB_TLS_PORT_2 (client certificate)"
     mkdir -p "$TG_TEST_TLS_DIR"
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=TableGlass test authority" \
         -keyout "$TG_TEST_TLS_DIR/ca.key" -out "$TG_TEST_TLS_DIR/ca.pem" 2>/dev/null
-    signed server localhost "$(printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth')"
+    signed server localhost "$(printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth')"
     # PostgreSQL takes the user's name from the certificate.
     signed client "$TG_TEST_USER" "extendedKeyUsage=clientAuth"
     cat "$TG_TEST_TLS_DIR/client.pem" "$TG_TEST_TLS_DIR/client.key" > "$TG_TEST_TLS_DIR/both.pem"
     printf 'local all all trust\nhostssl all all all cert\n' > "$TG_TEST_TLS_DIR/pg_hba.conf"
 
-    # The certificates are new, so these two servers are too. They hold no data.
-    "$CONTAINER" rm -f "$PREFIX-postgres-tls" "$PREFIX-valkey-tls" >/dev/null 2>&1 || true
+    # The certificates are new, so these servers are too. They hold no data.
+    "$CONTAINER" rm -f "$PREFIX-postgres-tls" "$PREFIX-valkey-tls" "$PREFIX-mongodb-tls" >/dev/null 2>&1 || true
     # The servers want to own their key, so they start from a copy.
     local own='mkdir /tls && cp /certs/ca.pem /certs/server.pem /certs/server.key /certs/pg_hba.conf /tls'
     start postgres-tls "$TG_TEST_POSTGRES_TLS_PORT" 5432 docker.io/library/postgres:18 \
@@ -154,6 +155,23 @@ up_tls() {
         -v "$TG_TEST_TLS_DIR:/certs:ro" --entrypoint sh \
         -- -c "$own && chown -R valkey /tls && exec docker-entrypoint.sh valkey-server --port 0 --tls-port 6379 \
             --tls-ca-cert-file /tls/ca.pem --tls-cert-file /tls/server.pem --tls-key-file /tls/server.key --tls-auth-clients yes"
+    # Two members of one replica set, under the same names inside and outside.
+    local one="$TG_TEST_MONGODB_TLS_PORT" two="$TG_TEST_MONGODB_TLS_PORT_2"
+    local mongod="mongod --replSet tg --bind_ip_all --keyFile /tls/shared --tlsMode requireTLS --tlsCAFile /tls/ca.pem --tlsCertificateKeyFile /tls/server-both.pem --tlsAllowConnectionsWithoutCertificates --wiredTigerCacheSizeGB 0.25"
+    start mongodb-tls "$one" "$one" docker.io/library/mongo:8 \
+        -p "127.0.0.1:$two:$two" -v "$TG_TEST_TLS_DIR:/certs:ro" --entrypoint sh \
+        -- -c "$own && cat /tls/server.pem /tls/server.key > /tls/server-both.pem && echo tableglasstest > /tls/shared \
+            && chmod 600 /tls/* && mkdir -p /data/one /data/two \
+            && ($mongod --port $two --dbpath /data/two & exec $mongod --port $one --dbpath /data/one)"
+    local shell=("$CONTAINER" exec "$PREFIX-mongodb-tls" mongosh --quiet --port "$one" --tls --tlsCAFile /certs/ca.pem --host localhost)
+    wait_for "MongoDB with certificates" "${shell[@]}" --eval \
+        "try { rs.status() } catch (e) { rs.initiate({ _id: 'tg', members: [{ _id: 0, host: 'localhost:$one', priority: 2 }, { _id: 1, host: 'localhost:$two' }] }) }"
+    wait_for "the MongoDB replica set" "${shell[@]}" --eval "if (!db.hello().isWritablePrimary) quit(1)"
+    "${shell[@]}" --eval "
+        db.getSiblingDB('admin').createUser({ user: '$TG_TEST_USER', pwd: '$TG_TEST_PASSWORD', roles: ['root'] });
+        db.getSiblingDB('admin').auth('$TG_TEST_USER', '$TG_TEST_PASSWORD');
+        db.getSiblingDB('\$external').runCommand({ createUser: 'CN=$TG_TEST_USER', roles: [{ role: 'root', db: 'admin' }] });
+        db.getSiblingDB('$TG_TEST_DATABASE').members.insertOne({ name: 'one' }, { writeConcern: { w: 2 } })" >/dev/null
     # Over TCP: the first-run setup server does not listen on TCP.
     wait_for "PostgreSQL with certificates" "$CONTAINER" exec "$PREFIX-postgres-tls" pg_isready -h 127.0.0.1
     wait_for "Valkey with certificates" "$CONTAINER" exec "$PREFIX-valkey-tls" valkey-cli --tls \

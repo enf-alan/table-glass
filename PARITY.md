@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1152 built, 15 partly, 14 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1158 built, 16 partly, 7 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -143,6 +143,7 @@ Compared so far:
 - 2026-12-25: MCP server built (Extras 2): Preferences > MCP, access tokens, approval, activity window, `tableglass-mcp`, client setup for Claude Code and Codex, and the Metrics Board tools. Not compared side by side with TablePlus.
 - 2026-12-25: Assistant built (Extras 1): the second tab of the right sidebar, on the Diagram and the Metrics Board too, and Preferences > AI Agent. GitHub Copilot is left out: it needs an app registered at GitHub. Tried with a stand-in provider only, not compared side by side with TablePlus.
 - 2026-12-25: Links built: TableGlass opens postgresql://, mysql:// and the other database links from apps and the shell, goes to the table and filter a link names, and opens SQLite files from Finder. A warning shows when the database host is the SSH server itself. Not compared side by side with TablePlus.
+- 2026-12-25: Connections completed: encrypted SQLite files (SQLCipher) with a question for the passphrase, MongoDB addresses with several hosts and mongodb+srv, client certificates and sign-in through an identity provider for MongoDB, the TLS server name and the dialect for old servers for MySQL. MongoDB before 4.2 is not supported and says so. Not compared side by side with TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -459,10 +460,10 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-48 | User | Field "User" | MySQL | open, built |
 | CONN-49 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask everytime", "No password", "Command Line" | MySQL | open, built |
 | CONN-50 | Database to open | Field "Database" | MySQL | open, built |
-| CONN-51 | Server name sent for SNI routing | Field "SNI routing" | MySQL | open, not built: The field is saved, but the MySQL library sends the host name and has no setting for another one |
+| CONN-51 | Server name sent for SNI routing | Field "SNI routing" | MySQL | open, built |
 | CONN-52 | SSL mode: PREFERRED, DISABLED, REQUIRED, VERIFY-CA, VERIFY-IDENTITY | Popup "SSL mode" | MySQL | open, built |
 | CONN-53 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | MySQL | open, built |
-| CONN-54 | Dialect: Default or the one for old MySQL servers | Popup "Dialect": "Default", "Old - Old MySQL" | MySQL | open, not built: The Dialect popup is saved but nothing reads it |
+| CONN-54 | Dialect: Default or the one for old MySQL servers | Popup "Dialect": "Default", "Old - Old MySQL" | MySQL | open, partly: Old passwords and the missing list of routine parameters are taken care of; not tried against a really old server |
 | CONN-55 | Dialect for SingleStore | Popup "Dialect": "SingleStore DB" | MySQL | left out (engine not in scope) |
 | CONN-56 | Allow the clear text authentication plugin | Menu "Other options" > "Enable CLEARTEXT_PLUGIN" | MySQL | open, built |
 | CONN-57 | Allow loading local files with LOAD DATA | Menu "Other options" > "Enable LOAD DATA LOCAL INFILE" | MySQL | open, built |
@@ -487,8 +488,8 @@ One window per driver. Every form has the common part first, then its own fields
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | CONN-68 | Path of the database file, typed or picked in a file dialog | Field "File path", button "Select file..." | SQLite | open, built |
-| CONN-69 | Passphrase or raw key of an encrypted file (accepted formats ?) | Field "Passphrase" | SQLite | open, not built: The Passphrase field is stored in the Keychain but never handed to the core, which has no support for encrypted SQLite files |
-| CONN-70 | Ask for the password when an encrypted file is opened without a stored one | Prompt at connect | SQLite | open, not built: There is no prompt, and no support for encrypted SQLite files |
+| CONN-69 | Passphrase or raw key of an encrypted file (accepted formats ?) | Field "Passphrase" | SQLite | open, built |
+| CONN-70 | Ask for the password when an encrypted file is opened without a stored one | Prompt at connect | SQLite | open, built |
 | CONN-71 | Open a SQLite file straight from Finder or the command line (file types .sqlite, .db, .sqlite3) | Double-click the file with the app set as opener; `open -a <app> file.sqlite` | SQLite | open, built |
 
 ### Redis and Valkey
@@ -512,12 +513,12 @@ One window per driver. Every form has the common part first, then its own fields
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| CONN-84 | One connection URL that holds hosts, port, user, password, database and options (separate credential fields ?) | Field "URL", sample `mongodb://localhost:27017/admin` | Mongo | open, partly: One URL field works for a single host; a URL with several hosts or mongodb+srv is refused by the core |
+| CONN-84 | One connection URL that holds hosts, port, user, password, database and options (separate credential fields ?) | Field "URL", sample `mongodb://localhost:27017/admin` | Mongo | open, built |
 | CONN-85 | SSL mode: no SSL, SSL, or SSL that accepts invalid certificates | Popup "SSL mode": "NO SSL", "USE SSL", "USE SSL (Allow Invalid Certificates)" | Mongo | open, built |
-| CONN-86 | Client certificate key file and certificate authority file, and a button to clear them | SSL keys: "Certificate Key", "Certificate Authority", clear button | Mongo | open, partly: The files reach the driver, which wants certificate and key in one file as the form says; not tried against a server that asks for a certificate |
-| CONN-87 | Dialect: Default, or the one for servers 3.6 and 4.0 | Popup "Dialect": "Default", "Old - MongoDB 3.6 and 4.0" | Mongo | open, not built: The Dialect popup is saved but nothing reads it |
-| CONN-88 | When the Default dialect meets a server older than 4.2, tell the user to switch the dialect | Error message at connect | Mongo | open, not built: No code checks the server version against the dialect |
-| CONN-89 | Sign in through an identity provider when the server asks for it (steps ?) | ? | Mongo | open, not built: No identity provider sign-in |
+| CONN-86 | Client certificate key file and certificate authority file, and a button to clear them | SSL keys: "Certificate Key", "Certificate Authority", clear button | Mongo | open, built |
+| CONN-87 | Dialect: Default, or the one for servers 3.6 and 4.0 | Popup "Dialect": "Default", "Old - MongoDB 3.6 and 4.0" | Mongo | open, not built: The MongoDB library talks to 4.2 and later only, so there is no dialect to choose |
+| CONN-88 | When the Default dialect meets a server older than 4.2, tell the user to switch the dialect | Error message at connect | Mongo | open, partly: A server older than 4.2 is named as too old; there is no dialect to switch to |
+| CONN-89 | Sign in through an identity provider when the server asks for it (steps ?) | ? | Mongo | open, built |
 
 ### Connection URL and command line
 
@@ -534,7 +535,7 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-98 | URL option `tLSMode`: SSL mode as a number (values ?) | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-99 | URL option `usePrivateKey`: use an SSH key | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-100 | URL options `safeModeLevel` (0 to 2) and `advancedSafeModeLevel` (0 or 1): safe mode level | URL query | PG, MySQL, Redis, Mongo | open, built |
-| CONN-101 | URL option `driverVersion`: dialect as a number (values ?) | URL query | MySQL, Mongo | open, partly: The option sets the Dialect popup, but the dialect itself is never used |
+| CONN-101 | URL option `driverVersion`: dialect as a number (values ?) | URL query | MySQL, Mongo | open, partly: Used for MySQL; MongoDB has no dialects here |
 | CONN-102 | URL option `lazyload`: load the items of a schema only when needed | URL query | PG; others ? | open, built |
 | CONN-103 | Open a table right after connecting: options `schema`, `table` (also `view`, `item`) | URL query | PG; others ? | open, built |
 | CONN-104 | Open that table with a filter: options `column`, `operation` (also `operator`), `value` | URL query | PG; others ? | open, built |
@@ -1530,7 +1531,7 @@ The connection form is in CONN. The Json and Tree views are documented; the rest
 | MONGO-07 | Create and drop a database ? | ⌘K ? | Mongo | open, built |
 | MONGO-08 | List, create and drop indexes of a collection (which view ?) | Segment "Index" ? | Mongo | open, built |
 | MONGO-09 | Structure view of a collection ? | Segment "Structure" ? | Mongo | open, built |
-| MONGO-10 | Tell the user to switch the dialect when the server is older than 4.2 | Error message at connect | Mongo | open, not built: There is no message about switching the dialect for a server older than 4.2 |
+| MONGO-10 | Tell the user to switch the dialect when the server is older than 4.2 | Error message at connect | Mongo | open, partly: A server older than 4.2 is named as too old; there is no dialect to switch to |
 
 ### Json and Tree views
 

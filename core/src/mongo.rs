@@ -5,16 +5,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures_util::TryStreamExt;
+use futures_util::{FutureExt, TryStreamExt};
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::ErrorKind;
-use mongodb::options::{ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
+use mongodb::options::oidc::{Callback, CallbackContext, IdpServerResponse};
+use mongodb::options::{AuthMechanism, ClientOptions, Credential, ServerAddress, Tls, TlsOptions};
 use mongodb::results::CollectionType;
 use tokio::sync::Notify;
 
 use crate::config::{ConnectionConfig, TlsMode};
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
+use crate::tls::{ClientKeyFile, client_key_file};
 use crate::tunnel::Tunnel;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -80,6 +82,7 @@ pub struct DocumentConnection {
     tag: String,
     next_operation: AtomicU64,
     _tunnel: Option<Tunnel>,
+    _client_file: Option<ClientKeyFile>,
 }
 
 fn map_err(e: mongodb::error::Error) -> CoreError {
@@ -94,8 +97,16 @@ fn map_err(e: mongodb::error::Error) -> CoreError {
 }
 
 fn connect_error(e: mongodb::error::Error, config: &ConnectionConfig) -> CoreError {
+    if let Some(SignInFailed(why)) = e.get_custom::<SignInFailed>() {
+        return why.clone();
+    }
     let target = config.target();
     let text = e.to_string();
+    if text.contains("driver requires at least") {
+        return CoreError::not_supported(format!(
+            "MongoDB at {target} is older than version 4.2, the oldest one TableGlass can talk to."
+        ));
+    }
     let lower = text.to_ascii_lowercase();
     let auth = matches!(e.kind.as_ref(), ErrorKind::Authentication { .. })
         || matches!(e.kind.as_ref(), ErrorKind::Command(c) if c.code == 18)
@@ -159,9 +170,138 @@ fn to_json(document: Document, canonical: bool) -> String {
     }
 }
 
-/// Opens a connection to MongoDB.
+/// What an identity provider gave after the user signed in there.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IdentityToken {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// How long the token is good for.
+    pub expires_in_secs: Option<u64>,
+}
+
+/// Signs the user in at an identity provider. The app does it, in a browser.
+#[uniffi::export(with_foreign)]
+#[async_trait::async_trait]
+pub trait IdentitySignIn: Send + Sync {
+    async fn sign_in(
+        &self,
+        issuer: String,
+        client_id: String,
+        scopes: Vec<String>,
+        refresh_token: Option<String>,
+    ) -> Result<IdentityToken>;
+}
+
+/// The way to log in that the config names.
+fn credential(
+    config: &ConnectionConfig,
+    sign_in: Option<Arc<dyn IdentitySignIn>>,
+) -> Result<Option<Credential>> {
+    let mechanism = match config.auth_mechanism.as_deref().unwrap_or("") {
+        "" | "DEFAULT" => None,
+        "SCRAM-SHA-1" => Some(AuthMechanism::ScramSha1),
+        "SCRAM-SHA-256" => Some(AuthMechanism::ScramSha256),
+        "PLAIN" => Some(AuthMechanism::Plain),
+        "MONGODB-X509" => Some(AuthMechanism::MongoDbX509),
+        "MONGODB-OIDC" => Some(AuthMechanism::MongoDbOidc),
+        other => {
+            return Err(CoreError::not_supported(format!(
+                "The address asks for the login \"{other}\", which TableGlass does not have."
+            )));
+        }
+    };
+    let external = matches!(
+        mechanism,
+        Some(AuthMechanism::MongoDbX509 | AuthMechanism::MongoDbOidc | AuthMechanism::Plain)
+    );
+    let needs_user = !matches!(
+        mechanism,
+        Some(AuthMechanism::MongoDbX509 | AuthMechanism::MongoDbOidc)
+    );
+    if config.user.is_empty() && needs_user {
+        return Ok(None);
+    }
+    let is_srv = config
+        .mongodb_address
+        .as_deref()
+        .is_some_and(|a| a.starts_with("mongodb+srv"));
+    let mut credential = Credential::default();
+    credential.username = Some(config.user.clone()).filter(|u| !u.is_empty());
+    credential.password = config.password.clone().filter(|_| needs_user);
+    credential.source = Some(
+        config
+            .auth_database
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| external.then(|| "$external".to_string()))
+            .or_else(|| Some(config.database.clone()).filter(|d| !d.is_empty() && !is_srv))
+            .unwrap_or_else(|| "admin".to_string()),
+    );
+    if matches!(mechanism, Some(AuthMechanism::MongoDbOidc)) {
+        let sign_in = sign_in.ok_or_else(|| {
+            CoreError::not_supported("Signing in through an identity provider needs the app.")
+        })?;
+        // The driver sends tokens to well-known hosts only, unless told which
+        // ones are meant: here the ones the user typed.
+        let hosts: Vec<Bson> = config
+            .target()
+            .split(',')
+            .map(|host| match host.strip_prefix('[') {
+                Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+                None => host.split(':').next().unwrap_or("").to_string(),
+            })
+            .flat_map(|host| {
+                // A looked-up address leads to other hosts of the same domain.
+                let domain = host.split_once('.').filter(|_| is_srv);
+                let others = domain.map(|(_, domain)| format!("*.{domain}"));
+                [Some(host.clone()), others]
+            })
+            .flatten()
+            .map(Bson::String)
+            .collect();
+        credential.mechanism_properties = Some(doc! { "ALLOWED_HOSTS": hosts });
+        credential.oidc_callback = Callback::human(move |context: CallbackContext| {
+            let sign_in = Arc::clone(&sign_in);
+            async move {
+                let provider = context.idp_info.ok_or_else(|| {
+                    mongodb::error::Error::custom("The server names no identity provider.")
+                })?;
+                let token = sign_in
+                    .sign_in(
+                        provider.issuer,
+                        provider.client_id.unwrap_or_default(),
+                        provider.request_scopes.unwrap_or_default(),
+                        context.refresh_token,
+                    )
+                    .await
+                    .map_err(|e| mongodb::error::Error::custom(SignInFailed(e)))?;
+                Ok(IdpServerResponse::builder()
+                    .access_token(token.access_token)
+                    .refresh_token(token.refresh_token)
+                    .expires(
+                        token
+                            .expires_in_secs
+                            .map(|s| Instant::now() + Duration::from_secs(s)),
+                    )
+                    .build())
+            }
+            .boxed()
+        });
+    }
+    credential.mechanism = mechanism;
+    Ok(Some(credential))
+}
+
+/// Why the user could not be signed in, carried through the driver's own errors.
+struct SignInFailed(CoreError);
+
+/// Opens a connection to MongoDB. `sign_in` is asked when the server wants the
+/// user to sign in at an identity provider.
 #[uniffi::export(async_runtime = "tokio")]
-pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentConnection>> {
+pub async fn connect_document(
+    config: ConnectionConfig,
+    sign_in: Option<Arc<dyn IdentitySignIn>>,
+) -> Result<Arc<DocumentConnection>> {
     if config.engine != Engine::Mongodb {
         return Err(CoreError::invalid(format!(
             "{} is not a document database.",
@@ -178,35 +318,37 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
         }
     };
 
-    let mut options = ClientOptions::default();
-    options.hosts = vec![match &config.socket_path {
-        Some(path) => ServerAddress::Unix {
-            path: PathBuf::from(path),
-        },
-        None => ServerAddress::Tcp {
-            host: config.host.clone(),
-            port: Some(config.port_or_default()),
-        },
-    }];
+    let mut options = match &config.mongodb_address {
+        Some(address) => tokio::time::timeout(config.timeout(), ClientOptions::parse(address))
+            .await
+            .map_err(|_| {
+                CoreError::unreachable(format!("The address {} was not found.", config.target()))
+            })?
+            .map_err(|e| connect_error(e, &config))?,
+        None => ClientOptions::default(),
+    };
+    if config.mongodb_address.is_none() {
+        options.hosts = vec![match &config.socket_path {
+            Some(path) => ServerAddress::Unix {
+                path: PathBuf::from(path),
+            },
+            None => ServerAddress::Tcp {
+                host: config.host.clone(),
+                port: Some(config.port_or_default()),
+            },
+        }];
+        // One host is given and that host is used, also when it is a member of a
+        // replica set whose other members cannot be reached from here.
+        options.direct_connection = Some(true);
+    }
     options.app_name = Some("TableGlass".to_string());
     options.connect_timeout = Some(config.timeout());
     options.server_selection_timeout = Some(config.timeout());
-    // One host is given and that host is used, also when it is a member of a
-    // replica set whose other members cannot be reached from here.
-    options.direct_connection = Some(true);
-    if !config.user.is_empty() {
-        let source = config
-            .auth_database
-            .clone()
-            .filter(|s| !s.is_empty())
-            .or_else(|| Some(config.database.clone()).filter(|d| !d.is_empty()))
-            .unwrap_or_else(|| "admin".to_string());
-        let mut credential = Credential::default();
-        credential.username = Some(config.user.clone());
-        credential.password = config.password.clone();
-        credential.source = Some(source);
-        options.credential = Some(credential);
-    }
+    let credential = credential(&config, sign_in)?;
+    let is_signed_in = credential.is_some();
+    options.credential = credential;
+    // The driver reads it again for each server it finds.
+    let mut client_file = None;
     options.tls = Some(match config.tls {
         TlsMode::Disabled | TlsMode::Preferred => Tls::Disabled,
         mode => {
@@ -214,8 +356,8 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
             tls.allow_invalid_certificates = Some(mode == TlsMode::Required);
             tls.ca_file_path = config.tls_ca_path.clone().map(PathBuf::from);
             // The driver wants certificate and key in one file.
-            let cert = config.tls_cert_path.clone().or(config.tls_key_path.clone());
-            tls.cert_key_file_path = cert.map(PathBuf::from);
+            client_file = client_key_file(&config)?;
+            tls.cert_key_file_path = client_file.as_ref().map(|f| f.path.clone());
             Tls::Enabled(tls)
         }
     });
@@ -227,7 +369,7 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
         .run_command(doc! { "ping": 1 })
         .await
         .map_err(|e| connect_error(e, &config))?;
-    if config.user.is_empty() {
+    if !is_signed_in {
         // A ping is answered without logging in. Listing is not, so this
         // tells now whether the server wants a user name.
         let listed = client
@@ -250,6 +392,7 @@ pub async fn connect_document(config: ConnectionConfig) -> Result<Arc<DocumentCo
         tag: format!("tableglass-{}-{nanos}", std::process::id()),
         next_operation: AtomicU64::new(1),
         _tunnel: tunnel,
+        _client_file: client_file,
     }))
 }
 

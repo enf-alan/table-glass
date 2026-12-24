@@ -177,6 +177,8 @@ struct ConnectionFormView: View {
             row("Passphrase") {
                 SecureField("", text: $form.sqlitePassphrase, prompt: Text("Only for an encrypted file"))
                     .textFieldStyle(.roundedBorder)
+                    .help("The passphrase of a file encrypted with SQLCipher, or its raw key as x'…' with 64 hex digits")
+                    .uiID("form.passphrase")
             }
             bootstrapRow
         case .mongodb:
@@ -186,7 +188,6 @@ struct ConnectionFormView: View {
                     .uiID("form.url")
             }
             sslRow(keyLabel: "Certificate Key", certLabel: nil, caLabel: "Certificate Authority")
-            row("Dialect") { dialectPicker }
         default:
             serverFields
         }
@@ -316,7 +317,8 @@ struct ConnectionFormView: View {
                 ForEach(driver.dialects, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden()
-            .frame(width: 240)
+            .uiID("form.dialect")
+            .frame(width: 240, alignment: .leading)
             Spacer()
         }
     }

@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use common::*;
 use tableglass_core::*;
@@ -42,7 +42,7 @@ async fn postgres_with_a_client_certificate() {
     plain.user = "tableglass".into();
     let config = with_certificate(plain, &dir);
     assert!(
-        test_connection(config.clone())
+        test_connection(config.clone(), None)
             .await
             .unwrap()
             .starts_with("PostgreSQL ")
@@ -56,7 +56,7 @@ async fn postgres_with_a_client_certificate() {
     direct.tls_direct = true;
     check_late_cancel(connect_sql(direct.clone()).await.unwrap(), 40).await;
     assert!(
-        test_connection(direct)
+        test_connection(direct, None)
             .await
             .unwrap()
             .starts_with("PostgreSQL ")
@@ -66,21 +66,21 @@ async fn postgres_with_a_client_certificate() {
     let mut both = config.clone();
     both.tls_cert_path = Some(format!("{dir}/both.pem"));
     both.tls_key_path = None;
-    test_connection(both).await.unwrap();
+    test_connection(both, None).await.unwrap();
 
     let mut without = config.clone();
     without.tls_cert_path = None;
     without.tls_key_path = None;
-    assert!(test_connection(without).await.is_err());
+    assert!(test_connection(without, None).await.is_err());
 
     // A key that does not belong to the certificate, and one without a certificate.
     let mut wrong = config.clone();
     wrong.tls_key_path = Some(format!("{dir}/server.key"));
-    let error = test_connection(wrong).await.unwrap_err();
+    let error = test_connection(wrong, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Tls { .. }), "{error:?}");
     let mut alone = config;
     alone.tls_cert_path = None;
-    let error = test_connection(alone).await.unwrap_err();
+    let error = test_connection(alone, None).await.unwrap_err();
     assert!(
         error.message().contains("without its certificate"),
         "{error:?}"
@@ -96,7 +96,7 @@ async fn valkey_with_a_client_certificate() {
     plain.port = port("TG_TEST_VALKEY_TLS_PORT", 63799);
     let config = with_certificate(plain, &dir);
     assert!(
-        test_connection(config.clone())
+        test_connection(config.clone(), None)
             .await
             .unwrap()
             .starts_with("Valkey ")
@@ -104,7 +104,7 @@ async fn valkey_with_a_client_certificate() {
     let mut without = config;
     without.tls_cert_path = None;
     without.tls_key_path = None;
-    assert!(test_connection(without).await.is_err());
+    assert!(test_connection(without, None).await.is_err());
 }
 
 #[tokio::test]
@@ -232,7 +232,7 @@ async fn sentinel_leads_to_the_master() {
     config.host = format!("127.0.0.1:1, 127.0.0.1:{sentinel}");
     config.port = None;
     assert!(
-        test_connection(config.clone())
+        test_connection(config.clone(), None)
             .await
             .unwrap()
             .starts_with("Valkey ")
@@ -241,21 +241,21 @@ async fn sentinel_leads_to_the_master() {
     // No name "mymaster": the first one listed.
     let first = fake_sentinel(vec![("cache", real)]).await;
     config.host = format!("127.0.0.1:{first}");
-    test_connection(config.clone()).await.unwrap();
+    test_connection(config.clone(), None).await.unwrap();
 
     let empty = fake_sentinel(vec![]).await;
     config.host = format!("127.0.0.1:{empty}");
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(
         error.message().contains("No Sentinel named a master"),
         "{error:?}"
     );
     // A plain server is not a Sentinel.
     config.host = format!("127.0.0.1:{real}");
-    assert!(test_connection(config.clone()).await.is_err());
+    assert!(test_connection(config.clone(), None).await.is_err());
     config.host = "a:notaport".into();
     assert!(matches!(
-        test_connection(config).await.unwrap_err(),
+        test_connection(config, None).await.unwrap_err(),
         CoreError::InvalidInput { .. }
     ));
 }
@@ -275,9 +275,85 @@ async fn mysql_with_a_client_certificate() {
     config.database = String::new();
     // Not VerifyCa: macOS refuses the ten-year certificate MySQL makes for itself.
     config.tls = TlsMode::Required;
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(!matches!(error, CoreError::Tls { .. }), "{error:?}");
     config.tls_cert_path = Some(format!("{dir}/mysql-client-cert.pem"));
     config.tls_key_path = Some(format!("{dir}/mysql-client-key.pem"));
-    assert!(test_connection(config).await.unwrap().starts_with("MySQL "));
+    assert!(
+        test_connection(config, None)
+            .await
+            .unwrap()
+            .starts_with("MySQL ")
+    );
+}
+
+/// Passes everything on to the MySQL test server and keeps what the client says.
+async fn listening_in(to: String) -> (u16, Arc<Mutex<Vec<u8>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&heard);
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let server = tokio::net::TcpStream::connect(&to).await.unwrap();
+            let (mut from_client, mut to_client) = client.into_split();
+            let (mut from_server, mut to_server) = server.into_split();
+            let keep = Arc::clone(&keep);
+            tokio::spawn(async move { tokio::io::copy(&mut from_server, &mut to_client).await });
+            tokio::spawn(async move {
+                let mut buffer = [0; 4096];
+                while let Ok(n @ 1..) = from_client.read(&mut buffer).await {
+                    keep.lock().unwrap().extend(&buffer[..n]);
+                    if to_server.write_all(&buffer[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    (port, heard)
+}
+
+#[tokio::test]
+async fn mysql_asks_for_the_server_by_its_other_name() {
+    let mut config = server_config(Engine::Mysql, "MYSQL", 33061);
+    if !available("MySQL", &config).await {
+        return;
+    }
+    let (port, heard) = listening_in(format!("{}:{}", config.host, config.port.unwrap())).await;
+    config.host = "localhost".into();
+    config.port = Some(port);
+    config.tls = TlsMode::Required;
+    let says = |name: &str| {
+        let heard = heard.lock().unwrap();
+        heard.windows(name.len()).any(|w| w == name.as_bytes())
+    };
+    test_connection(config.clone(), None).await.unwrap();
+    assert!(!says("shop-7.example.com"));
+    config.tls_server_name = Some("shop-7.example.com".into());
+    test_connection(config, None).await.unwrap();
+    assert!(says("shop-7.example.com"));
+}
+
+#[tokio::test]
+async fn the_dialect_for_old_mysql_servers_reads_a_new_one_too() {
+    let mut config = server_config(Engine::Mysql, "MYSQL", 33061);
+    if !available("MySQL", &config).await {
+        return;
+    }
+    config.old_server = true;
+    let db = connect_sql(config).await.unwrap();
+    let objects = db.list_objects(None).await.unwrap();
+    assert!(objects.iter().any(|o| o.name == "orders"));
+    let routines = objects
+        .iter()
+        .filter(|o| matches!(o.kind, ObjectKind::Function | ObjectKind::Procedure));
+    // An old server cannot tell their arguments.
+    assert!(routines.clone().count() > 0);
+    assert!(
+        routines
+            .clone()
+            .all(|o| o.arguments.as_deref().unwrap_or("").is_empty())
+    );
+    db.disconnect().await;
 }

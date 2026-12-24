@@ -28,6 +28,14 @@ final class DebugDriver: NSObject {
         return path.isEmpty ? nil : URL(fileURLWithPath: path)
     }
 
+    /// A page that the app wants to show in the browser: while the driver runs its address
+    /// is only written down, in "opened-url".
+    static func opensURL(_ url: URL) -> Bool {
+        guard let file = sharedFolder?.appendingPathComponent("opened-url") else { return false }
+        try? url.absoluteString.write(to: file, atomically: true, encoding: .utf8)
+        return true
+    }
+
     init(folder: URL) {
         self.folder = folder
         Self.sharedFolder = folder

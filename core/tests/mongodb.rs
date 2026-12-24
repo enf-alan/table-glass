@@ -24,7 +24,11 @@ async fn ready() -> Option<ConnectionConfig> {
 
 async fn connect() -> Option<Arc<DocumentConnection>> {
     let config = ready().await?;
-    Some(connect_document(config).await.expect("connect to MongoDB"))
+    Some(
+        connect_document(config, None)
+            .await
+            .expect("connect to MongoDB"),
+    )
 }
 
 fn request(collection: &str) -> FindRequest {
@@ -57,7 +61,7 @@ fn s(text: &str) -> Option<String> {
 #[tokio::test]
 async fn test_connection_names_the_server() {
     let Some(config) = ready().await else { return };
-    let line = test_connection(config.clone()).await.unwrap();
+    let line = test_connection(config.clone(), None).await.unwrap();
     let (server, version) = line.split_once(' ').unwrap();
     assert_eq!(server, "MongoDB", "{line}");
     assert!(version.starts_with(|c: char| c.is_ascii_digit()), "{line}");
@@ -73,7 +77,7 @@ async fn test_connection_names_the_server() {
     );
     let parsed = parse_connection_url(url).unwrap();
     assert_eq!(parsed.auth_database.as_deref(), Some("admin"));
-    let conn = connect_document(parsed).await.unwrap();
+    let conn = connect_document(parsed, None).await.unwrap();
     assert_eq!(conn.server_version().await.unwrap(), line);
     conn.ping().await.unwrap();
     assert_eq!(
@@ -91,20 +95,20 @@ async fn wrong_password() {
         return;
     };
     config.password = Some("not the password".into());
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(error.message().contains("tableglass"), "{error:?}");
 
     // The right password, looked up in the wrong database.
     config.password = Some(password());
     config.auth_database = Some(database());
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
 
     // No user at all, on a server that wants one.
     config.user = String::new();
     config.password = None;
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(
         error.message().contains("asks for a user name"),
@@ -120,7 +124,7 @@ async fn unreachable_host() {
     config.port = Some(closed_port().await);
     config.connect_timeout_secs = 2;
     let started = Instant::now();
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(
         error.message().contains(&config.port.unwrap().to_string()),
@@ -137,9 +141,93 @@ async fn tls_failure() {
     // The test server does not speak TLS.
     config.tls = TlsMode::Required;
     config.connect_timeout_secs = 3;
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Tls { .. }), "{error:?}");
     assert!(error.message().contains("encrypted"), "{error:?}");
+}
+
+/// The replica set that speaks TLS, by a URL with both its members.
+async fn replica_set(user: &str, options: &str) -> Option<ConnectionConfig> {
+    let port = env("TG_TEST_MONGODB_TLS_PORT", "27019");
+    let second = env("TG_TEST_MONGODB_TLS_PORT_2", "27020");
+    let mut config = parse_connection_url(format!(
+        "mongodb://{user}localhost:{port},localhost:{second}/{}?replicaSet=tg&{options}",
+        database()
+    ))
+    .unwrap();
+    config.connect_timeout_secs = 5;
+    config.tls = TlsMode::VerifyFull;
+    config.tls_ca_path = Some(tls_file("ca.pem"));
+    let mut first = config.clone();
+    first.host = "127.0.0.1".into();
+    available("MongoDB with TLS", &first)
+        .await
+        .then_some(config)
+}
+
+fn tls_file(name: &str) -> String {
+    let folder = env(
+        "TG_TEST_TLS_DIR",
+        &format!("{}/../build/testdb/tls", env!("CARGO_MANIFEST_DIR")),
+    );
+    format!("{folder}/{name}")
+}
+
+#[tokio::test]
+async fn a_url_with_several_hosts_reaches_the_replica_set() {
+    let user = format!("{}:{}@", user(), password());
+    let Some(mut config) = replica_set(&user, "authSource=admin").await else {
+        return;
+    };
+    let conn = connect_document(config.clone(), None).await.unwrap();
+    assert_eq!(find(&conn, request("members")).await.len(), 1);
+    conn.disconnect().await;
+
+    // One of the members is away: the other ones still serve.
+    let gone = closed_port().await;
+    let address = config.mongodb_address.clone().unwrap();
+    config.mongodb_address = Some(address.replace("localhost:27020", &format!("localhost:{gone}")));
+    test_connection(config.clone(), None).await.unwrap();
+
+    config.password = Some("wrong".into());
+    let error = test_connection(config.clone(), None).await.unwrap_err();
+    assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
+
+    config.mongodb_address = Some(format!("mongodb://localhost:{gone},127.0.0.1:{gone}/?"));
+    config.connect_timeout_secs = 2;
+    let error = test_connection(config, None).await.unwrap_err();
+    assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn logs_in_with_a_certificate_in_one_file_or_two() {
+    let Some(mut config) = replica_set("", "authMechanism=MONGODB-X509").await else {
+        return;
+    };
+    for (cert, key) in [
+        (Some("both.pem"), None),
+        (None, Some("both.pem")),
+        (Some("client.pem"), Some("client.key")),
+    ] {
+        config.tls_cert_path = cert.map(tls_file);
+        config.tls_key_path = key.map(tls_file);
+        let conn = connect_document(config.clone(), None).await.unwrap();
+        assert_eq!(find(&conn, request("members")).await.len(), 1);
+        conn.disconnect().await;
+    }
+    config.tls_cert_path = None;
+    config.tls_key_path = None;
+    let error = test_connection(config, None).await.unwrap_err();
+    assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_address_that_dns_does_not_know() {
+    let mut config = parse_connection_url("mongodb+srv://nowhere.invalid/db".into()).unwrap();
+    config.connect_timeout_secs = 5;
+    let error = test_connection(config, None).await.unwrap_err();
+    assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
+    assert!(error.message().contains("nowhere.invalid"), "{error:?}");
 }
 
 #[tokio::test]

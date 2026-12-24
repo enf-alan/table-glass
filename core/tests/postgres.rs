@@ -53,13 +53,13 @@ async fn tls_failure() {
     // The test server has no TLS, so asking for it must fail clearly…
     let mut config = f.config.clone();
     config.tls = TlsMode::Required;
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::Tls { .. }), "{error:?}");
     assert!(error.message().contains("encrypted"), "{error:?}");
     // …while "preferred" goes on without it.
     config.tls = TlsMode::Preferred;
     assert!(
-        test_connection(config)
+        test_connection(config, None)
             .await
             .unwrap()
             .starts_with("PostgreSQL ")
@@ -79,7 +79,7 @@ async fn connects_from_a_url() {
     );
     let config = parse_connection_url(url).unwrap();
     assert!(
-        test_connection(config)
+        test_connection(config, None)
             .await
             .unwrap()
             .starts_with("PostgreSQL ")

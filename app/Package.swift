@@ -15,7 +15,11 @@ let package = Package(
             name: "TableGlassCore",
             dependencies: ["tableglass_coreFFI"],
             swiftSettings: [.swiftLanguageMode(.v5)],
-            linkerSettings: [.linkedLibrary("tableglass_core")]
+            linkerSettings: [
+                .linkedLibrary("tableglass_core"),
+                // For encrypted SQLite files, and for looking up mongodb+srv addresses.
+                .linkedFramework("Security"), .linkedFramework("SystemConfiguration"),
+            ]
         ),
         // Window-server calls that AppKit does not expose (background blur radius).
         .target(name: "CGSPrivate"),

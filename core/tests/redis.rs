@@ -196,7 +196,7 @@ engine_tests!(redis, Engine::Redis);
 engine_tests!(valkey, Engine::Valkey);
 
 async fn names_the_server(config: ConnectionConfig) {
-    let line = test_connection(config.clone()).await.unwrap();
+    let line = test_connection(config.clone(), None).await.unwrap();
     let (server, version) = line.split_once(' ').unwrap();
     assert_eq!(server, name(config.engine), "{line}");
     assert!(version.starts_with(|c: char| c.is_ascii_digit()), "{line}");
@@ -233,13 +233,13 @@ async fn names_the_server(config: ConnectionConfig) {
 async fn wrong_password(mut config: ConnectionConfig) {
     let has_password = config.password.is_some();
     config.password = Some("not the password".into());
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(error.message().contains("password"), "{error:?}");
     if has_password {
         // No password at all, where one is needed.
         config.password = None;
-        let error = test_connection(config).await.unwrap_err();
+        let error = test_connection(config, None).await.unwrap_err();
         assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
         assert!(error.message().contains("none was given"), "{error:?}");
     }
@@ -247,7 +247,7 @@ async fn wrong_password(mut config: ConnectionConfig) {
 
 async fn unreachable_host(mut config: ConnectionConfig) {
     config.port = Some(closed_port().await);
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(
         error.message().contains(&config.port.unwrap().to_string()),
@@ -257,14 +257,14 @@ async fn unreachable_host(mut config: ConnectionConfig) {
 
 async fn unknown_database(mut config: ConnectionConfig) {
     config.database = "9999".into();
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(
         matches!(error, CoreError::UnknownDatabase { .. }),
         "{error:?}"
     );
     assert!(error.message().contains("9999"), "{error:?}");
     config.database = "zero".into();
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
 }
 
@@ -272,7 +272,7 @@ async fn tls_failure(mut config: ConnectionConfig) {
     // The test servers do not speak TLS.
     config.tls = TlsMode::Required;
     let started = Instant::now();
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Tls { .. }), "{error:?}");
     assert!(error.message().contains("encrypted"), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(8));

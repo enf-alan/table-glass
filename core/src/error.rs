@@ -39,6 +39,13 @@ pub enum CoreError {
     Internal { message: String },
 }
 
+/// The app's side of a callback broke.
+impl From<uniffi::UnexpectedUniFFICallbackError> for CoreError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        CoreError::Internal { message: e.reason }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, CoreError>;
 
 impl CoreError {
