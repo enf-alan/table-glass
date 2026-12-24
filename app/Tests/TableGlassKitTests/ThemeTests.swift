@@ -87,7 +87,9 @@ struct ThemeTests {
         #expect(added.count == 12)
         #expect(other.problem == nil)
         // Names that are taken get a number.
-        #expect(Set(other.all.map { $0.name.lowercased() }).count == Set(AppStyle.all.map { $0.name.lowercased() }).count + 2 + 12)
+        let names = Set(other.all.map { $0.name.lowercased() }).count
+        let builtIn = Set(AppStyle.all.map { $0.name.lowercased() }).count
+        #expect(names == builtIn + 14)
         let source = try #require(store.style("github-light"))
         let back = try #require(added.first { $0.name.hasPrefix(source.name) && !$0.isDark })
         for key in ThemeColor.allCases { #expect(back.hex(key) == source.hex(key), "\(key.rawValue)") }
