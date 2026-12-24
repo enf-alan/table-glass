@@ -33,6 +33,7 @@ jobs:
         env:
           # A test whose server is missing fails here instead of being skipped.
           TG_TEST_REQUIRE_SERVERS: "1"
+          TG_TEST_TLS_DIR: ${{ github.workspace }}/build/testdb/tls
 
   app:
     name: Mac app

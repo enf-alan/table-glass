@@ -92,6 +92,8 @@ scripts/testdb/down.sh
 | Redis 8 | 63790 | with a password |
 | Valkey 8 | 63791 | no password |
 | MongoDB 8 | 27018 | |
+| PostgreSQL 18 | 54329 | only with a client certificate |
+| Valkey 8 | 63799 | only with a client certificate |
 | SQLite | — | the file `build/testdb/tableglass.sqlite` |
 
 User `tableglass`, password `tableglass-test`, database `tableglass`; see `scripts/testdb/env.sh`. The seed data in `scripts/testdb/seed/` is the same shape in every database: customers, products, orders, a table with one column per data type, an empty table, a table without a primary key, a table whose names need quoting, and a table with a million rows.
