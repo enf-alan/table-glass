@@ -72,6 +72,7 @@ import AppKit
     // Theme
     func chooseStyle(_ sender: Any?)
     func showThemeSettings(_ sender: Any?)
+    func showKeymapSettings(_ sender: Any?)
 
     // Navigate
     func openAnything(_ sender: Any?)

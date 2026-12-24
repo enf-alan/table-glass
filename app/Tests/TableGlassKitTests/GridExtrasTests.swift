@@ -179,7 +179,7 @@ struct GridExtrasTests {
         #expect(model.filterLines.count == 2)
         #expect(await model.filterKey(.applyAny))
         #expect(table.asked.last?.map(\.orPrevious) == [false, true])
-        await model.applyAllFilters()
+        #expect(await model.filterKey(.applyAll))
         #expect(table.asked.last?.map(\.orPrevious) == [false, false])
         await model.filterKey(.toggle)
         #expect(!model.filterLines[0].isOn)

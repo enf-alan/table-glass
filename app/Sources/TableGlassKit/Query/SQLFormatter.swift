@@ -8,6 +8,14 @@ public enum SQLFormatter {
         public var errorDescription: String? { message }
     }
 
+    /// How Beautify lays the clauses out.
+    public enum Layout: String, CaseIterable, Sendable {
+        case standard = "Standard"
+        /// The keywords in a column of ten characters, the rest beside them.
+        case tabularLeft = "Tabular Left"
+        case tabularRight = "Tabular Right"
+    }
+
     /// Words written in capitals by Beautify. Only words that cannot be a plain table or column name.
     static let reserved: Set<String> = [
         "add", "all", "alter", "and", "as", "asc", "between", "by", "case", "column", "constraint", "create", "cross", "default",
@@ -149,7 +157,18 @@ public enum SQLFormatter {
         case list(level: Int)
     }
 
-    public static func beautify(_ sql: String, backslashEscapes: Bool = false, uppercaseKeywords: Bool = true, indent: String = "  ") throws -> String {
+    public static func beautify(_ sql: String, backslashEscapes: Bool = false, uppercaseKeywords: Bool = true, indent: String = "  ", layout: Layout = .standard) throws -> String {
+        let tabular = layout != .standard
+        let indent = tabular ? String(repeating: " ", count: 10) : indent
+        /// The first word of a long keyword fills the column: "LEFT      JOIN".
+        func column(_ keyword: String) -> String {
+            guard tabular else { return keyword }
+            var words = [keyword]
+            if keyword.count >= 10 { words = keyword.split(separator: " ", maxSplits: 1).map(String.init) }
+            let gap = String(repeating: " ", count: max(0, 9 - words[0].count))
+            words[0] = layout == .tabularLeft ? words[0] + gap : gap + words[0]
+            return words.joined(separator: " ")
+        }
         let all = try pieces(sql, backslashEscapes: backslashEscapes)
         var out = ""
         var lineIsEmpty = true
@@ -202,15 +221,15 @@ public enum SQLFormatter {
                     emit(text, space: !afterOpener)
                 } else if clauses.contains(piece.upper), !(piece.upper == "SET" && previous?.upper == "DEFAULT") {
                     if !lineIsEmpty, pending == nil { breakLine(level) } else if let owed = pending { pending = (level, owed.blank) }
-                    emit(text)
+                    emit(column(text))
                     inClause = true
                     // SELECT DISTINCT stays together.
-                    if !(piece.upper == "SELECT" && (next?.upper == "DISTINCT" || next?.upper == "ALL")) {
+                    if !tabular, !(piece.upper == "SELECT" && (next?.upper == "DISTINCT" || next?.upper == "ALL")) {
                         pending = (level + 1, false)
                     }
                 } else if piece.upper == "DISTINCT" || piece.upper == "ALL", previous?.upper == "SELECT" {
                     emit(text)
-                    pending = (level + 1, false)
+                    if !tabular { pending = (level + 1, false) }
                 } else if setOperations.contains(piece.upper) {
                     pending = nil
                     breakLine(level)
@@ -218,16 +237,16 @@ public enum SQLFormatter {
                     inClause = false
                 } else if piece.upper.hasSuffix("JOIN") {
                     pending = nil
-                    breakLine(level + 1)
-                    emit(text)
+                    breakLine(tabular ? level : level + 1)
+                    emit(column(text))
                 } else if piece.upper == "AND" || piece.upper == "OR" {
                     if piece.upper == "AND", betweenOpen {
                         betweenOpen = false
                         emit(text)
                     } else {
                         pending = nil
-                        breakLine(contentLevel)
-                        emit(text)
+                        breakLine(tabular && inClause ? level : contentLevel)
+                        emit(tabular && inClause ? column(text) : text)
                     }
                 } else {
                     if piece.upper == "BETWEEN" { betweenOpen = true }

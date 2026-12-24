@@ -14,7 +14,7 @@ public enum EditorAction: Sendable {
 
 /// The editor's text commands, worked out on plain text so they can be tested without a window.
 public enum SQLEditing {
-    public static func edit(_ action: EditorAction, text: String, selection: NSRange, backslashEscapes: Bool = false, indent: String = "  ") throws -> TextEdit? {
+    public static func edit(_ action: EditorAction, text: String, selection: NSRange, backslashEscapes: Bool = false, indent: String = "  ", layout: SQLFormatter.Layout = .standard) throws -> TextEdit? {
         let whole = text as NSString
         let location = min(selection.location, whole.length)
         let selected = NSRange(location: location, length: min(selection.length, whole.length - location))
@@ -25,7 +25,7 @@ public enum SQLEditing {
             let source = whole.substring(with: range)
             guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let result = action == .beautify
-                ? try SQLFormatter.beautify(source, backslashEscapes: backslashEscapes, indent: indent)
+                ? try SQLFormatter.beautify(source, backslashEscapes: backslashEscapes, indent: indent, layout: layout)
                 : try SQLFormatter.uglify(source, backslashEscapes: backslashEscapes)
             guard result != source else { return nil }
             let length = (result as NSString).length
@@ -184,6 +184,20 @@ public final class EditorSettings {
     public var keptTabs: KeptTabs { didSet { defaults.set(keptTabs.rawValue, forKey: "editor.keptTabs") } }
     public var resultMode: ResultMode { didSet { defaults.set(resultMode.rawValue, forKey: "editor.resultMode") } }
 
+    /// How Beautify lays SQL out; the tabular ones ignore the indent settings.
+    public var layout: SQLFormatter.Layout { didSet { defaults.set(layout.rawValue, forKey: "editor.layout") } }
+
+    public enum KeyBinding: String, CaseIterable, Sendable {
+        case sublime = "Sublime (Default)"
+        case vim = "Vim"
+    }
+
+    public var keyBinding: KeyBinding { didSet { defaults.set(keyBinding.rawValue, forKey: "editor.keyBinding") } }
+    /// The statement ⌘↩ would run has a background.
+    public var highlightsStatement: Bool { didSet { defaults.set(highlightsStatement, forKey: "editor.highlightsStatement") } }
+    /// Spaces, tabs and line ends are drawn.
+    public var showsInvisibles: Bool { didSet { defaults.set(showsInvisibles, forKey: "editor.showsInvisibles") } }
+
     /// Ask for the values of named parameters before a statement runs.
     public var asksParameters: Bool { didSet { defaults.set(asksParameters, forKey: "editor.asksParameters") } }
     public var parametersInQuotes: Bool { didSet { defaults.set(parametersInQuotes, forKey: "editor.parametersInQuotes") } }
@@ -209,6 +223,10 @@ public final class EditorSettings {
         func choice<T: RawRepresentable>(_ key: String, _ otherwise: T) -> T where T.RawValue == String {
             defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? otherwise
         }
+        layout = choice("editor.layout", .standard)
+        keyBinding = choice("editor.keyBinding", .sublime)
+        highlightsStatement = defaults.object(forKey: "editor.highlightsStatement") as? Bool ?? true
+        showsInvisibles = defaults.bool(forKey: "editor.showsInvisibles")
         prefixesSchemas = defaults.bool(forKey: "editor.prefixesSchemas")
         completeKey = choice("editor.completeKey", .either)
         closesPairs = defaults.object(forKey: "editor.closesPairs") as? Bool ?? true

@@ -24,11 +24,21 @@ struct SQLTextView: NSViewRepresentable {
     var identifier = "query.editor"
     /// A text to read: it can be selected and searched, not changed.
     var readOnly = false
+    /// Line numbers and the triangles that fold lines.
+    var showsGutter = false
+    var showsInvisibles = false
+    var vim = false
+    /// The statement ⌘↩ would run, for its background; `nil` when it is not to be shown.
+    var currentStatement: ((String, NSRange) -> NSRange?)?
+    /// "NORMAL", "INSERT" and so on, with the command being typed.
+    var onVimState: (String) -> Void = { _ in }
+    var onSave: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+    func makeNSView(context: Context) -> EditorContainer {
+        let container = EditorContainer(gutter: showsGutter)
+        let scroll = container.scroll
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -40,6 +50,12 @@ struct SQLTextView: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         scroll.documentView = view
+        // Folding and the gutter need the classic layout manager.
+        view.layoutManager?.delegate = view
+        view.gutter = container.gutter
+        container.gutter?.view = view
+        scroll.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.watchScrolling(of: scroll.contentView)
         view.coordinator = context.coordinator
         view.delegate = context.coordinator
         view.isRichText = false
@@ -66,18 +82,22 @@ struct SQLTextView: NSViewRepresentable {
         view.setAccessibilityIdentifier(identifier)
         view.string = text
         context.coordinator.view = view
+        view.textStorage?.delegate = context.coordinator
         context.coordinator.editRevision = editRevision
         context.coordinator.colour()
         applyWrap(scroll, view)
-        return scroll
+        context.coordinator.setVim(vim)
+        return container
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ container: EditorContainer, context: Context) {
+        let scroll = container.scroll
         let coordinator = context.coordinator
         let styleChanged = coordinator.parent.style.id != style.id
         let placed = coordinator.parent.revision != revision
         let fontChanged = coordinator.parent.fontSize != fontSize
         let wrapChanged = coordinator.parent.wrapLines != wrapLines
+        let marksChanged = coordinator.parent.showsInvisibles != showsInvisibles || (coordinator.parent.currentStatement == nil) != (currentStatement == nil)
         coordinator.parent = self
         guard let view = coordinator.view else { return }
         if view.string != text {
@@ -97,6 +117,11 @@ struct SQLTextView: NSViewRepresentable {
             coordinator.editRevision = editRevision
             // After this update: the change sets the text binding.
             DispatchQueue.main.async { coordinator.apply(edit) }
+        }
+        if coordinator.vimIsOn != vim { coordinator.setVim(vim) }
+        if marksChanged {
+            coordinator.findCurrentStatement()
+            view.needsDisplay = true
         }
         view.insertionPointColor = NSColor(style.foreground.color)
         view.selectedTextAttributes = [.backgroundColor: NSColor(style.accent.color).withAlphaComponent(0.30)]
@@ -123,15 +148,104 @@ struct SQLTextView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: SQLTextView
-        weak var view: NSTextView?
+        weak var view: EditorTextView?
 
         init(_ parent: SQLTextView) {
             self.parent = parent
         }
 
         var editRevision = 0
+
+        // MARK: Marks beside and behind the text
+
+        private var scrolling: NSObjectProtocol?
+
+        func watchScrolling(of clip: NSClipView) {
+            scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.view?.gutter?.needsDisplay = true }
+            }
+        }
+
+        isolated deinit {
+            if let scrolling { NotificationCenter.default.removeObserver(scrolling) }
+        }
+
+        /// The folded parts move with the text before them.
+        nonisolated func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
+            guard mask.contains(.editedCharacters) else { return }
+            MainActor.assumeIsolated {
+                guard let view, !view.folded.isEmpty else { return }
+                view.folded = EditorFolding.shifted(view.folded, edited: range, delta: delta)
+            }
+        }
+
+        /// Texts longer than this get no folding and no highlighted statement: finding them at every key takes too long.
+        private static let markLimit = 300_000
+
+        func findCurrentStatement() {
+            guard let view else { return }
+            let found = (view.string as NSString).length <= Self.markLimit ? parent.currentStatement?(view.string, view.selectedRange()) : nil
+            guard found != view.statement else { return }
+            view.statement = found
+            view.needsDisplay = true
+        }
+
+        private func updateGutter() {
+            guard let view, let gutter = view.gutter else { return }
+            gutter.numberColor = NSColor(parent.style.muted.color)
+            gutter.fontSize = parent.fontSize
+            let whole = view.string as NSString
+            gutter.update(text: whole, regions: whole.length <= Self.markLimit
+                ? EditorFolding.regions(in: view.string, sql: parent.sql, backslashEscapes: parent.backslashEscapes) : [])
+        }
+
+        // MARK: Vim
+
+        var vim: VimKeys?
+        var vimIsOn: Bool { vim != nil }
+
+        func setVim(_ on: Bool) {
+            guard on != vimIsOn else { return }
+            vim = on && !parent.readOnly ? VimKeys() : nil
+            reportVim()
+        }
+
+        func reportVim() {
+            view?.needsDisplay = true
+            let state = vim.map { $0.typed.isEmpty ? $0.mode.rawValue : "\($0.mode.rawValue)  \($0.typed)" } ?? ""
+            let report = parent.onVimState
+            // The key may arrive while a view is being updated.
+            DispatchQueue.main.async { report(state) }
+        }
+
+        func follow(_ outcome: VimKeys.Outcome) {
+            guard let view else { return }
+            if let edit = outcome.edit { apply(edit) }
+            if let selection = outcome.selection {
+                view.setSelectedRange(selection)
+                view.scrollRangeToVisible(selection)
+            }
+            switch outcome.action {
+            case .undo, .redo:
+                if outcome.action == .undo { view.undoManager?.undo() } else { view.undoManager?.redo() }
+                // Undo selects what came back; Vim stands at its start.
+                view.setSelectedRange(NSRange(location: VimKeys.onCharacter(view.string as NSString, view.selectedRange().location), length: 0))
+            case .find, .findNext, .findPrevious:
+                let item = NSMenuItem()
+                let action: NSTextFinder.Action = outcome.action == .find ? .showFindInterface : outcome.action == .findNext ? .nextMatch : .previousMatch
+                item.tag = action.rawValue
+                view.performTextFinderAction(item)
+            case .joinHalfPage(let direction):
+                for _ in 0..<max(1, Int(view.visibleRect.height / 2 / max(1, parent.fontSize * 1.3))) {
+                    if direction > 0 { view.moveDown(nil) } else { view.moveUp(nil) }
+                }
+            case .save: parent.onSave()
+            case nil: break
+            }
+            reportVim()
+        }
 
         /// Makes a change the way typing does, so ⌘Z takes it back.
         func apply(_ edit: TextEdit) {
@@ -149,6 +263,7 @@ struct SQLTextView: NSViewRepresentable {
             guard let view else { return }
             parent.text = view.string
             colour()
+            findCurrentStatement()
             suggestWhileTyping()
             uppercaseKeyword()
         }
@@ -162,7 +277,10 @@ struct SQLTextView: NSViewRepresentable {
         private var forcedList = false
 
         func suggestions(forced: Bool) -> SQLCompleter.Suggestions? {
-            guard parent.sql, let view, view.selectedRange().length == 0 else { return nil }
+            guard let view, view.selectedRange().length == 0, view.carets.count < 2 else { return nil }
+            guard parent.sql else {
+                return MongoCompleter.suggestions(text: view.string, caret: view.selectedRange().location, catalog: parent.catalog(), forced: forced)
+            }
             return SQLCompleter.suggestions(
                 text: view.string, caret: view.selectedRange().location, catalog: parent.catalog(), options: parent.completion,
                 backslashEscapes: parent.backslashEscapes, forced: forced
@@ -200,7 +318,7 @@ struct SQLTextView: NSViewRepresentable {
                 guard let query = try? QueryLibrary.text(of: file) else { return hideSuggestions() }
                 text = query.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                text = item + (parent.spaceAfterSuggestion ? " " : "")
+                text = item.hasSuffix("(") ? item : item + (parent.spaceAfterSuggestion ? " " : "")
             }
             hideSuggestions()
             guard view.shouldChangeText(in: found.range, replacementString: text) else { return }
@@ -247,6 +365,11 @@ struct SQLTextView: NSViewRepresentable {
             guard let view else { return }
             let range = view.selectedRange()
             if range != parent.selection { parent.selection = range }
+            findCurrentStatement()
+            if vim != nil, view.isUsingMouse {
+                vim?.placed(range, in: view.string)
+                reportVim()
+            }
             // The caret was moved by hand (a click, an arrow key): the list is for another place now.
             // A typed letter or a deletion moves it too, but then the list follows (see `suggestWhileTyping`).
             if popup.isVisible, !typedWordKey, typedKey != "\u{7F}" { hideSuggestions() }
@@ -277,6 +400,8 @@ struct SQLTextView: NSViewRepresentable {
             }
             storage.endEditing()
             view.typingAttributes = [.font: parent.font, .foregroundColor: NSColor(style.foreground.color)]
+            findCurrentStatement()
+            updateGutter()
         }
     }
 }
@@ -315,49 +440,316 @@ final class EditorTextView: NSTextView {
         guard word.length > 0 else { return }
         let ranges = Self.occurrences(of: (string as NSString).substring(with: word), in: string)
         guard !ranges.isEmpty else { return }
-        setSelectedRanges(ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
-        linked = ranges
+        setCarets(ranges.map(Caret.init))
     }
 
-    /// The places "Select all Words" chose. Typing and Backspace go to all of them, until the
-    /// selection is moved by anything else.
-    private var linked: [NSRange]?
-    private var applyingLinked = false
+    // MARK: Several carets
+
+    /// The places typing goes to; empty while there is only the usual caret. They last until the selection
+    /// is moved by anything else.
+    private(set) var carets: [Caret] = []
+    private var placingCarets = false
+    /// ⌘D began on a word, not on a selection: only whole words are added.
+    private var addsWholeWords = false
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        if !applyingLinked { linked = nil }
+        if !placingCarets, !carets.isEmpty {
+            carets = []
+            needsDisplay = true
+        }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
     }
 
-    /// Changes every linked place at once. False when there are none, so the usual editing goes on.
-    private func changeLinked(_ change: (NSRange) -> (NSRange, String)) -> Bool {
-        guard let places = linked, places.count > 1, let storage = textStorage else { return false }
-        let edits = places.map(change)
+    func setCarets(_ wanted: [Caret]) {
+        let places = EditorCarets.merged(wanted)
+        guard let last = places.last else { return }
+        placingCarets = true
+        carets = places.count > 1 ? places : []
+        // The system can hold several selections, but not several empty ones: those are drawn here.
+        let chosen = places.filter { $0.range.length > 0 }.map { NSValue(range: $0.range) }
+        super.setSelectedRanges(chosen.isEmpty ? [NSValue(range: last.range)] : chosen, affinity: .downstream, stillSelecting: false)
+        placingCarets = false
+        needsDisplay = true
+    }
+
+    /// The carets, or the usual one.
+    private var allCarets: [Caret] { carets.isEmpty ? [Caret(selectedRange())] : carets }
+
+    /// Changes every caret's place at once. False when there is only one, so the usual editing goes on.
+    private func changeCarets(_ change: (NSRange) -> (NSRange, String)) -> Bool {
+        guard carets.count > 1, isEditable, let storage = textStorage else { return false }
+        var edits: [(NSRange, String)] = []
+        for edit in carets.map({ change($0.range) }) {
+            // Two carets next to each other must not take the same character twice.
+            if let last = edits.last, edit.0.location < last.0.location + last.0.length { continue }
+            edits.append(edit)
+        }
         guard shouldChangeText(inRanges: edits.map { NSValue(range: $0.0) }, replacementStrings: edits.map(\.1)) else { return true }
-        applyingLinked = true
-        defer { applyingLinked = false }
+        placingCarets = true
         storage.beginEditing()
-        var carets: [NSRange] = []
+        var placed: [Caret] = []
         var shift = 0
         for (range, text) in edits {
             let at = NSRange(location: range.location + shift, length: range.length)
             storage.replaceCharacters(in: at, with: text)
             let length = (text as NSString).length
-            carets.append(NSRange(location: at.location + length, length: 0))
+            placed.append(Caret(at.location + length))
             shift += length - range.length
         }
         storage.endEditing()
         didChangeText()
-        linked = carets
-        if let last = carets.last {
-            super.setSelectedRanges([NSValue(range: last)], affinity: .downstream, stillSelecting: false)
-        }
+        placingCarets = false
+        setCarets(placed)
         return true
+    }
+
+    /// ⌘D in the editor (in a grid it duplicates the rows): the word at the caret, then each next place of it.
+    @objc func duplicateRows(_ sender: Any?) {
+        if carets.isEmpty, selectedRange().length == 0 {
+            selectCurrentWord(sender)
+            addsWholeWords = true
+            return
+        }
+        if carets.isEmpty, (string as NSString).substring(with: selectedRange()).contains(where: { !$0.isLetter && !$0.isNumber && $0 != "_" }) { addsWholeWords = false }
+        guard let next = EditorCarets.nextOccurrence(after: allCarets, wholeWords: addsWholeWords, in: string) else { return }
+        setCarets(allCarets + [Caret(next)])
+        scrollRangeToVisible(next)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(duplicateRows(_:)) || item.action == #selector(selectAllWords(_:)) { return (string as NSString).length > 0 }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// Where the mouse is, as a place between two characters.
+    private func place(of event: NSEvent) -> Int {
+        characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if let fold = foldMark(at: convert(event.locationInWindow, from: nil)) {
+            unfold(fold)
+            return
+        }
+        if keys == .command, isEditable {
+            window?.makeFirstResponder(self)
+            let at = place(of: event)
+            // A second click on a caret takes it away.
+            let rest = allCarets.filter { !($0.range.length == 0 && $0.head == at) }
+            setCarets(rest.count < allCarets.count && !rest.isEmpty ? rest : allCarets + [Caret(at)])
+            return
+        }
+        if keys == .option, isEditable, let window {
+            window.makeFirstResponder(self)
+            let start = place(of: event)
+            setSelectedRange(NSRange(location: start, length: 0))
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+                autoscroll(with: next)
+                setCarets(EditorCarets.block(from: start, to: place(of: next), in: string as NSString))
+            }
+            return
+        }
+        isUsingMouse = true
+        super.mouseDown(with: event)
+        isUsingMouse = false
+    }
+
+    /// The selection is being changed with the mouse.
+    private(set) var isUsingMouse = false
+
+    /// The arrow keys and the like, for all carets.
+    override func doCommand(by selector: Selector) {
+        guard carets.count > 1 else { return super.doCommand(by: selector) }
+        let moves: [Selector: (EditorCarets.Move, Bool)] = [
+            #selector(moveLeft(_:)): (.left, false), #selector(moveRight(_:)): (.right, false),
+            #selector(moveUp(_:)): (.up, false), #selector(moveDown(_:)): (.down, false),
+            #selector(moveWordLeft(_:)): (.wordLeft, false), #selector(moveWordRight(_:)): (.wordRight, false),
+            #selector(moveToLeftEndOfLine(_:)): (.lineStart, false), #selector(moveToRightEndOfLine(_:)): (.lineEnd, false),
+            #selector(moveToBeginningOfLine(_:)): (.lineStart, false), #selector(moveToEndOfLine(_:)): (.lineEnd, false),
+            #selector(moveToBeginningOfParagraph(_:)): (.lineStart, false), #selector(moveToEndOfParagraph(_:)): (.lineEnd, false),
+            #selector(moveLeftAndModifySelection(_:)): (.left, true), #selector(moveRightAndModifySelection(_:)): (.right, true),
+            #selector(moveUpAndModifySelection(_:)): (.up, true), #selector(moveDownAndModifySelection(_:)): (.down, true),
+            #selector(moveWordLeftAndModifySelection(_:)): (.wordLeft, true), #selector(moveWordRightAndModifySelection(_:)): (.wordRight, true),
+            #selector(moveToLeftEndOfLineAndModifySelection(_:)): (.lineStart, true),
+            #selector(moveToRightEndOfLineAndModifySelection(_:)): (.lineEnd, true),
+        ]
+        let text = string as NSString
+        if let (move, extending) = moves[selector] {
+            setCarets(EditorCarets.moved(carets, move, extending: extending, in: text))
+            return
+        }
+        /// What a delete key takes: the selection, or what lies between the caret and the move's target.
+        func delete(_ move: EditorCarets.Move) {
+            _ = changeCarets { place in
+                if place.length > 0 { return (place, "") }
+                let other = EditorCarets.target(move, from: place.location, in: text)
+                return (NSRange(location: min(other, place.location), length: abs(other - place.location)), "")
+            }
+        }
+        switch selector {
+        case #selector(deleteBackward(_:)): delete(.left)
+        case #selector(deleteForward(_:)): delete(.right)
+        case #selector(deleteWordBackward(_:)): delete(.wordLeft)
+        case #selector(deleteWordForward(_:)): delete(.wordRight)
+        case #selector(deleteToBeginningOfLine(_:)): delete(.lineStart)
+        case #selector(insertNewline(_:)): _ = changeCarets { ($0, "\n") }
+        case #selector(insertTab(_:)):
+            let step = coordinator?.parent.typing.indent ?? "\t"
+            _ = changeCarets { ($0, step) }
+        default: super.doCommand(by: selector)
+        }
+    }
+
+    /// Each caret gets its own line of the clipboard when there are as many, else all of it.
+    override func paste(_ sender: Any?) {
+        guard carets.count > 1, let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        var lines = text.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        let own = lines.count == carets.count
+        var index = -1
+        _ = changeCarets { place in
+            index += 1
+            return (place, own ? lines[index] : text)
+        }
+    }
+
+    // MARK: Folding
+
+    var gutter: EditorGutter?
+    /// The hidden parts of the text.
+    var folded: [NSRange] = []
+    /// The statement ⌘↩ would run.
+    var statement: NSRange?
+
+    /// The line's region opens or closes. Lines count from 1.
+    func toggleFold(atLine number: Int) {
+        guard let gutter, gutter.lineStarts.indices.contains(number - 1) else { return }
+        let start = gutter.lineStarts[number - 1]
+        guard let region = gutter.regions.first(where: { $0.line == start }) else { return }
+        if folded.contains(region.hidden) { return unfold(region.hidden) }
+        // The caret must not stay where it cannot be seen.
+        let caret = selectedRange()
+        folded.removeAll { NSIntersectionRange($0, region.hidden).length > 0 && $0.length < region.hidden.length }
+        folded.append(region.hidden)
+        foldsChanged(region.hidden)
+        if caret.location > region.hidden.location, caret.location <= region.hidden.location + region.hidden.length {
+            setSelectedRange(NSRange(location: region.hidden.location, length: 0))
+        }
+    }
+
+    func unfold(_ range: NSRange) {
+        folded.removeAll { $0 == range }
+        foldsChanged(range)
+    }
+
+    private func foldsChanged(_ range: NSRange) {
+        guard let layoutManager else { return }
+        layoutManager.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
+        layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        needsDisplay = true
+        gutter?.needsDisplay = true
+    }
+
+    /// The fold whose "⋯" is at the point.
+    private func foldMark(at point: NSPoint) -> NSRange? {
+        folded.first { markRect(of: $0)?.contains(point) == true }
+    }
+
+    private static let markWidth: CGFloat = 22
+
+    private func markRect(of fold: NSRange) -> NSRect? {
+        guard let layoutManager, fold.location < (string as NSString).length else { return nil }
+        // A fold inside another one shows no mark.
+        if folded.contains(where: { $0 != fold && NSLocationInRange(fold.location, $0) }) { return nil }
+        let glyph = layoutManager.glyphIndexForCharacter(at: fold.location)
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = line.minX + layoutManager.location(forGlyphAt: glyph).x
+        return NSRect(x: x + textContainerOrigin.x + 2, y: line.minY + textContainerOrigin.y + 2, width: Self.markWidth - 4, height: line.height - 4)
+    }
+
+    /// The selection must not end inside a folded part: showing it would be impossible, so the fold opens.
+    override func scrollRangeToVisible(_ range: NSRange) {
+        for fold in folded where range.location > fold.location && range.location < fold.location + fold.length { unfold(fold) }
+        super.scrollRangeToVisible(range)
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let layoutManager, let textContainer, let coordinator else { return super.draw(dirtyRect) }
+        let origin = textContainerOrigin
+        let text = string as NSString
+        let accent = NSColor(coordinator.parent.style.accent.color)
+        if let statement, statement.length > 0, statement.location + statement.length <= text.length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: statement, actualCharacterRange: nil)
+            var box = NSRect.null
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in box = box.union(rect) }
+            if !box.isNull {
+                accent.withAlphaComponent(0.08).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 3, y: box.minY + origin.y - 1, width: max(0, bounds.width - 6), height: box.height + 2), xRadius: 5, yRadius: 5).fill()
+            }
+        }
+        super.draw(dirtyRect)
+        let muted = NSColor(coordinator.parent.style.muted.color)
+        let font = coordinator.parent.font
+        if coordinator.parent.showsInvisibles {
+            let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+            let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: muted.withAlphaComponent(0.7)]
+            for index in shown.location..<(shown.location + shown.length) {
+                let mark: NSString
+                switch text.character(at: index) {
+                case 32: mark = "·"
+                case 9: mark = "→"
+                case 10: mark = "¬"
+                default: continue
+                }
+                if folded.contains(where: { NSLocationInRange(index, $0) }) { continue }
+                let glyph = layoutManager.glyphIndexForCharacter(at: index)
+                let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                mark.draw(at: NSPoint(x: line.minX + layoutManager.location(forGlyphAt: glyph).x + origin.x, y: line.minY + origin.y), withAttributes: attributes)
+            }
+        }
+        for fold in folded {
+            guard let rect = markRect(of: fold) else { continue }
+            muted.withAlphaComponent(0.25).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            NSColor(coordinator.parent.style.foreground.color).setFill()
+            for dot in 0..<3 { NSBezierPath(ovalIn: NSRect(x: rect.midX - 6 + CGFloat(dot) * 5, y: rect.midY - 1, width: 2, height: 2)).fill() }
+        }
+        guard window?.firstResponder === self else { return }
+        insertionPointColor.setFill()
+        for caret in carets where caret.range.length == 0 {
+            if let rect = caretRect(at: caret.head) { rect.fill() }
+        }
+        // Vim's normal mode stands on a character.
+        if let mode = coordinator.vim?.mode, mode == .normal, let rect = caretRect(at: selectedRange().location) {
+            let width = ("0" as NSString).size(withAttributes: [.font: font]).width
+            insertionPointColor.withAlphaComponent(0.4).setFill()
+            NSRect(x: rect.minX, y: rect.minY, width: width, height: rect.height).fill()
+        }
+    }
+
+    private func caretRect(at index: Int) -> NSRect? {
+        guard let layoutManager, let textContainer else { return nil }
+        let length = (string as NSString).length
+        let height = layoutManager.defaultLineHeight(for: coordinator?.parent.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular))
+        if index >= length, layoutManager.extraLineFragmentTextContainer != nil || length == 0 {
+            let line = layoutManager.extraLineFragmentRect
+            return NSRect(x: line.minX + textContainer.lineFragmentPadding + textContainerOrigin.x, y: line.minY + textContainerOrigin.y, width: 1.5, height: height)
+        }
+        let atEnd = index >= length
+        let glyph = layoutManager.glyphIndexForCharacter(at: atEnd ? length - 1 : index)
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        var x = layoutManager.location(forGlyphAt: glyph).x
+        if atEnd { x = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).maxX }
+        return NSRect(x: line.minX + x + textContainerOrigin.x, y: line.minY + textContainerOrigin.y, width: 1.5, height: height)
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
-        if changeLinked({ ($0, text) }) { return }
+        if changeCarets({ ($0, text) }) { return }
         // Only what is typed: a paste keeps its text as it is.
         if coordinator?.typedKey == text, coordinator?.parent.typing.closesPairs == true, replacementRange.location == NSNotFound {
             switch TypingHelp.pair(for: text, selection: selectedRange(), in: self.string) {
@@ -377,9 +769,10 @@ final class EditorTextView: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
-        let done = changeLinked { place in
+        let done = changeCarets { place in
             if place.length > 0 { return (place, "") }
-            return place.location > 0 ? (NSRange(location: place.location - 1, length: 1), "") : (place, "")
+            let from = EditorCarets.target(.left, from: place.location, in: self.string as NSString)
+            return (NSRange(location: from, length: place.location - from), "")
         }
         if done { return }
         // An empty pair goes together.
@@ -431,6 +824,33 @@ final class EditorTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         guard let coordinator else { return super.keyDown(with: event) }
         let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // Vim takes the keys first, except those of the suggestion list while text is typed.
+        if coordinator.vim != nil, !keys.contains(.command) {
+            if event.keyCode == 53 || (keys == .control && event.charactersIgnoringModifiers == "[") {
+                coordinator.hideSuggestions()
+                if let outcome = coordinator.vim?.escape(text: string, selection: carets.isEmpty ? selectedRange() : NSRange(location: carets[0].head, length: 0)) {
+                    coordinator.follow(outcome)
+                }
+                return
+            }
+            let special: [UInt16: String] = [123: "h", 124: "l", 125: "j", 126: "k", 51: "h", 36: "j", 76: "j", 115: "0", 119: "$"]
+            let key = special[event.keyCode] ?? (keys == .control ? event.charactersIgnoringModifiers : event.characters) ?? ""
+            if coordinator.vim?.mode != .insert, key.count == 1,
+               let outcome = coordinator.vim?.press(key, control: keys == .control, text: string, selection: selectedRange()), !outcome.passes {
+                coordinator.follow(outcome)
+                return
+            }
+        }
+        // ⌃⇧↑ and ⌃⇧↓: one caret more, on the next line.
+        if keys == [.control, .shift], event.keyCode == 125 || event.keyCode == 126, isEditable {
+            setCarets(EditorCarets.addingLine(allCarets, up: event.keyCode == 126, in: string as NSString))
+            return
+        }
+        if carets.count > 1, event.keyCode == 53 {
+            // Esc goes back to one caret.
+            setSelectedRange(NSRange(location: carets[0].head, length: 0))
+            return
+        }
         if coordinator.popup.isVisible {
             switch (event.keyCode, keys) {
             case (125, []), (45, .control):  // ↓, ⌃N
@@ -479,5 +899,47 @@ final class EditorTextView: NSTextView {
     override func scrollWheel(with event: NSEvent) {
         coordinator?.hideSuggestions()
         super.scrollWheel(with: event)
+    }
+}
+
+/// Folded text takes no room: its first character is the width of the "⋯" drawn there, the others are not laid out.
+extension EditorTextView: @preconcurrency NSLayoutManagerDelegate {
+    /// Lines moved (wrapping, text size, window width): the numbers and the statement's background move with them.
+    func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor textContainer: NSTextContainer?, atEnd layoutFinishedFlag: Bool) {
+        gutter?.needsDisplay = true
+        if statement != nil { needsDisplay = true }
+    }
+
+    func layoutManager(
+        _ manager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties: UnsafePointer<NSLayoutManager.GlyphProperty>,
+        characterIndexes: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange
+    ) -> Int {
+        guard !folded.isEmpty, range.length > 0 else { return 0 }
+        let first = characterIndexes[0], last = characterIndexes[range.length - 1]
+        guard folded.contains(where: { $0.location <= last && $0.location + $0.length > first }) else { return 0 }
+        var changed = Array(UnsafeBufferPointer(start: properties, count: range.length))
+        for index in 0..<range.length {
+            let place = characterIndexes[index]
+            guard let fold = folded.first(where: { NSLocationInRange(place, $0) }) else { continue }
+            let inner = folded.contains { $0 != fold && NSLocationInRange(place, $0) && $0.location < place }
+            // A line break is a sign without width: as an empty glyph it would still begin a new line.
+            let isBreak = (string as NSString).character(at: place) == 10
+            changed[index] = (place == fold.location && !inner) || isBreak ? .controlCharacter : .null
+        }
+        manager.setGlyphs(glyphs, properties: changed, characterIndexes: characterIndexes, font: font, forGlyphRange: range)
+        return range.length
+    }
+
+    func layoutManager(_ manager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction, forControlCharacterAt index: Int) -> NSLayoutManager.ControlCharacterAction {
+        guard let fold = folded.first(where: { NSLocationInRange(index, $0) }) else { return action }
+        let inner = folded.contains { $0 != fold && NSLocationInRange(index, $0) && $0.location < index }
+        return fold.location == index && !inner ? .whitespace : .zeroAdvancement
+    }
+
+    func layoutManager(
+        _ manager: NSLayoutManager, boundingBoxForControlGlyphAt glyph: Int, for container: NSTextContainer, proposedLineFragment line: NSRect,
+        glyphPosition: NSPoint, characterIndex: Int
+    ) -> NSRect {
+        NSRect(x: glyphPosition.x, y: glyphPosition.y, width: Self.markWidth, height: line.height)
     }
 }

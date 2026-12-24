@@ -194,6 +194,8 @@ final class DebugDriver: NSObject {
         case "click":
             let element = try find(target, index: index)
             return try click(element, count: command["count"] as? Int ?? 1, right: false, modifiers: try flags(command["modifiers"] as? [String] ?? []))
+        case "drag":
+            return try drag(command["points"] as? [String] ?? [], modifiers: try flags(command["modifiers"] as? [String] ?? []))
         case "type":
             return try type(command["text"] as? String ?? "", into: target.isEmpty ? nil : try find(target, index: index))
         case "key":
@@ -437,6 +439,26 @@ final class DebugDriver: NSObject {
             }
         }
         return "clicked \(element.line.trimmingCharacters(in: .whitespaces))"
+    }
+
+    /// Presses at the first point of the front window, moves over the others and lets go at the last one.
+    /// Points are "x,y" from the window's top left corner, as in a screenshot; one point is a click.
+    private func drag(_ points: [String], modifiers: NSEvent.ModifierFlags) throws -> String {
+        guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible) else { throw Failure(description: "no window is open") }
+        let places = points.compactMap { text -> NSPoint? in
+            let parts = text.split(separator: ",").compactMap { Double($0) }
+            return parts.count == 2 ? NSPoint(x: parts[0], y: window.frame.height - parts[1]) : nil
+        }
+        guard let first = places.first, let last = places.last, places.count == points.count else { throw Failure(description: "give points as x,y") }
+        focus(window)
+        for (type, place) in [(NSEvent.EventType.leftMouseDown, first)] + places.dropFirst().map({ (.leftMouseDragged, $0) }) + [(.leftMouseUp, last)] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: place, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+            ) else { continue }
+            NSApp.postEvent(event, atStart: false)
+        }
+        return "dragged over \(places.count) points"
     }
 
     /// `NSEvent.mouseEvent` makes right-button events with the left button's number, and SwiftUI's

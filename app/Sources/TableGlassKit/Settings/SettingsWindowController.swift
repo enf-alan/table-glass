@@ -9,7 +9,7 @@ final class SettingsWindowController: NSWindowController {
 
     init(appearanceStore: AppearanceStore, settings: AppSettings = .shared, editor: EditorSettings = .shared) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 620),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -62,6 +62,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case completeKey, uppercasesKeywords, closesPairs, indentsWithTabs, indentWidth, keptTabs, resultMode
     case asksParameters, parametersInQuotes, parameterFormat, parameterExample
     case autoSavesQueries, prefixesSchemas
+    case layout, keyBinding, highlightsStatement, showsInvisibles
     case lightStyle, darkStyle, opacity, blur
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
@@ -76,7 +77,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
-        case .autoSavesQueries, .prefixesSchemas: .editor
+        case .autoSavesQueries, .prefixesSchemas, .layout, .keyBinding, .highlightsStatement, .showsInvisibles: .editor
         case .lightStyle, .darkStyle, .opacity, .blur: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
@@ -115,6 +116,10 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .resultMode: "Result view mode"
         case .autoSavesQueries: "Automatically save queries while editing"
         case .prefixesSchemas: "Automatically prefix schemas"
+        case .layout: "Indent type"
+        case .keyBinding: "Key binding"
+        case .highlightsStatement: "Highlight current query"
+        case .showsInvisibles: "Show invisible characters"
         case .asksParameters: "Enable query params"
         case .parametersInQuotes: "Allow searching for variables in quotes"
         case .parameterFormat: "Variable format"
@@ -154,6 +159,10 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .resultMode: "append tabs"
         case .autoSavesQueries: "auto save file"
         case .prefixesSchemas: "autocomplete table suggestion"
+        case .layout: "beautify format style tabular"
+        case .keyBinding: "sublime vim keys modal"
+        case .highlightsStatement: "statement background"
+        case .showsInvisibles: "whitespace spaces tabs line ends"
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: "parameters variables placeholder"
         case .lightStyle, .darkStyle: "theme color colour"
         case .opacity, .blur: "transparent transparency glass background"
@@ -268,6 +277,9 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    // Shows that a long pane goes on below.
+                    .scrollIndicatorsFlash(trigger: model.pane)
+                    .scrollIndicators(.visible)
                 }
                 if !model.isSearching { footer }
                 if model.isSearching || model.pane != .keymap { Spacer(minLength: 0) }
@@ -275,7 +287,7 @@ struct SettingsView: View {
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: 800, height: 440)
+        .frame(width: 800, height: 620)
     }
 
     @ViewBuilder private func control(for item: SettingItem) -> some View {
@@ -333,12 +345,16 @@ struct SettingsView: View {
                 ForEach(EditorSettings.indentWidths, id: \.self) { Text("\($0)").tag($0) }
             }
             .labelsHidden().frame(width: 80, alignment: .leading)
-            .disabled(editor.indentsWithTabs)
+            .disabled(editor.indentsWithTabs || editor.layout != .standard)
             .uiID("settings.indentWidth", text: "\(editor.indentWidth)")
         case .keptTabs: choice($editor.keptTabs, id: "settings.keptTabs")
         case .resultMode: choice($editor.resultMode, id: "settings.resultMode")
         case .autoSavesQueries: toggle(Bindable(LibrarySettings.shared).autoSaves, id: "settings.autoSavesQueries")
         case .prefixesSchemas: toggle($editor.prefixesSchemas, id: "settings.prefixesSchemas")
+        case .layout: choice($editor.layout, id: "settings.layout")
+        case .keyBinding: choice($editor.keyBinding, id: "settings.keyBinding")
+        case .highlightsStatement: toggle($editor.highlightsStatement, id: "settings.highlightsStatement")
+        case .showsInvisibles: toggle($editor.showsInvisibles, id: "settings.showsInvisibles")
         case .asksParameters: toggle($editor.asksParameters, id: "settings.asksParameters")
         case .parametersInQuotes: toggle($editor.parametersInQuotes, id: "settings.parametersInQuotes")
         case .parameterFormat:
@@ -415,7 +431,7 @@ struct SettingsView: View {
         case .table:
             note("These apply to every table and query result.")
         case .editor:
-            note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-.")
+            note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-. The tabular indent types line the keywords up in a column of fixed width and ignore the indent settings.")
         case .themes:
             note("A connection can have its own styles, opacity and blur: set them in its connection form. "
                 + "With \"Reduce transparency\" on in macOS, windows are solid.")
