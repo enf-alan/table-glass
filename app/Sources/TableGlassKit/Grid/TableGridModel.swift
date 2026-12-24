@@ -70,6 +70,12 @@ public final class TableGridModel {
 
     // The filter bar.
     public var showsFilterBar = false
+    /// The gear's settings (see FilterSettings.swift).
+    @ObservationIgnored public var filterSettings = FilterSettings.shared
+    /// Counts up when a setting changed, so the bar is drawn again.
+    public private(set) var filterSettingsRevision = 0
+    /// Names this table among all tables of all connections, to remember whether its bar was open. `nil`: not remembered.
+    @ObservationIgnored public var filterPlace: String?
     public var filterLines: [FilterLine] = []
     /// The conditions the rows on screen were read with.
     public private(set) var appliedFilters: [GridFilter] = []
@@ -148,6 +154,7 @@ public final class TableGridModel {
             selectedRows = IndexSet()
             revision += 1
             isLoading = false
+            if isFirstLoad { openFilterBarAsSet() }
             isFirstLoad = false
             if total == nil || countIsStale {
                 let count = try? await browser.countRows(table: table, schema: schema, filters: appliedFilters)
@@ -166,7 +173,11 @@ public final class TableGridModel {
     /// The order the page is read in: the user's, else by primary key, so that rows
     /// keep their place from one read to the next (after a commit, between pages).
     var effectiveSorts: [GridSort] {
-        sorts.isEmpty ? columnInfo.filter(\.isPrimaryKey).map { GridSort(column: $0.name, descending: false) } : sorts
+        guard sorts.isEmpty else { return sorts }
+        // "Default Table Sort" of the filter settings; a query result has no such order.
+        let order = isQueryResult ? .ascending : filterSettings.tableSort
+        if order == .none { return [] }
+        return columnInfo.filter(\.isPrimaryKey).map { GridSort(column: $0.name, descending: order == .descending) }
     }
 
     /// Reads the page again, and counts the rows again.
@@ -541,8 +552,28 @@ public final class TableGridModel {
             self.column = column
         }
 
-        /// The condition of this line, or why it cannot be used.
-        public func filter() throws -> GridFilter {
+        /// What `column` holds for "Any column"; no column can have this name.
+        public static let anyColumn = "\u{0}any"
+        public var isAnyColumn: Bool { column == Self.anyColumn }
+
+        /// The condition of this line, or why it cannot be used. `columns`: the table's columns, for "Any column".
+        public func filter(columns: [String] = []) throws -> GridFilter {
+            if isAnyColumn {
+                guard !columns.isEmpty else { throw FilterProblem("The table has no column to look in.") }
+                switch op {
+                case .isNull, .isNotNull:
+                    return GridFilter(.anyColumn(columns: columns, op, values: []))
+                case .between, .notBetween:
+                    guard !value.isEmpty, !secondValue.isEmpty else { throw FilterProblem("\(op.rawValue) on any column needs two values.") }
+                    return GridFilter(.anyColumn(columns: columns, op, values: [value, secondValue]))
+                case .inList, .notInList:
+                    let items = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    guard !items.isEmpty else { throw FilterProblem("\(op.rawValue) on any column needs a list of values, separated by commas.") }
+                    return GridFilter(.anyColumn(columns: columns, op, values: items))
+                default:
+                    return GridFilter(.anyColumn(columns: columns, op, values: [value]))
+                }
+            }
             guard let column else {
                 let sql = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !sql.isEmpty else { throw FilterProblem("Type the condition for the Raw SQL line.") }
@@ -583,9 +614,61 @@ public final class TableGridModel {
     public func toggleFilterBar() {
         showsFilterBar.toggle()
         if showsFilterBar, filterLines.isEmpty {
-            filterLines = [FilterLine(column: columns.first?.name)]
+            filterLines = [newFilterLine()]
         }
         filterProblem = nil
+        if let filterPlace { filterSettings.rememberBar(shown: showsFilterBar, place: filterPlace) }
+    }
+
+    /// "Any column" is offered where the database takes SQL conditions.
+    public var offersAnyColumn: Bool { browser is PageQueryPreviewing }
+
+    /// A first line as the settings want it: "Default Filter Column" and "Default Filter Operator".
+    func newFilterLine() -> FilterLine {
+        let column: String?
+        switch filterSettings.defaultColumn {
+        case .rawSQL:
+            column = nil
+        case .anyColumn where offersAnyColumn:
+            column = FilterLine.anyColumn
+        default:
+            let shown = Set(columns.map(\.name))
+            column = columnInfo.first { $0.isPrimaryKey && shown.contains($0.name) }?.name ?? columns.first?.name
+        }
+        var line = FilterLine(column: column)
+        if column != nil, filterSettings.defaultOperator == .contains { line.op = .contains }
+        return line
+    }
+
+    /// The columns of a line's popup, in the order of "Default Filter Column Sort".
+    public var filterColumnNames: [String] {
+        let names = columns.map(\.name)
+        return filterSettings.columnSort == .byName ? names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } : names
+    }
+
+    /// "Default Filter State", when the table's first page has come.
+    private func openFilterBarAsSet() {
+        guard !isQueryResult, !showsFilterBar, !columns.isEmpty else { return }
+        let show: Bool
+        switch filterSettings.barState {
+        case .alwaysShow: show = true
+        case .alwaysHide: show = false
+        case .remember: show = filterPlace.map { filterSettings.barWasShown(place: $0) } ?? false
+        }
+        guard show else { return }
+        if filterLines.isEmpty { filterLines = [newFilterLine()] }
+        showsFilterBar = true
+    }
+
+    /// A choice in the gear's menu. A new table sort is read at once, when no change is waiting.
+    public func setFilterSetting(_ change: (FilterSettings) -> Void) async {
+        let before = filterSettings.tableSort
+        change(filterSettings)
+        filterSettingsRevision += 1
+        if filterSettings.tableSort != before, sorts.isEmpty, !hasChanges, !isQueryResult {
+            offset = 0
+            await load()
+        }
     }
 
     /// Opens the filter bar with a line for this column, ready for its value.
@@ -675,7 +758,7 @@ public final class TableGridModel {
     public func showFilterQueries() {
         guard let previewer = browser as? PageQueryPreviewing else { return }
         do {
-            let filters = try filterLines.filter(\.isOn).map { try $0.filter() }
+            let filters = try filterLines.filter(\.isOn).map { try $0.filter(columns: columns.map(\.name)) }
             filterQueries = try previewer.previewPage(table: table, schema: schema, filters: filters, sorts: effectiveSorts, limit: limit, offset: 0)
                 .joined(separator: "\n\n")
             filterProblem = nil
@@ -696,7 +779,7 @@ public final class TableGridModel {
         guard !blockedByChanges() else { return }
         let filters: [GridFilter]
         do {
-            filters = try lines.map { try $0.filter() }
+            filters = try lines.map { try $0.filter(columns: columns.map(\.name)) }
         } catch {
             filterProblem = error.localizedDescription
             return
@@ -922,7 +1005,8 @@ public final class TableGridModel {
     /// The applied filter's conditions as the lines of the bar read.
     var appliedConditionTexts: [String] {
         filterLines.filter { appliedLineIDs.contains($0.id) }.map { line in
-            guard let column = line.column else { return line.value }
+            guard let named = line.column else { return line.value }
+            let column = line.isAnyColumn ? "Any column" : named
             switch line.op.fieldCount {
             case 0: return "\(column) \(line.op.rawValue)"
             case 2: return "\(column) \(line.op.rawValue) \(line.value) AND \(line.secondValue)"

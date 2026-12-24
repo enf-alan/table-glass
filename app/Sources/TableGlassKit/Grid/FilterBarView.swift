@@ -9,17 +9,51 @@ struct FilterBarView: View {
     /// The tag of "Raw SQL" in the column popup; no column can have this name.
     private static let rawSQL = "\u{0}raw"
 
+    /// The gear: the five settings, each a submenu with its choices; the one in use is ticked.
+    private var settingsMenu: some View {
+        let settings = model.filterSettings
+        _ = model.filterSettingsRevision
+        return Menu {
+            choices("Default Filter Column Sort", FilterSettings.ColumnSort.allCases, settings.columnSort) { $0.columnSort = $1 }
+            choices("Default Filter Column", FilterSettings.DefaultColumn.allCases, settings.defaultColumn) { $0.defaultColumn = $1 }
+            choices("Default Filter Operator", FilterSettings.DefaultOperator.allCases, settings.defaultOperator) { $0.defaultOperator = $1 }
+            choices("Default Filter State", FilterSettings.BarState.allCases, settings.barState) { $0.barState = $1 }
+            choices("Default Table Sort", FilterSettings.TableSort.allCases, settings.tableSort) { $0.tableSort = $1 }
+        } label: {
+            Image(systemName: "gearshape")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Advanced Filter settings")
+        .accessibilityLabel("Advanced Filter settings")
+        .uiID("filter.settings", text: "\(settings.columnSort.rawValue) | \(settings.defaultColumn.rawValue) | \(settings.defaultOperator.rawValue) | \(settings.barState.rawValue) | \(settings.tableSort.rawValue)")
+    }
+
+    private func choices<T: RawRepresentable & Equatable>(
+        _ title: String, _ all: [T], _ current: T, _ set: @escaping (FilterSettings, T) -> Void
+    ) -> some View where T.RawValue == String {
+        Menu(title) {
+            ForEach(all, id: \.rawValue) { choice in
+                Button {
+                    Task { await model.setFilterSetting { set($0, choice) } }
+                } label: {
+                    if choice == current {
+                        Label(choice.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(choice.rawValue)
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach($model.filterLines) { $line in
                 lineView($line)
             }
             HStack(spacing: 8) {
-                // The reference app's three buttons on the left; the settings are not built yet.
-                Button {} label: { Image(systemName: "gearshape") }
-                    .disabled(true)
-                    .help("Advanced Filter settings")
-                    .accessibilityLabel("Advanced Filter settings")
+                settingsMenu
                 Button("Export") { model.startExport(.filter) }
                     .disabled(model.appliedFilters.isEmpty)
                     .help(model.appliedFilters.isEmpty ? "Export the filter result. Apply a filter first." : "Export the filter result")
@@ -107,10 +141,13 @@ struct FilterBarView: View {
                 get: { value.column ?? Self.rawSQL },
                 set: { line.wrappedValue.column = $0 == Self.rawSQL ? nil : $0 }
             )) {
-                ForEach(model.columns, id: \.name) { column in
-                    Text(column.name).tag(column.name)
+                ForEach(model.filterColumnNames, id: \.self) { name in
+                    Text(name).tag(name)
                 }
                 Divider()
+                if model.offersAnyColumn {
+                    Text("Any column").tag(TableGridModel.FilterLine.anyColumn)
+                }
                 Text("Raw SQL").tag(Self.rawSQL)
             }
             .labelsHidden()

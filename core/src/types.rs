@@ -385,6 +385,11 @@ pub struct Filter {
     pub values: Vec<Value>,
     /// The condition for `RawSql`.
     pub raw_sql: Option<String>,
+    /// "Any column": when not empty, `column` is ignored and the row passes when the
+    /// comparison holds for one of these columns, each compared as text. For the
+    /// negative operators (not equal, not like, not contains, not in, not between)
+    /// it passes when the positive comparison holds for none of them.
+    pub any_of: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

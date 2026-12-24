@@ -994,8 +994,16 @@ extension Filter {
     init(_ filter: GridFilter) {
         switch filter.condition {
         case .rawSQL(let sql):
-            self.init(column: "", operator: .rawSql, values: [], rawSql: sql)
+            self.init(column: "", operator: .rawSql, values: [], rawSql: sql, anyOf: [])
+        case .anyColumn(let columns, let op, let values):
+            self.init(column: "", operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: columns)
         case .compare(let column, let op, let values):
+            self.init(column: column, operator: Self.core(op), values: values.map { Value.text(value: $0) }, rawSql: nil, anyOf: [])
+        }
+    }
+
+    private static func core(_ op: GridFilterOperator) -> FilterOperator {
+        do {
             let core: FilterOperator = switch op {
             case .equal: .equal
             case .notEqual: .notEqual
@@ -1016,7 +1024,7 @@ extension Filter {
             case .hasPrefix: .hasPrefix
             case .hasSuffix: .hasSuffix
             }
-            self.init(column: column, operator: core, values: values.map { Value.text(value: $0) }, rawSql: nil)
+            return core
         }
     }
 }
