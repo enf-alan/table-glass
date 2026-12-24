@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     #endif
 
+    /// Where the passwords are kept; set when the welcome model is made.
+    private var secrets: SecretStore?
+
     private func makeWelcomeModel() -> WelcomeModel {
         let defaults = UserDefaults.standard
         // `-connections.file <path>` uses another list, and `-secrets.memory YES`
@@ -78,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let secrets: SecretStore = defaults.bool(forKey: "secrets.memory") ? MemorySecretStore() : KeychainSecretStore()
         let connector = CoreConnector(secrets: secrets)
         self.connector = connector
+        self.secrets = secrets
         let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
         model.copy = { text in
             NSPasteboard.general.clearContents()
@@ -108,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let store = welcomeModel.store
         let model = WorkspaceModel(connection: connection, connector: connector)
+        // Safe Mode asks for the password the connection is stored with.
+        let secrets = secrets
+        model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
         // With `-connections.file <path>` the history and saved queries live next to that file, away from the real ones.
         let libraryFolder = UserDefaults.standard.string(forKey: "connections.file")
             .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }

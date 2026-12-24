@@ -431,10 +431,23 @@ public final class TableGridModel {
     }
 
     /// Writes the changes, all or none, then reads the page again.
+    /// Asked before changes are sent; `false` keeps them waiting (the connection's safe mode).
+    @ObservationIgnored public var confirm: (([String]) async -> Bool)?
+
     public func commitChanges() async {
         guard hasChanges, !isCommitting else { return }
         isCommitting = true
         defer { isCommitting = false }
+        if let confirm {
+            let statements: [String]
+            do {
+                statements = try browser.previewEdits(table: table, schema: schema, edits: editSet())
+            } catch {
+                editProblem = error.localizedDescription
+                return
+            }
+            guard await confirm(statements) else { return }
+        }
         do {
             try await browser.applyEdits(table: table, schema: schema, edits: editSet())
         } catch {

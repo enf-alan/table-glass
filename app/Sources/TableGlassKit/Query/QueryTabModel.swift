@@ -186,6 +186,9 @@ public final class QueryTabModel {
 
     public var canExplain: Bool { runner?.explainPrefix != nil }
 
+    /// Asked before statements are sent; `false` keeps them here (the connection's safe mode).
+    @ObservationIgnored public var confirm: (([String]) async -> Bool)?
+
     public func run(_ scope: Scope, explain: Bool = false) async {
         guard !isRunning else { return }
         guard let runner else {
@@ -203,6 +206,17 @@ public final class QueryTabModel {
         guard !statements.isEmpty else {
             fail(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Type a query first." : "There is no statement to run here.")
             return
+        }
+        // Alert Mode and Safe Mode ask first.
+        if let confirm {
+            isRunning = true
+            let goOn = await confirm(statements)
+            isRunning = false
+            guard goOn else {
+                status = "Not sent."
+                statusIsError = false
+                return
+            }
         }
         isRunning = true
         cancelRequested = false

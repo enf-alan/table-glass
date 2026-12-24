@@ -90,8 +90,12 @@ extension WorkspaceModel {
             let name = cloneName.trimmingCharacters(in: .whitespaces)
             let request = ItemOperationRequest(item: dialog.item, action: .clone(name: name, withRows: cloneWithRows))
             do {
+                let statements = try manager.previewItemOperations([request])
+                itemDialog = nil
+                guard await confirmSending(statements) else { return }
                 try await manager.applyItemOperations([request])
             } catch {
+                itemDialog = dialog
                 itemDialogProblem = error.localizedDescription
                 return
             }
@@ -126,6 +130,7 @@ extension WorkspaceModel {
         let operations = pendingItemOperations
         isCommittingItems = true
         defer { isCommittingItems = false }
+        if let statements = try? manager.previewItemOperations(operations), !(await confirmSending(statements)) { return }
         do {
             try await manager.applyItemOperations(operations)
         } catch {

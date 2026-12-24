@@ -128,6 +128,8 @@ public final class StructureModel {
     @ObservationIgnored public var onPendingChanged: ((Bool) -> Void)?
     /// Told after a commit, with the table's new name when it was renamed.
     @ObservationIgnored public var onCommitted: ((String?) -> Void)?
+    /// Asked before changes are sent; `false` keeps them waiting (the connection's safe mode).
+    @ObservationIgnored public var confirm: (([String]) async -> Bool)?
     @ObservationIgnored private var wasPending = false
     @ObservationIgnored private var attempt = 0
 
@@ -364,15 +366,17 @@ public final class StructureModel {
         guard hasChanges, !isCommitting else { return }
         let edits = edits()
         let target = isNew ? newName : table
+        let statements: [String]
         do {
             // Written out first, so wrong input is named before anything runs.
-            _ = try backend.previewStructure(table: target, schema: schema, edits: edits)
+            statements = try backend.previewStructure(table: target, schema: schema, edits: edits)
         } catch {
             problem = error.localizedDescription
             return
         }
         isCommitting = true
         defer { isCommitting = false }
+        if let confirm, !(await confirm(statements)) { return }
         do {
             try await backend.applyStructure(table: target, schema: schema, edits: edits)
         } catch {

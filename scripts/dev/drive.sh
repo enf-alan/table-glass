@@ -10,7 +10,8 @@
 #   scripts/dev/drive.sh key <name> [modifier...]   press a key: return, escape, tab, delete, down, ...
 #   scripts/dev/drive.sh choose <popup> <value> [index]   pick an item of a popup button
 #   scripts/dev/drive.sh context <target> <item> [<subitem>...]   right-click, then pick from the menu
-#   scripts/dev/drive.sh toolbar [label]             press a toolbar button; with no label, list them
+#   scripts/dev/drive.sh toolbar [label] [entry]     press a toolbar button; with no label, list them;
+#                                                    for a menu button: list its entries, or pick one
 #   scripts/dev/drive.sh slide <target> <0..1>       click a slider's track at that part of its length
 #   scripts/dev/drive.sh scroll <target> [lines]     turn the scroll wheel over it; negative scrolls up
 #   scripts/dev/drive.sh value <target>             print a field's value
@@ -121,7 +122,7 @@ case "$OP" in
         fi
         sleep 0.4; send "$(json op=menuresult)" ;;
     context) [ $# -ge 2 ] || usage; T="$1"; shift; send "$(json op=context target="$T" path="$(list "$@")")" > /dev/null; sleep 0.4; send "$(json op=menuresult)" ;;
-    toolbar) send "$(json op=toolbar target="${1:-}")" ;;
+    toolbar) send "$(json op=toolbar target="${1:-}" item="${2:-}")" ;;
     slide) [ $# -ge 2 ] || usage; send "$(json op=slide target="$1" value="$2")" ;;
     scroll) [ $# -ge 1 ] || usage; send "$(json op=scroll target="$1" count="${2:-5}")" ;;
     value) [ $# -ge 1 ] || usage; send "$(json op=value target="$1")" ;;

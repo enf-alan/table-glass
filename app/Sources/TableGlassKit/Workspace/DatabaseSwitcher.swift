@@ -103,6 +103,10 @@ extension WorkspaceModel {
         guard !isChangingDatabases else { return }
         isChangingDatabases = true
         defer { isChangingDatabases = false }
+        showsDatabases = false
+        let goOn = await confirmSending(["CREATE DATABASE \(name)"])
+        showsDatabases = true
+        guard goOn else { return }
         do {
             try await switcher.createDatabase(named: name)
         } catch {
@@ -132,6 +136,10 @@ extension WorkspaceModel {
         guard let switcher, let name = dropTarget, dropConfirmText == name, !isChangingDatabases else { return }
         isChangingDatabases = true
         defer { isChangingDatabases = false }
+        showsDatabases = false
+        let goOn = await confirmSending(["DROP DATABASE \(name)"])
+        showsDatabases = true
+        guard goOn else { return }
         do {
             try await switcher.dropDatabase(named: name)
         } catch {

@@ -385,7 +385,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func chooseSafeMode(_ sender: Any?) {
         if let raw = (sender as? NSMenuItem)?.representedObject as? String, let mode = SafeMode(rawValue: raw) {
-            model.setSafeMode(mode)
+            Task { await model.requestSafeMode(mode) }
         }
     }
 

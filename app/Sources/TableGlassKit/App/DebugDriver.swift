@@ -191,7 +191,7 @@ final class DebugDriver: NSObject {
         case "slide":
             return try slide(try find(target, index: index), to: Double(command["value"] as? String ?? "") ?? 0)
         case "toolbar":
-            return try toolbar(target)
+            return try toolbar(target, pick: command["item"] as? String ?? "")
         case "scroll":
             return try scroll(try find(target, index: index), lines: command["count"] as? Int ?? 5)
         case "value":
@@ -574,7 +574,7 @@ final class DebugDriver: NSObject {
     }
 
     /// Presses a toolbar button, found by its label. With no label: lists the buttons.
-    private func toolbar(_ label: String) throws -> Any {
+    private func toolbar(_ label: String, pick: String = "") throws -> Any {
         let all = toolbarItems().filter { !$0.item.label.isEmpty }
         if label.isEmpty {
             return all.map { entry in
@@ -588,7 +588,18 @@ final class DebugDriver: NSObject {
         entry.item.validate()
         guard entry.item.isEnabled else { throw Failure(description: "\"\(label)\" is disabled") }
         focus(entry.window)
+        if let menuItem = entry.item as? NSMenuToolbarItem, !pick.isEmpty {
+            // A menu button: picks the entry with that title.
+            guard let wanted = menuItem.menu.items.first(where: { $0.title == pick }), let action = wanted.action else {
+                throw Failure(description: "\"\(label)\" has no entry \"\(pick)\"; it has: \(menuItem.menu.items.map(\.title))")
+            }
+            guard NSApp.sendAction(action, to: wanted.target, from: wanted) else {
+                throw Failure(description: "nothing took the action of \"\(pick)\"")
+            }
+            return "chose \(pick)"
+        }
         if let menuItem = entry.item as? NSMenuToolbarItem {
+            menuItem.menu.update()
             return menuItem.menu.items.map { "\($0.title)\($0.state == .on ? " ✓" : "")" }
         }
         guard let action = entry.item.action else { throw Failure(description: "\"\(label)\" has no action") }

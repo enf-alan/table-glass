@@ -200,12 +200,14 @@ public final class WorkspaceModel {
                 self.tabs[index].hasPendingChanges = grid.hasChanges || grid.structure?.hasChanges == true
             }
             grid.onPendingChanged = pendingChanged
+            grid.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             if let editor = backend as? StructureEditing {
                 let structure = StructureModel(
                     table: item.name, schema: item.schema, backend: editor,
                     readOnlyReason: item.kind == .view ? "The structure of a view cannot be changed here." : nil
                 )
                 structure.onPendingChanged = pendingChanged
+                structure.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
                 structure.onCommitted = { [weak self, weak grid] newName in
                     self?.structureCommitted(tab: tab, item: item, newName: newName, grid: grid)
                 }
@@ -229,6 +231,16 @@ public final class WorkspaceModel {
 
     /// The definitions shown by the tabs of functions and procedures (see DefinitionView.swift).
     public internal(set) var definitions: [UUID: DefinitionModel] = [:]
+
+    // MARK: Safe mode (see SafeMode.swift)
+
+    /// The question on screen before statements are sent.
+    public var safePrompt: SafePrompt?
+    public var safePassword = ""
+    public var safeProblem: String?
+    /// Reads the stored password of the connection, for Safe Mode 1 and 2.
+    @ObservationIgnored public var passwordReader: (() -> String?)?
+    @ObservationIgnored var safeContinuation: CheckedContinuation<Bool, Never>?
 
     // MARK: Open Anything (see OpenAnything.swift)
 
@@ -313,6 +325,7 @@ public final class WorkspaceModel {
         let structure = StructureModel(newTableIn: schema, backend: editor)
         let tab = newTab(.newTable)
         newTables[tab] = structure
+        structure.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
         structure.onPendingChanged = { [weak self] pending in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
             self.tabs[index].hasPendingChanges = pending
@@ -379,6 +392,7 @@ public final class WorkspaceModel {
         queries = queries.filter { wanted.contains($0.key) }
         for tab in wanted where queries[tab] == nil {
             let made = QueryTabModel(runner: backend?.runner)
+            made.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             made.onStatement = { [weak self] sql, outcome in
                 self?.log("\(sql.replacingOccurrences(of: "\n", with: " ").prefix(400)) -- \(outcome)")
                 self?.library?.record(sql)
