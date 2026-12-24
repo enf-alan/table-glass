@@ -55,6 +55,8 @@ SCRATCH="$ROOT/app/.build/$MODE"
 # with "plugin for module 'TestingMacros' not found". Naming them here makes
 # every build the same.
 SWIFT_FLAGS=(--package-path app --scratch-path "$SCRATCH" -Xlinker "-L$LIB_DIR")
+# A slow machine (GitHub's) must not give up on an expression that a fast one compiles.
+SWIFT_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -solver-expression-time-threshold=600)
 TOOLCHAIN="$(cd "$(dirname "$(xcrun -f swiftc)")/.." && pwd)"
 for dir in "$TOOLCHAIN/lib/swift/host/plugins" "$TOOLCHAIN/lib/swift/host/plugins/testing"; do
     if [ -d "$dir" ]; then
