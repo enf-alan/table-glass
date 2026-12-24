@@ -861,6 +861,7 @@ public final class WorkspaceModel {
             let loaded = try await backend.loadItems()
             guard mine == attempt else { return }
             sections = loaded
+            loadPins()
             loadColumnNames()
             if let selected = selectedItemID, !loaded.contains(where: { $0.items.contains { $0.id == selected } }) {
                 selectedItemID = nil
@@ -892,14 +893,49 @@ public final class WorkspaceModel {
     /// A problem to show the user; `nil` once it has been shown and closed.
     public var lastProblem: String?
 
-    /// The sections with only the items whose name contains the search text.
+    /// The sections as the list shows them: pinned items first in their section, and with a search text
+    /// only the items whose name contains it.
     public var visibleSections: [SidebarSection] {
         let query = sidebarSearch.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return sections }
+        let pins = pinnedItemIDs
         return sections.compactMap { section in
-            let items = section.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
-            return items.isEmpty ? nil : SidebarSection(title: section.title, items: items)
+            var items = query.isEmpty ? section.items : section.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+            if !pins.isEmpty {
+                items = items.filter { pins.contains($0.id) } + items.filter { !pins.contains($0.id) }
+            }
+            return items.isEmpty && !query.isEmpty ? nil : SidebarSection(title: section.title, items: items)
         }
+    }
+
+    // MARK: Pinned items
+
+    /// Where the pins are kept: on this Mac, per connection and database. Nothing of it goes to the server.
+    @ObservationIgnored public var pinDefaults: UserDefaults = .standard
+
+    /// The ids of the items pinned to the top of the list, for the database that is open.
+    public private(set) var pinnedItemIDs: Set<String> = []
+
+    private static let pinsKey = "sidebar.pinnedItems"
+    private var pinsPlace: String { connection.id.uuidString + "/" + activeConnection.database }
+
+    public func isPinned(_ item: SidebarItem) -> Bool { pinnedItemIDs.contains(item.id) }
+
+    /// "Pin to top" and "Unpin from top" of an item's menu.
+    public func togglePin(_ item: SidebarItem) {
+        if pinnedItemIDs.contains(item.id) {
+            pinnedItemIDs.remove(item.id)
+        } else {
+            pinnedItemIDs.insert(item.id)
+        }
+        var all = pinDefaults.dictionary(forKey: Self.pinsKey) as? [String: [String]] ?? [:]
+        all[pinsPlace] = pinnedItemIDs.isEmpty ? nil : pinnedItemIDs.sorted()
+        pinDefaults.set(all, forKey: Self.pinsKey)
+    }
+
+    /// Reads the pins of the open database. A pin whose item is gone is kept: the item may come back.
+    private func loadPins() {
+        let all = pinDefaults.dictionary(forKey: Self.pinsKey) as? [String: [String]] ?? [:]
+        pinnedItemIDs = Set(all[pinsPlace] ?? [])
     }
 
     /// Shows an item. A plain click reuses the current tab when that is an empty

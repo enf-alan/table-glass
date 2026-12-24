@@ -324,13 +324,24 @@ struct WorkspaceSidebar: View {
                     Group {
                         ForEach(section.items) { item in
                             let waiting = model.pendingAction(for: item)
-                            Label(item.name, systemImage: symbol(item))
-                                // Red and struck through: deleted by Commit. Orange: emptied by Commit.
-                                .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
-                                .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            let pinned = model.isPinned(item)
+                            HStack(spacing: 4) {
+                                Label(item.name, systemImage: symbol(item))
+                                    // Red and struck through: deleted by Commit. Orange: emptied by Commit.
+                                    .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
+                                    .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(style.secondary)
+                                        .help("Pinned to the top. Right-click to unpin.")
+                                        .accessibilityLabel("Pinned")
+                                        .uiID("pin.\(item.name)")
+                                }
+                            }
                                 .contentShape(Rectangle())
                                 .contextMenu { ItemMenu(model: model, item: item) }
                                 // A click on the item that is already selected shows its tab again.
@@ -745,7 +756,7 @@ struct ItemMenu: View {
             NSPasteboard.general.setString(item.name, forType: .string)
         }
         Divider()
-        later("Pin to top")
+        Button(model.isPinned(item) ? "Unpin from top" : "Pin to top") { model.togglePin(item) }
         Divider()
         Menu("Export") {
             Button("Export Tables...") { model.exportTables(ticking: item) }
