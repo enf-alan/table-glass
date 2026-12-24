@@ -278,6 +278,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.tabs.count > 1
         case #selector(AppCommands.openDatabase(_:)):
             return model.switchesDatabases
+        case #selector(AppCommands.showProcessList(_:)):
+            return model.listsProcesses
         case #selector(AppCommands.runCurrentQuery(_:)) where model.showsAnything:
             return true
         case #selector(AppCommands.commitChanges(_:)):
@@ -328,6 +330,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func newTab(_ sender: Any?) { model.newTab() }
     @objc func newQueryTab(_ sender: Any?) { model.newTab(.query) }
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
+    @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
 
     /// The commands Open Anything offers: those that something in this window answers now.
     private static let anythingCommands: [AnythingCommand] = [
@@ -339,7 +342,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Disconnect", "", #selector(AppCommands.disconnect(_:))),
         AnythingCommand("Edit Connection...", "", #selector(AppCommands.editConnection(_:))),
         AnythingCommand("User Management", "", #selector(AppCommands.showUserManagement(_:))),
-        AnythingCommand("Process List", "", #selector(AppCommands.showProcessList(_:))),
+        AnythingCommand("Process List", "⌘.", #selector(AppCommands.showProcessList(_:))),
         AnythingCommand("Backup...", "", #selector(AppCommands.backupDatabase(_:))),
         AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
         AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),

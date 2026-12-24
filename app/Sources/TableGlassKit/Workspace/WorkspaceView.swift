@@ -117,6 +117,9 @@ struct WorkspaceView: View {
                     .interactiveDismissDisabled()
             }
         }
+        .sheet(isPresented: $model.showsProcesses) {
+            ProcessListView(model: model)
+        }
         .sheet(isPresented: $model.showsDatabases) {
             DatabaseSwitcherView(model: model)
         }
