@@ -106,7 +106,7 @@ extension WorkspaceModel {
     /// The item in the front tab as the status area names it: with its schema on PostgreSQL, the bare name elsewhere.
     var statusItem: String {
         guard case .item(let name)? = selectedTab?.kind else { return "" }
-        guard activeConnection.driver == .postgres, let schema = sections.flatMap(\.items).first(where: { $0.name == name })?.schema, !schema.isEmpty else { return name }
+        guard activeConnection.driver == .postgres, let schema = selectedTabID.flatMap({ tabItems[$0] })?.schema, !schema.isEmpty else { return name }
         return schema + "." + name
     }
 

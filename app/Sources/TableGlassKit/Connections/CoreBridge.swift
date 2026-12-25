@@ -690,6 +690,32 @@ extension DocumentBackend: DatabaseSwitching {
     func dropDatabase(named name: String) async throws {}
 }
 
+extension SQLBackend: SchemaListing {
+    var hasSchemas: Bool { link.engine() == .postgres }
+
+    func listSchemas(includingSystem: Bool) async throws -> [SchemaEntry] {
+        // The temporary schemas of sessions are never of use here.
+        let filter = includingSystem ? "nspname !~ '^pg_(temp|toast)'" : "nspname !~ '^pg_' AND nspname <> 'information_schema'"
+        return try await rows("SELECT nspname, (nspname = current_schema())::text FROM pg_namespace WHERE \(filter) ORDER BY nspname")
+            .map { SchemaEntry(name: $0[0], isDefault: $0[1] == "true") }
+    }
+
+    func useSchema(_ name: String?) async throws {
+        guard let name else { return try await runAlone("RESET search_path") }
+        // The connection's own schemas stay behind it, so that names found there before are still found.
+        let usual = try await rows("SELECT reset_val FROM pg_settings WHERE name = 'search_path'").first?.first ?? ""
+        try await runAlone("SET search_path TO \(quoted(name))" + (usual.isEmpty ? "" : ", " + usual))
+    }
+
+    func createSchemaStatement(_ name: String) -> String { "CREATE SCHEMA \(quoted(name));" }
+
+    func createSchema(named name: String) async throws {
+        try await runAlone("CREATE SCHEMA \(quoted(name))")
+    }
+
+    func loadItems(inSchema name: String) async throws -> [SidebarSection] { try await loadItems(schema: name) }
+}
+
 extension SQLBackend: ProcessListing {
     private var isMySQL: Bool { link.engine() == .mysql || link.engine() == .mariadb }
 
@@ -1078,7 +1104,11 @@ struct SQLBackend: WorkspaceBackend, TableBrowsing, PageQueryPreviewing, QueryRu
     }
 
     func loadItems() async throws -> [SidebarSection] {
-        let objects = try await translating { try await link.listObjects(schema: nil) }
+        try await loadItems(schema: nil)
+    }
+
+    private func loadItems(schema: String?) async throws -> [SidebarSection] {
+        let objects = try await translating { try await link.listObjects(schema: schema) }
         return SidebarLayout.sections(objects.map { object in
             switch object.kind {
             case .function: SidebarItem(name: object.name, kind: .function, group: "Functions", schema: object.schema, arguments: object.arguments)

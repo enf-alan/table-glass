@@ -234,7 +234,7 @@ extension WorkspaceModel {
     public func newItem(group: String) {
         guard link == .connected, let reader = definitionReader, let template = reader.newItemTemplate(group) else { return }
         // In the schema the list shows.
-        let schema = sections.flatMap(\.items).first { $0.kind == .table }?.schema ?? sections.flatMap(\.items).first?.schema
+        let schema = currentSchema
         let definition = DefinitionModel(newIn: group, schema: schema, template: template, reader: reader)
         let tab = newTab(.definition(title: "New " + Self.newItemTitle(group)))
         definitions[tab] = definition

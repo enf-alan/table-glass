@@ -130,12 +130,14 @@ struct SearchOptionsMenu: View {
             Toggle("Match Case", isOn: $search.matchesCase)
             Toggle("Match Whole Word", isOn: $search.wholeWord)
             Toggle("Regular Expression", isOn: $search.isRegex)
-            Divider()
-            Picker("Matching", selection: $search.mode) {
-                ForEach(modes, id: \.self) { Text($0.rawValue).tag($0) }
+            if !modes.isEmpty {
+                Divider()
+                Picker("Matching", selection: $search.mode) {
+                    ForEach(modes, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
         } label: {
             Image(systemName: "magnifyingglass")
         }

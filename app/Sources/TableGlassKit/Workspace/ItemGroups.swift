@@ -240,11 +240,12 @@ extension WorkspaceModel {
 
     /// The groups with their items as the list shows them: by name, narrowed by the search text.
     public var visibleGroups: [(group: ItemGroup, items: [SidebarItem])] {
-        let query = sidebarSearch.trimmingCharacters(in: .whitespaces)
+        let query = sidebarFilter.text
+        let matcher = sidebarFilter.matcher()
         return itemGroups.compactMap { group in
             var items = SidebarLayout.sorted(allItems.filter { group.holds($0) })
             if !query.isEmpty {
-                items = items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+                items = items.filter { matcher?.matches($0.name) ?? false }
                 if items.isEmpty { return nil }
             }
             return (group, items)

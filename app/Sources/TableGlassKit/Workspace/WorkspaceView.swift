@@ -121,6 +121,7 @@ struct WorkspaceView: View {
             ProcessListView(model: model)
         }
         .modifier(TransferSheets(model: model))
+        .sheet(isPresented: $model.showsNewSchema) { NewSchemaSheet(model: model) }
         .sheet(isPresented: $model.showsUsers) {
             if let users = model.users {
                 UsersView(model: users, connectionName: model.connection.name) { model.showsUsers = false }
@@ -282,8 +283,7 @@ struct WorkspaceSidebar: View {
             .uiID("sidebar.mode")
 
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(style.secondary)
+                SearchOptionsMenu(search: $model.sidebarOptions, modes: model.sidebarMode == .history ? [] : [.loose, .contains], id: "sidebar.searchOptions")
                 TextField("", text: $model.sidebarSearch, prompt: Text(searchPrompt).foregroundStyle(style.secondary))
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
@@ -305,6 +305,7 @@ struct WorkspaceSidebar: View {
                         ForEach(model.newObjectGroups, id: \.self) { group in
                             Button(group == "Sequences" ? "New Sequence" : "New Type") { model.newObject(group: group) }
                         }
+                        if model.hasSchemas { Button("New Schema...") { model.askNewSchema() } }
                         Divider()
                         Button("New Group...") { model.newGroup() }.disabled(!model.canGroupItems)
                     } label: {
@@ -323,7 +324,14 @@ struct WorkspaceSidebar: View {
             .padding(.vertical, 5)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            if model.sidebarMode == .items, !model.sections.isEmpty {
+            if let problem = model.sidebarFilter.problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .uiID("sidebar.searchProblem", text: problem)
+            }
+            if model.sidebarMode == .items, !model.sections.isEmpty || model.hasSchemas {
                 itemList
             } else if model.sidebarMode == .items, model.link == .connecting || model.isLoadingItems {
                 ProgressView()
@@ -348,6 +356,21 @@ struct WorkspaceSidebar: View {
             let waiting = model.pendingAction(for: item)
             let pinned = model.isPinned(item)
             HStack(spacing: 4) {
+                if SidebarSettings.shared.showsColumns, inGroup == nil {
+                    let open = model.expandedItems.contains(item.id)
+                    Button { model.toggleColumns(of: item) } label: {
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(width: 12, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(style.secondary)
+                    .opacity(item.kind == .table || item.kind == .view ? 1 : 0)
+                    .disabled(!(item.kind == .table || item.kind == .view))
+                    .accessibilityLabel(open ? "Hide columns" : "Show columns")
+                    .uiID("columns.\(item.name)", text: open ? "open" : "closed")
+                }
                 Label(item.isOverloaded ? "\(item.name)(\(item.arguments ?? ""))" : item.name, systemImage: symbol(item))
                     // Red and struck through: deleted by Commit. Orange: emptied by Commit.
                     .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
@@ -355,6 +378,15 @@ struct WorkspaceSidebar: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    // A click on the item that is already selected shows its tab again.
+                    // With ⌘ or ⇧ it only selects.
+                    .simultaneousGesture(TapGesture().onEnded {
+                        let keys = NSApp.currentEvent?.modifierFlags ?? []
+                        if !keys.contains(.command), !keys.contains(.shift) { model.openItem(item) }
+                    })
+                    // A double-click keeps the tab from being used for other items.
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { model.keepItemOpen(item) })
                 if pinned {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
@@ -366,12 +398,6 @@ struct WorkspaceSidebar: View {
             }
                 .contentShape(Rectangle())
                 .contextMenu { ItemMenu(model: model, item: item) }
-                // A click on the item that is already selected shows its tab again.
-                // With ⌘ or ⇧ it only selects.
-                .simultaneousGesture(TapGesture().onEnded {
-                    let keys = NSApp.currentEvent?.modifierFlags ?? []
-                    if !keys.contains(.command), !keys.contains(.shift) { model.openItem(item) }
-                })
                 .uiID(inGroup.map { "group.\($0).item.\(item.name)" } ?? "item.\(item.name)", text: waiting.map { if case .delete = $0 { "delete" } else { "truncate" } } ?? "")
                 .tag(inGroup.map { "group:\($0)/" + item.id } ?? item.id)
                 .listRowSeparator(.hidden)
@@ -382,6 +408,41 @@ struct WorkspaceSidebar: View {
                         .fill(model.selectedItemIDs.contains(item.id) ? style.accent.color.opacity(0.26) : .clear)
                         .background(SystemSelectionHider())
                 )
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(style.secondary)
+            .padding(.top, 6)
+            .selectionDisabled()
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .listRowBackground(Color.clear)
+    }
+
+    /// A column under its table; a key marks the primary key, an arrow a foreign key.
+    private func columnRow(_ column: GridColumnInfo, of item: SidebarItem) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: column.isPrimaryKey ? "key.fill" : column.reference != nil ? "arrow.turn.down.right" : "circle.fill")
+                .font(.system(size: column.isPrimaryKey || column.reference != nil ? 9 : 4))
+                .foregroundStyle(column.isPrimaryKey ? Color.yellow : style.secondary)
+                .frame(width: 14)
+            Text(column.name)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(style.secondary)
+        .contentShape(Rectangle())
+        .contextMenu { Button("Copy name") { copyToClipboard(column.name) } }
+        .help(column.isPrimaryKey ? "Primary key" : column.reference.map { "Points at \($0.table).\($0.column)" } ?? column.name)
+        .uiID("column.\(item.name).\(column.name)", text: column.isPrimaryKey ? "key" : "")
+        .selectionDisabled()
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 40, bottom: 0, trailing: 8))
+        .listRowBackground(Color.clear)
     }
 
     /// The heading of a group: a folder that folds, with the group's own menu.
@@ -416,7 +477,12 @@ struct WorkspaceSidebar: View {
     @ViewBuilder private var itemList: some View {
         let sections = model.visibleSections
         if sections.isEmpty {
-            Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
+            if model.sidebarSearch.isEmpty {
+                Placeholder(symbol: emptySymbol, title: "No items", text: model.hasSchemas ? "This schema has no tables, views or functions yet." : emptyText, style: style)
+            } else {
+                Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
+            }
+            SidebarFooter(model: model, style: style)
         } else {
             List(selection: $model.selectedItemIDs) {
                 ForEach(model.visibleGroups, id: \.group.id) { entry in
@@ -429,22 +495,25 @@ struct WorkspaceSidebar: View {
                         }
                     }
                 }
+                let recent = model.recentItems
+                if !recent.isEmpty {
+                    heading("Recent")
+                    ForEach(recent) { item in
+                        itemRow(item, inGroup: "Recent").id("recent/" + item.id)
+                    }
+                }
                 ForEach(sections) { section in
                     // A plain row, not a section header: a pinned header draws a line under itself.
                     // A list with no heading (MongoDB collections) has no such row.
                     if !section.title.isEmpty {
-                    Text(section.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(style.secondary)
-                        .padding(.top, 6)
-                        .selectionDisabled()
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                        .listRowBackground(Color.clear)
+                    heading(section.title)
                     }
                     Group {
                         ForEach(section.items) { item in
                             itemRow(item, inGroup: nil)
+                            if SidebarSettings.shared.showsColumns, model.expandedItems.contains(item.id) {
+                                ForEach(model.columns(under: item), id: \.name) { columnRow($0, of: item) }
+                            }
                         }
                     }
                 }

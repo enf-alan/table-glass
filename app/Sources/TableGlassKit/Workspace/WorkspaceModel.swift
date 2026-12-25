@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// One tab of a workspace window.
@@ -26,6 +26,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
     public var customName: String?
     /// True while the tab holds changes that are not committed yet.
     public var hasPendingChanges = false
+    /// Opened with a double-click: later clicks on other items leave it alone.
+    public var isKept = false
     /// For a SQL editor that shows a file: the file's name.
     public var fileName: String?
 
@@ -209,6 +211,27 @@ public final class WorkspaceModel {
     public var showsDetail = false
     public var sidebarMode: SidebarMode = .items
     public var sidebarSearch = ""
+    /// How the search field matches: loosely, or as its menu says.
+    public var sidebarOptions = TextSearch(mode: .loose)
+
+    // MARK: Schemas, columns and recent items (see SchemaList.swift)
+
+    public internal(set) var schemas: [SchemaEntry] = []
+    /// The schema that was chosen; `nil` is the one the connection starts in.
+    var shownSchema: String?
+    var otherSchemas: [String: [SidebarSection]] = [:]
+    @ObservationIgnored var schemaLoad: Task<Void, Never>?
+    public var showsNewSchema = false
+    public var newSchemaName = ""
+    public var newSchemaProblem: String?
+    /// The tables whose columns are shown under them.
+    public internal(set) var expandedItems: Set<String> = []
+    var tableColumns: [String: [GridColumnInfo]] = [:]
+    var recentIDs: [String] = []
+    @ObservationIgnored var recentDelay = NSEvent.doubleClickInterval
+    @ObservationIgnored var waitingRecent: [(place: String, item: SidebarItem)] = []
+    @ObservationIgnored var recentTask: Task<Void, Never>?
+
     /// Counts up each time the sidebar's search field should take the keyboard.
     public private(set) var sidebarSearchFocus = 0
 
@@ -238,7 +261,7 @@ public final class WorkspaceModel {
     /// The data grid of each tab that shows a table or view.
     public private(set) var grids: [UUID: TableGridModel] = [:]
     /// The item each item tab shows, to open its grid again after a reconnect.
-    @ObservationIgnored private var tabItems: [UUID: SidebarItem] = [:]
+    @ObservationIgnored private(set) var tabItems: [UUID: SidebarItem] = [:]
     /// For each tab, the items it showed before the present one and those gone back from.
     @ObservationIgnored private var tabHistory: [UUID: (back: [SidebarItem], forward: [SidebarItem])] = [:]
 
@@ -561,7 +584,7 @@ public final class WorkspaceModel {
     public func newTable() {
         guard canCreateTable, let editor = backend as? StructureEditing else { return }
         // In the schema the list shows.
-        let schema = sections.flatMap(\.items).first { $0.kind == .table }?.schema ?? sections.flatMap(\.items).first?.schema
+        let schema = currentSchema
         let structure = StructureModel(newTableIn: schema, backend: editor)
         let tab = newTab(.newTable)
         newTables[tab] = structure
@@ -702,9 +725,10 @@ public final class WorkspaceModel {
     public var completionCatalog: CompletionCatalog {
         let items = sections.flatMap(\.items)
         return CompletionCatalog(
-            tables: items.filter { $0.kind == .table || $0.kind == .view }.map(\.name),
+            tables: items.filter { $0.kind == .table || $0.kind == .view }.map(\.name) + otherSchemas.keys.sorted(),
             functions: items.filter { $0.kind == .function }.map(\.name),
-            columns: columnNames
+            // Behind the name of another schema its tables are suggested.
+            columns: columnNames.merging(otherSchemas.map { ($0.key.lowercased(), $0.value.flatMap(\.items).filter(\.hasRows).map(\.name)) }, uniquingKeysWith: { mine, _ in mine })
         )
     }
 
@@ -974,6 +998,10 @@ public final class WorkspaceModel {
         link = .connecting
         do {
             let opened = try await connector.open(activeConnection)
+            // The schema that was chosen stays chosen over a reconnect.
+            if let shownSchema, let lister = opened as? SchemaListing {
+                do { try await lister.useSchema(shownSchema) } catch { self.shownSchema = nil }
+            }
             guard mine == attempt else {
                 await opened.disconnect()
                 return
@@ -1004,10 +1032,10 @@ public final class WorkspaceModel {
         do {
             let loaded = try await backend.loadItems()
             guard mine == attempt else { return }
-            sections = loaded
-            loadPins()
-            loadGroups()
-            loadColumnNames()
+            showItems(loaded)
+            await loadSchemas()
+            guard mine == attempt else { return }
+            loadOtherSchemas()
             selectedItemIDs.formIntersection(loaded.flatMap { $0.items.map(\.id) })
         } catch {
             guard mine == attempt else { return }
@@ -1016,8 +1044,23 @@ public final class WorkspaceModel {
         }
     }
 
+    /// Puts these items in the list, with what is kept about them on this Mac.
+    func showItems(_ loaded: [SidebarSection]) {
+        sections = loaded
+        tableColumns = [:]
+        expandedItems = []
+        loadPins()
+        loadGroups()
+        loadRecent()
+        loadColumnNames()
+    }
+
     public func disconnect() async {
         attempt += 1
+        schemaLoad?.cancel()
+        schemas = []
+        otherSchemas = [:]
+        shownSchema = nil
         connector?.forgetAsked(connection.id)
         let old = backend
         backend = nil
@@ -1041,10 +1084,15 @@ public final class WorkspaceModel {
     /// The sections as the list shows them: pinned items first in their section, and with a search text
     /// only the items whose name contains it.
     public var visibleSections: [SidebarSection] {
-        let query = sidebarSearch.trimmingCharacters(in: .whitespaces)
+        let query = sidebarFilter.text
+        let matcher = sidebarFilter.matcher()
         let pins = pinnedItemIDs
         return sections.filter { SidebarSettings.shared.shows($0.title) }.compactMap { section in
-            var items = query.isEmpty ? section.items : section.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+            var items = query.isEmpty ? section.items : section.items.filter { matcher?.matches($0.name) ?? false }
+            if sidebarOptions.mode == .loose, !query.isEmpty {
+                // Names with the text as it was typed come before those that only have its letters.
+                items = items.filter { $0.name.localizedCaseInsensitiveContains(query) } + items.filter { !$0.name.localizedCaseInsensitiveContains(query) }
+            }
             if !pins.isEmpty {
                 items = items.filter { pins.contains($0.id) } + items.filter { !pins.contains($0.id) }
             }
@@ -1063,7 +1111,7 @@ public final class WorkspaceModel {
     private static let pinsKey = "sidebar.pinnedItems"
     private var pinsPlace: String { localListsPlace }
     /// The key of the open connection and database, for what is kept about its item list on this Mac.
-    var localListsPlace: String { connection.id.uuidString + "/" + activeConnection.database }
+    var localListsPlace: String { connection.id.uuidString + "/" + activeConnection.database + (shownSchema.map { "/" + $0 } ?? "") }
 
     // MARK: Item groups (see ItemGroups.swift)
 
@@ -1137,9 +1185,15 @@ public final class WorkspaceModel {
         show(target, inTabAt: index)
     }
 
+    /// A double-click on an item: its tab stays when other items are clicked.
+    public func keepItemOpen(_ item: SidebarItem) {
+        openItem(item)
+        if let index = selectedIndex { tabs[index].isKept = true }
+    }
+
     /// Whether that tab shows this item: a sequence and a table can have the same name.
     func shows(_ tab: WorkspaceTab, _ item: SidebarItem) -> Bool {
-        tab.kind == .item(name: item.name) && tabItems[tab.id].map { $0.id == item.id } ?? true
+        tab.kind == .item(name: item.name) && tabItems[tab.id].map { $0.id == item.id && $0.schema == item.schema } ?? true
     }
 
     /// A sequence or type was made or changed: its tab is now the tab of that item.
@@ -1155,11 +1209,12 @@ public final class WorkspaceModel {
     /// tab or an item tab without pending changes; `inNewTab` always opens one.
     public func openItem(_ item: SidebarItem, inNewTab: Bool = false) {
         selectedItemID = item.id
+        noteOpened(item)
         if let existing = tabs.first(where: { shows($0, item) }), !inNewTab {
             selectedTabID = existing.id
             return
         }
-        if !inNewTab, let index = selectedIndex, !tabs[index].hasPendingChanges {
+        if !inNewTab, let index = selectedIndex, !tabs[index].hasPendingChanges, !tabs[index].isKept {
             switch tabs[index].kind {
             case .empty, .item, .newTable:
                 // The item this tab showed can be gone back to.
