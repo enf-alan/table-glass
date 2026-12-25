@@ -184,6 +184,7 @@ case "$OP" in
         # app away | app back   as if the user went to another app, or came back
         [ $# -ge 1 ] || usage; send "$(json op=app target="$1")" ;;
     alert) [ $# -ge 1 ] || usage; send "$(json op=alert target="$1")" ;;
+    open) [ $# -ge 1 ] || usage; send "$(json op=open target="$1")" ;;
     close) send "$(json op=close target="${1:-}")" ;;
     panel) mkdir -p "$DIR"; printf '%s' "${1:-}" > "$DIR/panel-path" ;;
     shot)

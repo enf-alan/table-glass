@@ -116,10 +116,10 @@ public enum ConnectionURL {
         return Parsed(connection: connection, password: password, sshPassword: sshPassword)
     }
 
-    private static let appOptions: Set<String> = [
+    private static let appOptions = Set<String>([
         "name", "statusColor", "env", "enviroment", "environment", "tLSMode", "usePrivateKey",
-        "safeModeLevel", "advancedSafeModeLevel", "driverVersion", "windowMode", "lazyload",
-    ]
+        "safeModeLevel", "advancedSafeModeLevel", "driverVersion",
+    ]).union(ConnectionLink.options)
 
     private static func apply(_ query: [String: String], to connection: inout SavedConnection) {
         if let name = query["name"] {
@@ -147,6 +147,13 @@ public enum ConnectionURL {
             let advanced = query["advancedSafeModeLevel"].flatMap(Int.init) ?? 0
             connection.safeMode = safeMode(level: level, advanced: advanced)
         }
+    }
+
+    /// The options behind the "?", decoded.
+    static func options(of url: String) -> [String: String] {
+        let whole = url.prefix { $0 != "#" }
+        guard let mark = whole.firstIndex(of: "?") else { return [:] }
+        return parseQuery(String(whole[whole.index(after: mark)...]).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: Writing
@@ -363,7 +370,7 @@ public enum ConnectionURL {
         return result
     }
 
-    private static func isTrue(_ text: String) -> Bool {
+    static func isTrue(_ text: String) -> Bool {
         ["true", "1", "yes"].contains(text.lowercased())
     }
 

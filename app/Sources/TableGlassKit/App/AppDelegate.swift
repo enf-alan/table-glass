@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             debugDriver = driver
         }
         #endif
+        // A link or file that started the app.
+        let early = earlyURLs ?? []
+        earlyURLs = nil
+        if !early.isEmpty { application(NSApp, open: early) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -277,13 +281,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// a window of its own or in the given one. Returns the reason when it could not connect; the
     /// welcome window then stays, as in the reference app.
     private func openWorkspace(
-        _ connection: SavedConnection, database: String? = nil, in host: WorkspaceWindowController? = nil, always: Bool = false
+        _ connection: SavedConnection, database: String? = nil, in host: WorkspaceWindowController? = nil, always: Bool = false, landing: ConnectionLink.Landing? = nil
     ) async -> String? {
         let opens = database ?? connection.database
         if !always, let open = openModels.first(where: { $0.connection.id == connection.id && ($0.openedDatabase ?? $0.connection.database) == opens })
             ?? (database == nil && !always ? openModels.first { $0.connection.id == connection.id } : nil) {
             bringForward(open)
             welcomeWindow?.close()
+            if let landing { await open.land(on: landing) }
             return nil
         }
         let store = welcomeModel.store
@@ -291,8 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !openModels.contains(where: { $0.connection.id == connection.id }) { connector?.forgetAsked(connection.id) }
         let model = WorkspaceModel(connection: connection, connector: connector)
         // Safe Mode asks for the password the connection is stored with.
-        let secrets = secrets
-        model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
+        model.passwordReader = { [weak self] in self?.connector?.savedPassword(connection.id) }
         model.settings = AppSettings.shared
         // With `-connections.file <path>` the history and saved queries live next to that file, away from the real ones.
         let libraryFolder = DataFolders.running[.queries] ?? QueryLibrary.standardFolder()
@@ -300,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Workspaces of one connection share its history and saved queries.
         model.library = openModels.first { $0.connection.id == connection.id }?.library ?? QueryLibrary(folder: libraryFolder, connectionID: connection.id)
         model.openedDatabase = database
+        model.loadsLazily = landing?.loadsLazily ?? false
         RecentFiles.shared = recentFiles ?? RecentFiles(folder: othersFolder)
         recentFiles = RecentFiles.shared
         model.onFileOpened = { RecentFiles.shared.add($0) }
@@ -309,6 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return model.connectWasCancelled ? "" : reason
         }
         model.persist = { changed in
+            // A connection opened by a link is not in the list, and its safe mode does not put it there.
+            guard store.connection(changed.id) != nil else { return }
             try? store.save(changed)
         }
         model.newTab(.empty)
@@ -329,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         waitingFiles = []
         followConnections()
         welcomeWindow?.close()
+        if let landing { await model.land(on: landing) }
         return nil
     }
 
@@ -402,8 +410,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controller.onEditConnection = { [weak self] id in
             // The form is a window of its own; the connection list stays closed.
-            self?.makeWelcomeWindow()
-            self?.welcomeModel.edit(id)
+            guard let self else { return }
+            makeWelcomeWindow()
+            if store.connection(id) == nil, let open = openModels.first(where: { $0.connection.id == id }) {
+                // Opened by a link: the form offers to add it to the list.
+                let lent = connector?.lentPasswords(id)
+                welcomeModel.keep(open.connection, password: lent?.password, sshPassword: lent?.ssh)
+            } else {
+                welcomeModel.edit(id)
+            }
         }
         workspaces.append(controller)
         // A second window does not cover the first one completely.
@@ -446,14 +461,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Files that were opened while the app was locked.
     private var lockedFiles: [URL] = []
 
+    /// Links and files that came before the app had started; `nil` afterwards.
+    private var earlyURLs: [URL]? = []
+
     func application(_ application: NSApplication, open urls: [URL]) {
+        if earlyURLs != nil {
+            earlyURLs? += urls
+            return
+        }
         if lock.isLocked {
             lockedFiles += urls
             curtain.showPasscode()
             return
         }
-        // From the Finder: a SQL file, for an editor of the workspace in front, or a connection file.
-        for url in urls where url.isFileURL {
+        // From the Finder: a SQL file, for an editor of the workspace in front, a SQLite database, or a connection file.
+        for url in urls {
+            guard url.isFileURL else {
+                Task { await openLink(url.absoluteString) }
+                continue
+            }
             if url.pathExtension.lowercased() == "sql" {
                 if let front = NSApp.orderedWindows.lazy.compactMap({ $0.windowController as? WorkspaceWindowController }).first {
                     front.model.openFile(url)
@@ -465,9 +491,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
                 continue
             }
+            if url.pathExtension.lowercased() != ConnectionExport.fileExtension, ConnectionLink.isSQLiteFile(url) {
+                let saved = welcomeModel.store.allConnections.first { $0.driver == .sqlite && ($0.filePath as NSString).expandingTildeInPath == url.path }
+                var link = ConnectionLink(file: url)
+                if let saved { link.connection = saved }
+                Task { await open(link) }
+                continue
+            }
             showWelcomeWindow()
             welcomeModel.importFile(at: url)
         }
+    }
+
+    /// A connection URL from another app or the shell.
+    private func openLink(_ text: String) async {
+        do {
+            let link = try ConnectionLink(text)
+            // A condition written by hand is run as it is, and any web page can hold such a link.
+            if case .raw(let condition) = link.landing.filter {
+                guard await ConnectionQuestionWindows().confirm(
+                    title: "Open this link?",
+                    message: "It connects to \(link.connection.subtitle) and reads \(link.landing.item ?? "a table") with a condition of its own. Open it only when you know where the link comes from.",
+                    detail: condition, button: "Open"
+                ) else { return }
+            }
+            await open(link)
+        } catch {
+            showWelcomeWindow()
+            welcomeModel.tell("The link could not be opened", error.localizedDescription)
+        }
+    }
+
+    private func open(_ link: ConnectionLink) async {
+        if link.password != nil || link.sshPassword != nil {
+            connector?.lend(password: link.password, sshPassword: link.sshPassword, to: link.connection.id)
+        }
+        let front = link.opensInFrontWindow ? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? WorkspaceWindowController }.first : nil
+        guard let reason = await openWorkspace(link.connection, in: front, landing: link.landing), !reason.isEmpty else { return }
+        // The message about another link is read first.
+        while welcomeModel.alert != nil { try? await Task.sleep(for: .milliseconds(200)) }
+        showWelcomeWindow()
+        welcomeModel.tell("Could not connect to \(link.connection.title)", reason)
     }
 
     /// Brings a window forward; to the very front only when the app is in front.

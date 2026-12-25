@@ -13,6 +13,8 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     /// a reconnect or another database of the same workspace does not ask again.
     private let lock = NSLock()
     private var asked: [String: String] = [:]
+    /// The passwords of links, which are not in the connection list and leave nothing in the Keychain.
+    private var lent: [UUID: (password: String?, ssh: String?)] = [:]
 
     public init(
         secrets: SecretStore, asking: ConnectionAsking? = nil, knownHosts: KnownSSHHosts = .shared, allowed: AllowedCommands = .shared,
@@ -30,6 +32,22 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         lock.withLock { asked = asked.filter { !$0.key.hasPrefix(connection.uuidString) } }
     }
 
+    public func lend(password: String?, sshPassword: String?, to connection: UUID) {
+        lock.withLock { lent[connection] = (password, sshPassword) }
+    }
+
+    func lentPasswords(_ connection: UUID) -> (password: String?, ssh: String?)? { lock.withLock { lent[connection] } }
+
+    /// The saved password, or the one that came with a link.
+    func savedPassword(_ connection: UUID) -> String? {
+        if let saved = (try? secrets.secret(.password, for: connection)) ?? nil, !saved.isEmpty { return saved }
+        return lock.withLock { lent[connection]?.password }
+    }
+    private func savedSSHPassword(_ connection: UUID) -> String? {
+        if let saved = (try? secrets.secret(.sshPassword, for: connection)) ?? nil, !saved.isEmpty { return saved }
+        return lock.withLock { lent[connection]?.ssh }
+    }
+
     // MARK: Test (the connection form, with the passwords typed in the form)
 
     public func test(_ connection: SavedConnection, password: String, sshPassword: String) async throws -> String {
@@ -42,8 +60,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     // MARK: Open (a workspace window, with the saved passwords)
 
     public func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
-        let password = (try? secrets.secret(.password, for: connection.id)) ?? nil
-        let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+        let password = savedPassword(connection.id), sshPassword = savedSSHPassword(connection.id)
         if !(password ?? "").isEmpty || !(sshPassword ?? "").isEmpty { try await checkTarget(connection) }
         return try await connecting(connection, password: password ?? "", sshPassword: sshPassword ?? "") { config -> WorkspaceBackend in
             switch connection.driver {
@@ -247,7 +264,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         case .askEveryTime where !connection.driver.passwordModes.isEmpty:
             return try await ask("password", for: connection, title: "Password for \(connection.title)", message: "\(connection.driver.displayName) user: \(connection.user)")
         case .keychain, .askEveryTime:
-            let saved = try secrets.secret(.password, for: connection.id) ?? ""
+            let saved = savedPassword(connection.id) ?? ""
             if !saved.isEmpty { try await checkTarget(connection) }
             return saved
         }
@@ -257,7 +274,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     public func access(to connection: SavedConnection) async throws -> DumpAccess {
         let password = try await password(for: connection)
         guard connection.ssh.isEnabled, connection.driver.supportsSSH else { return DumpAccess(connection: connection, password: password) }
-        let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+        let sshPassword = savedSSHPassword(connection.id)
         do {
             // The password was read above, also when a command gives it.
             var plain = connection

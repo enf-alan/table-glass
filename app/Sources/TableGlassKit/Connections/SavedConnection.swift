@@ -107,6 +107,15 @@ public struct SavedConnection: Codable, Equatable, Identifiable, Sendable {
     /// Redis and Valkey: `host` names Sentinels, not the server itself.
     public var usesSentinel: Bool { [.redis, .valkey].contains(driver) && redisMode == "Sentinel" && !usesSocket }
 
+    /// The database host is written as the address of the SSH server: from there the database is usually at 127.0.0.1.
+    public var namesSSHServerAsHost: Bool {
+        guard ssh.isEnabled, driver.supportsSSH, !usesSocket else { return false }
+        let server = ssh.host.trimmingCharacters(in: .whitespaces).lowercased()
+        let place = driver == .mongodb ? KnownTargets.target(of: { var c = self; c.ssh.isEnabled = false; return c }()) : host
+        let database = place.split(separator: ":").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        return !server.isEmpty && server == database && !["127.0.0.1", "localhost"].contains(server)
+    }
+
     public var effectivePort: Int? {
         Int(port.trimmingCharacters(in: .whitespaces)) ?? driver.defaultPort
     }

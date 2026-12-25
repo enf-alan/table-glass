@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1141 built, 17 partly, 23 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1152 built, 15 partly, 14 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -142,6 +142,7 @@ Compared so far:
 - 2026-12-25: Sync Database and scheduled tasks (Extras items 5 and 6). Copying structure and data between PostgreSQL databases and between MySQL and MariaDB, from and to folders of dump files, with a plan before and a way back after a failure. Backups and syncs that repeat, with scripts, kept files, approval, history and logs. Backup and Restore now also work through SSH. Tried on the test servers only; not yet compared with the running TablePlus.
 - 2026-12-25: MCP server built (Extras 2): Preferences > MCP, access tokens, approval, activity window, `tableglass-mcp`, client setup for Claude Code and Codex, and the Metrics Board tools. Not compared side by side with TablePlus.
 - 2026-12-25: Assistant built (Extras 1): the second tab of the right sidebar, on the Diagram and the Metrics Board too, and Preferences > AI Agent. GitHub Copilot is left out: it needs an app registered at GitHub. Tried with a stand-in provider only, not compared side by side with TablePlus.
+- 2026-12-25: Links built: TableGlass opens postgresql://, mysql:// and the other database links from apps and the shell, goes to the table and filter a link names, and opens SQLite files from Finder. A warning shows when the database host is the SSH server itself. Not compared side by side with TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -421,7 +422,7 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-26 | Ask for the passphrase of an encrypted private key | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-27 | Choose the SSH library version (full list and default ?) | Arrow menu of the SSH section: "SSH Version 0.11", "SSH Version 0.9.5" | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: There is no SSH version menu |
 | CONN-28 | Warn when the host key of a known server has changed and ask before going on | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
-| CONN-29 | Warn when the database host is the same address as the SSH server (where the warning shows ?) | ? | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: No code compares the database host with the SSH server |
+| CONN-29 | Warn when the database host is the same address as the SSH server (where the warning shows ?) | ? | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 
 ### Bootstrap commands
 
@@ -488,7 +489,7 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-68 | Path of the database file, typed or picked in a file dialog | Field "File path", button "Select file..." | SQLite | open, built |
 | CONN-69 | Passphrase or raw key of an encrypted file (accepted formats ?) | Field "Passphrase" | SQLite | open, not built: The Passphrase field is stored in the Keychain but never handed to the core, which has no support for encrypted SQLite files |
 | CONN-70 | Ask for the password when an encrypted file is opened without a stored one | Prompt at connect | SQLite | open, not built: There is no prompt, and no support for encrypted SQLite files |
-| CONN-71 | Open a SQLite file straight from Finder or the command line (file types .sqlite, .db, .sqlite3) | Double-click the file with the app set as opener; `open -a <app> file.sqlite` | SQLite | open, not built: The app declares no SQLite file types, and a file opened from Finder is treated as a connection export file |
+| CONN-71 | Open a SQLite file straight from Finder or the command line (file types .sqlite, .db, .sqlite3) | Double-click the file with the app set as opener; `open -a <app> file.sqlite` | SQLite | open, built |
 
 ### Redis and Valkey
 
@@ -522,24 +523,24 @@ One window per driver. Every form has the common part first, then its own fields
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| CONN-90 | Accept a URL of the form driver://user:password@host:port/database?options, with URL-encoded values and the default port when none is given | Import from URL; link opened by the system; command line | PG, MySQL, Redis, Mongo | open, partly: Read and written in Import from URL and Copy as URL only; links opened by the system and the command line are not handled |
-| CONN-91 | Accept the SSH form driver+ssh://ssh_user:ssh_password@ssh_host:ssh_port/user:password@host:port/database | Same as above | PG, MySQL, Redis, Mongo | open, partly: Read and written in Import from URL and Copy as URL only; links opened by the system and the command line are not handled |
-| CONN-92 | Be the system handler for the schemes postgresql, postgres, mysql, mariadb, redis and mongodb, each also with +ssh | Click such a link in another app | PG, MySQL, Redis, Mongo | open, not built: Info.plist declares no URL schemes and the app handles only file URLs |
+| CONN-90 | Accept a URL of the form driver://user:password@host:port/database?options, with URL-encoded values and the default port when none is given | Import from URL; link opened by the system; command line | PG, MySQL, Redis, Mongo | open, built |
+| CONN-91 | Accept the SSH form driver+ssh://ssh_user:ssh_password@ssh_host:ssh_port/user:password@host:port/database | Same as above | PG, MySQL, Redis, Mongo | open, built |
+| CONN-92 | Be the system handler for the schemes postgresql, postgres, mysql, mariadb, redis and mongodb, each also with +ssh | Click such a link in another app | PG, MySQL, Redis, Mongo | open, built |
 | CONN-93 | Accept a `sqlite` URL in the import window | Import from URL | SQLite | open, built |
 | CONN-94 | URL option `name`: connection name | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-95 | URL option `statusColor`: hex colour without the hash sign | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-96 | URL option `env`: tag name | URL query | PG, MySQL, Redis, Mongo | open, built |
-| CONN-97 | URL option `windowMode`: `isolated` (default) or `tabbed` | URL query | PG, MySQL, Redis, Mongo | open, not built: windowMode is recognised only so that it is dropped; nothing uses it |
+| CONN-97 | URL option `windowMode`: `isolated` (default) or `tabbed` | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-98 | URL option `tLSMode`: SSL mode as a number (values ?) | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-99 | URL option `usePrivateKey`: use an SSH key | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-100 | URL options `safeModeLevel` (0 to 2) and `advancedSafeModeLevel` (0 or 1): safe mode level | URL query | PG, MySQL, Redis, Mongo | open, built |
 | CONN-101 | URL option `driverVersion`: dialect as a number (values ?) | URL query | MySQL, Mongo | open, partly: The option sets the Dialect popup, but the dialect itself is never used |
-| CONN-102 | URL option `lazyload`: load the items of a schema only when needed | URL query | PG; others ? | open, not built: lazyload is recognised only so that it is dropped; nothing uses it |
-| CONN-103 | Open a table right after connecting: options `schema`, `table` (also `view`, `item`) | URL query | PG; others ? | open, not built: The options schema, table, view and item are not read |
-| CONN-104 | Open that table with a filter: options `column`, `operation` (also `operator`), `value` | URL query | PG; others ? | open, not built: The options column, operation and value are not read |
-| CONN-105 | Open that table with a raw condition: option `condition` (also `raw`, `query`) | URL query | PG; others ? | open, not built: The options condition, raw and query are not read |
-| CONN-106 | Open a connection from the shell | `open -a <app> "<url>"` | PG, MySQL, Redis, Mongo | open, not built: The app does not handle a URL passed by open; only file URLs are handled |
-| CONN-107 | App link scheme `tableplus://` (what it accepts ?) | ? | all | open, not built: No app link scheme is declared or handled |
+| CONN-102 | URL option `lazyload`: load the items of a schema only when needed | URL query | PG; others ? | open, built |
+| CONN-103 | Open a table right after connecting: options `schema`, `table` (also `view`, `item`) | URL query | PG; others ? | open, built |
+| CONN-104 | Open that table with a filter: options `column`, `operation` (also `operator`), `value` | URL query | PG; others ? | open, built |
+| CONN-105 | Open that table with a raw condition: option `condition` (also `raw`, `query`) | URL query | PG; others ? | open, built |
+| CONN-106 | Open a connection from the shell | `open -a <app> "<url>"` | PG, MySQL, Redis, Mongo | open, built |
+| CONN-107 | App link scheme `tableplus://` (what it accepts ?) | ? | all | open, not built: What tableplus:// links hold is not known; TableGlass opens the database schemes only |
 
 ## Workspace window (WORK)
 

@@ -450,6 +450,16 @@ struct ConnectionFormView: View {
                         .frame(width: 70)
                         .uiID("form.sshPort")
                 }
+                if form.draft.namesSSHServerAsHost {
+                    row("") {
+                        Label("The database host is the SSH server itself. Seen from there it is usually 127.0.0.1.", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .uiID("form.sameHost")
+                        Spacer(minLength: 0)
+                    }
+                }
                 row("User") {
                     TextField("", text: $form.draft.ssh.user, prompt: Text("user name"))
                         .textFieldStyle(.roundedBorder)

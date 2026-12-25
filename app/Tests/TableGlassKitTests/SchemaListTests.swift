@@ -153,3 +153,64 @@ struct SchemaListTests {
         #expect(model.expandedItems.isEmpty)
     }
 }
+
+@MainActor
+@Suite("Links from other apps")
+struct ConnectionLinkTests {
+    @Test("A link says where to go: schema, table, filter, window; the password stays out of the connection")
+    func reading() throws {
+        let link = try ConnectionLink("postgres://ada:p%40ss@db.example.test:5433/shop?windowMode=tabbed&lazyload=true&schema=sales&table=orders&column=status&operation=not%20equal&name=Shop".replacingOccurrences(of: "not%20equal", with: "!="))
+        #expect(link.password == "p@ss" && link.connection.user == "ada" && link.connection.name == "Shop" && link.connection.database == "shop")
+        #expect(link.opensInFrontWindow && link.landing.loadsLazily)
+        #expect(link.landing.schema == "sales" && link.landing.item == "orders" && link.landing.filter == .compare(column: "status", .notEqual, value: ""))
+        let plain = try ConnectionLink("postgres://ada@db.example.test:5433/shop")
+        #expect(!plain.opensInFrontWindow && plain.landing == .init() && plain.password == nil)
+        #expect(plain.connection.id == link.connection.id, "the same place keeps its history")
+        #expect(try ConnectionLink("postgres://ada@db.example.test:5433/other").connection.id != plain.connection.id)
+        #expect(try ConnectionLink("mysql://a@h/d?view=v&condition=id%20%3E%205&column=x").landing.filter == .raw("id > 5"))
+        #expect(throws: ConnectionLink.UnknownOperation.self) { try ConnectionLink("mysql://a@h/d?table=t&column=c&operator=drop") }
+        #expect(throws: ConnectionURL.ParseError.self) { try ConnectionLink("https://example.test") }
+        let mongo = try ConnectionLink("mongodb://ada:secret@h.test:27017/shop?authSource=admin&item=customers")
+        #expect(mongo.password == "secret" && mongo.connection.url == "mongodb://ada@h.test:27017/shop?authSource=admin" && mongo.landing.item == "customers")
+    }
+
+    @Test("A link opens its table with the filter; what is not there is said")
+    func landing() async throws {
+        let backend = SchemaBackend()
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: SchemaConnector(backend: backend))
+        model.pinDefaults = UserDefaults(suiteName: "tg-link-\(UUID())")!
+        model.loadsLazily = true
+        await model.connect()
+        #expect(model.otherSchemas.isEmpty)
+        model.newTab(.empty)
+        await model.land(on: try ConnectionLink("postgres://h/d?schema=sales&table=NOTES&column=id&operation=between&value=3,%209").landing)
+        #expect(model.currentSchema == "sales" && model.tabs.count == 1 && model.selectedTab?.kind == .item(name: "notes"))
+        #expect(model.currentGrid?.appliedFilters == [GridFilter(.compare(column: "id", .between, values: ["3", "9"]))])
+        await model.land(on: try ConnectionLink("postgres://h/d?table=orders&raw=id%3E5").landing)
+        #expect(model.tabs.count == 2 && model.currentGrid?.appliedFilters == [GridFilter(.rawSQL("id>5"))])
+        await model.land(on: try ConnectionLink("postgres://h/d?table=nothing").landing)
+        #expect(model.lastProblem?.contains("nothing") == true && model.tabs.count == 2)
+        await model.land(on: try ConnectionLink("postgres://h/d?schema=gone&table=orders").landing)
+        #expect(model.lastProblem?.contains("gone") == true)
+    }
+
+    @Test("A SQLite file is told by its first bytes or its name; an SSH server as database host is noticed")
+    func files() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text, isFile) in [("a.bin", "SQLite format 3\0rest", true), ("b.db", "", true), ("c.json", "{}", false)] {
+            let file = folder.appendingPathComponent(name)
+            try Data(text.utf8).write(to: file)
+            #expect(ConnectionLink.isSQLiteFile(file) == isFile, "\(name)")
+        }
+        #expect(ConnectionLink(file: folder.appendingPathComponent("b.db")).connection.title == "b.db")
+
+        var c = SavedConnection(driver: .postgres)
+        c.ssh.host = "Box.example.test"; c.host = "box.example.test"
+        #expect(!c.namesSSHServerAsHost)
+        c.ssh.isEnabled = true
+        #expect(c.namesSSHServerAsHost)
+        c.host = "127.0.0.1"
+        #expect(!c.namesSSHServerAsHost)
+    }
+}

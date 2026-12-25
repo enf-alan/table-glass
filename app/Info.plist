@@ -38,6 +38,21 @@
         </dict>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>SQLite Database</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>sqlite</string>
+                <string>sqlite3</string>
+                <string>db</string>
+                <string>db3</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>TableGlass Connections</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
@@ -46,6 +61,37 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>io.github.enf-alan.tableglass.connections</string>
+            </array>
+        </dict>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Database connection</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>postgresql</string>
+                <string>postgresql+ssh</string>
+                <string>postgres</string>
+                <string>postgres+ssh</string>
+                <string>mysql</string>
+                <string>mysql+ssh</string>
+                <string>mariadb</string>
+                <string>mariadb+ssh</string>
+                <string>redis</string>
+                <string>redis+ssh</string>
+                <string>rediss</string>
+                <string>rediss+ssh</string>
+                <string>valkey</string>
+                <string>valkey+ssh</string>
+                <string>valkeys</string>
+                <string>valkeys+ssh</string>
+                <string>mongodb</string>
+                <string>mongodb+ssh</string>
+                <string>mongodb+srv</string>
             </array>
         </dict>
     </array>
