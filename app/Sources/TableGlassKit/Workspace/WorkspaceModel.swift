@@ -14,6 +14,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case newTable
         /// The definition of a view, or of a view or routine that is being made.
         case definition(title: String)
+        /// "Item overview": the list of all items with their details.
+        case overview
     }
 
     public let id: UUID
@@ -39,6 +41,7 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case .item(let name): return name
         case .newTable: return "New Table"
         case .definition(let title): return title
+        case .overview: return "Item overview"
         }
     }
 }
@@ -370,6 +373,12 @@ public final class WorkspaceModel {
         }
     }
     public internal(set) var users: UsersModel?
+
+    // MARK: Item overview (see ItemOverview.swift)
+
+    public internal(set) var overviewGrid: TableGridModel?
+    public internal(set) var overviewProblem: String?
+    public internal(set) var isLoadingOverview = false
 
     // MARK: Process list (see ProcessList.swift)
 
@@ -954,7 +963,7 @@ public final class WorkspaceModel {
                 tabs[index].customName = nil
                 attachGrid(to: tabs[index].id, item)
                 return
-            case .query, .definition:
+            case .query, .definition, .overview:
                 break
             }
         }
