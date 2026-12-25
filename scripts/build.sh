@@ -95,6 +95,7 @@ sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD_NUMBER/" app/Info.plist > "$
 if [ -f app/Resources/AppIcon.icns ]; then
     cp app/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
+python3 scripts/acknowledgements.py "$APP/Contents/Resources/Acknowledgements.json"
 codesign --force --sign "${TABLEGLASS_SIGN_IDENTITY:--}" "$APP"
 
 echo

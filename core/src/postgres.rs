@@ -5,6 +5,7 @@
 //! network addresses, enums, extensions) without a decoder for each.
 
 use std::error::Error as StdError;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use bytes::BytesMut;
@@ -12,10 +13,11 @@ use futures_util::{StreamExt, pin_mut};
 use postgres_native_tls::MakeTlsConnector;
 use tokio::sync::{Mutex, RwLock, RwLockReadGuard};
 use tokio_postgres::error::{DbError, SqlState};
-use tokio_postgres::types::{Format, IsNull, Kind, ToSql, Type, to_sql_checked};
+use tokio_postgres::types::{Format, FromSql, IsNull, Kind, ToSql, Type, to_sql_checked};
 use tokio_postgres::{CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use crate::config::{ConnectionConfig, TlsMode};
+use crate::encoding::TextEncoding;
 use crate::error::{CoreError, Result};
 use crate::log::Log;
 use crate::pg_cancel::Place;
@@ -30,6 +32,22 @@ use crate::types::{
     TriggerInfo, Value, unhex,
 };
 
+/// The bytes of a text value, whatever encoding they are in.
+struct RawText<'a>(&'a [u8]);
+
+impl<'a> FromSql<'a> for RawText<'a> {
+    fn from_sql(
+        _: &Type,
+        raw: &'a [u8],
+    ) -> std::result::Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(RawText(raw))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        <&str as FromSql>::accepts(ty)
+    }
+}
+
 pub(crate) struct PostgresDriver {
     system_schemas: bool,
     client: Client,
@@ -42,6 +60,10 @@ pub(crate) struct PostgresDriver {
     tls: Option<MakeTlsConnector>,
     task: tokio::task::JoinHandle<()>,
     log: Log,
+    encoding: TextEncoding,
+    /// While text is viewed in an encoding, a server that keeps another one than UTF-8 would
+    /// store our UTF-8 unconverted.
+    ascii_only: AtomicBool,
 }
 
 /// A parameter sent as text, whatever type the server expects: the server
@@ -223,6 +245,8 @@ impl PostgresDriver {
             task,
             system_schemas: config.system_schemas,
             log: Log::default(),
+            encoding: TextEncoding::default(),
+            ascii_only: AtomicBool::new(false),
         })
     }
 
@@ -243,8 +267,18 @@ impl PostgresDriver {
         sending.ended(self.client.query(sql, params).await)
     }
 
+    fn check_sendable(&self, sql: &str) -> Result<()> {
+        if self.ascii_only.load(Ordering::SeqCst) && !sql.is_ascii() {
+            return Err(CoreError::not_supported(
+                "Letters outside of ASCII cannot be sent while the text is viewed in another encoding. Choose Connection > View Using Encoding > Default first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Runs a statement with bound parameters whose result columns are all text.
     async fn query_text(&self, statement: &Statement) -> Result<Vec<Vec<Option<String>>>> {
+        self.check_sendable(&statement.preview)?;
         let _busy = self.settled().await;
         let params = text_params(statement);
         let stream = self
@@ -262,8 +296,9 @@ impl PostgresDriver {
             let mut cells = Vec::with_capacity(row.len());
             for i in 0..row.len() {
                 cells.push(
-                    row.try_get::<_, Option<String>>(i)
-                        .map_err(|e| CoreError::internal(e.to_string()))?,
+                    row.try_get::<_, Option<RawText>>(i)
+                        .map_err(|e| CoreError::internal(e.to_string()))?
+                        .map(|raw| self.encoding.read(raw.0)),
                 );
             }
             rows.push(cells);
@@ -307,6 +342,7 @@ impl PostgresDriver {
             Affected(u64),
         }
 
+        self.check_sendable(sql)?;
         let sending = self.log.sending(sql);
         let stream = self.client.simple_query_raw(sql).await.map_err(map_err)?;
         pin_mut!(stream);
@@ -328,7 +364,7 @@ impl PostgresDriver {
                         } else {
                             set.rows.push(
                                 (0..row.len())
-                                    .map(|i| row.try_get(i).ok().flatten().map(str::to_string))
+                                    .map(|i| row.get_bytes(i).map(|b| self.encoding.read(b)))
                                     .collect(),
                             );
                         }
@@ -555,6 +591,31 @@ fn action_name(code: &str) -> String {
 impl SqlDriver for PostgresDriver {
     fn dialect(&self) -> Dialect {
         Dialect::Postgres
+    }
+
+    async fn view_using(&self, encoding: Option<&str>) -> Result<()> {
+        let _busy = self.settled().await;
+        let server: String = match encoding {
+            Some(_) => self
+                .ask("SELECT current_setting('server_encoding')", &[])
+                .await
+                .map_err(map_err)?
+                .first()
+                .map(|row| row.get(0))
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        self.encoding.choose(encoding)?;
+        // SQL_ASCII: the server sends the bytes as they are stored, and takes ours as they are.
+        let sql = match encoding {
+            Some(_) => "SET client_encoding = 'SQL_ASCII'",
+            None => "SET client_encoding = 'UTF8'",
+        };
+        let sending = self.log.sending(sql);
+        sending.ended(self.client.batch_execute(sql).await.map_err(map_err))?;
+        let ascii_only = !matches!(server.as_str(), "" | "UTF8" | "SQL_ASCII");
+        self.ascii_only.store(ascii_only, Ordering::SeqCst);
+        Ok(())
     }
 
     fn log(&self) -> &Log {
@@ -955,7 +1016,11 @@ impl SqlDriver for PostgresDriver {
 
     async fn apply(&self, statements: &[Statement], commit: bool) -> Result<Vec<u64>> {
         let _busy = self.settled().await;
-        self.client.batch_execute("BEGIN").await.map_err(map_err)?;
+        // The values are UTF-8, whatever encoding the text is viewed in.
+        self.client
+            .batch_execute("BEGIN; SET LOCAL client_encoding = 'UTF8'")
+            .await
+            .map_err(map_err)?;
         let mut affected = Vec::with_capacity(statements.len());
         let mut outcome = Ok(());
         for (index, statement) in statements.iter().enumerate() {

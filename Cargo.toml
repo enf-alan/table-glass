@@ -18,3 +18,6 @@ strip = "debuginfo"
 # would make the app link the SystemConfiguration framework; ours does not.
 [patch.crates-io]
 whoami = { path = "core/vendor/whoami" }
+# The published crate gives a value only as UTF-8 text. Ours has one more function, `get_bytes`,
+# for databases that keep text in another encoding.
+tokio-postgres = { path = "core/vendor/tokio-postgres" }

@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appearanceStore.onMode = { NSApp.appearance = $0.appearance }
         NSApp.appearance = appearanceStore.mode.appearance
         startLock()
-        if !lock.isLocked { showWelcomeWindow() }
+        if !lock.isLocked { showWelcomeWindow(); reopenWorkspaces() }
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
         switch UserDefaults.standard.string(forKey: "debug.appearance") {
@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let files = lockedFiles
         lockedFiles = []
         if workspaces.isEmpty { showWelcomeWindow() }
+        reopenWorkspaces()
         if !files.isEmpty { application(NSApp, open: files) }
         // Unlocked with another app in front: the time starts again.
         if !NSApp.isActive { wentAway() }
@@ -168,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         for model in openModels { model.keepAllTexts() }
+        // Before they were opened again there is nothing new to remember.
+        if hasReopened { OpenWorkspaces.keep(workspaces.map { $0.workspaces.all.map { ($0.connection.id, $0.openedDatabase) } }) }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -206,13 +209,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let defaults = UserDefaults.standard
         // `-connections.file <path>` uses another list, and `-secrets.memory YES`
         // keeps passwords out of the Keychain: for trying the app without touching real data.
-        let file = defaults.string(forKey: "connections.file").map { URL(fileURLWithPath: $0) }
-            ?? ConnectionStore.standardFileURL()
+        let folders = DataFolders(), file = folders.connectionsFile
+        _ = DataFolders.running
         let secrets: SecretStore = defaults.bool(forKey: "secrets.memory") ? MemorySecretStore() : KeychainSecretStore()
         let connector = CoreConnector(secrets: secrets, asking: ConnectionQuestionWindows())
         self.connector = connector
         self.secrets = secrets
-        let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
+        let model = WelcomeModel(store: ConnectionStore(fileURL: file, needsFolder: folders.chosen(.connections) != nil), secrets: secrets, tester: connector)
         model.settings = AppSettings.shared
         model.copy = { text in
             NSPasteboard.general.clearContents()
@@ -264,13 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.passwordReader = { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
         model.settings = AppSettings.shared
         // With `-connections.file <path>` the history and saved queries live next to that file, away from the real ones.
-        let libraryFolder = UserDefaults.standard.string(forKey: "connections.file")
-            .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }
-            ?? QueryLibrary.standardFolder()
+        let libraryFolder = DataFolders.running[.queries] ?? QueryLibrary.standardFolder()
+        let othersFolder = DataFolders.running[.others] ?? QueryLibrary.standardFolder()
         // Workspaces of one connection share its history and saved queries.
         model.library = openModels.first { $0.connection.id == connection.id }?.library ?? QueryLibrary(folder: libraryFolder, connectionID: connection.id)
         model.openedDatabase = database
-        RecentFiles.shared = recentFiles ?? RecentFiles(folder: libraryFolder)
+        RecentFiles.shared = recentFiles ?? RecentFiles(folder: othersFolder)
         recentFiles = RecentFiles.shared
         model.onFileOpened = { RecentFiles.shared.add($0) }
         await model.connect()
@@ -293,13 +295,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else {
             makeWindow(for: model)
         }
-        prepareBoards(libraryFolder)
+        prepareBoards(othersFolder)
         model.checkHistory()
         for file in waitingFiles { model.openFile(file) }
         waitingFiles = []
         followConnections()
         welcomeWindow?.close()
         return nil
+    }
+
+    private var hasReopened = false
+
+    /// Preferences > General > "Reopen closed workspaces at startup". One after the other, so that questions
+    /// for passwords do not pile up; one that fails is named at the end and the others go on.
+    private func reopenWorkspaces() {
+        guard !hasReopened else { return }
+        hasReopened = true
+        guard AppSettings.shared.reopensWorkspaces else { return }
+        let kept = OpenWorkspaces.kept()
+        guard !kept.isEmpty else { return }
+        Task {
+            var failures: [String] = []
+            for window in kept {
+                var host: WorkspaceWindowController?
+                for (id, database) in window {
+                    guard let connection = welcomeModel.store.connection(id) else { continue }
+                    if let reason = await openWorkspace(connection, database: database, in: host, always: true) {
+                        if !reason.isEmpty { failures.append("\(connection.title): \(reason)") }
+                    } else if host == nil {
+                        host = workspaces.last
+                    }
+                }
+            }
+            guard !failures.isEmpty else { return }
+            if workspaces.isEmpty { showWelcomeWindow() }
+            let problem = "Could not reopen \(failures.joined(separator: "\n\n"))"
+            if let front = openModels.first {
+                front.lastProblem = problem
+            } else {
+                welcomeModel.tell("Not every workspace could be reopened", failures.joined(separator: "\n\n"))
+            }
+        }
     }
 
     /// What the Metrics Board needs: the saved connections, and links of its own to them.
@@ -450,6 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(AppCommands.followSystemTheme(_:)):
             item.state = appearanceStore.mode == .auto ? .on : .off
             return true
+        case #selector(AppCommands.toggleSetupLog(_:)):
+            item.state = SetupLog.shared.isOn ? .on : .off
+            item.toolTip = "Writes how SSH tunnels and bash scripts of connections went to \(SetupLog.shared.file.path)"
+            return true
+        case #selector(AppCommands.showSetupLog(_:)):
+            return SetupLog.shared.exists
         case #selector(AppCommands.selectNextWorkspace(_:)), #selector(AppCommands.selectPreviousWorkspace(_:)):
             return openModels.count > 1
         default:
@@ -580,6 +622,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func openChangelogs(_ sender: Any?) {
         NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/releases")!)
     }
+
+    @objc func toggleSetupLog(_ sender: Any?) { SetupLog.shared.isOn.toggle() }
+
+    @objc func showSetupLog(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting([SetupLog.shared.file]) }
 
     @objc func reportBug(_ sender: Any?) {
         NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/issues")!)

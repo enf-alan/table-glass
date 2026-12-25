@@ -229,10 +229,17 @@ async fn open(config: &ConnectionConfig, database: i64) -> Result<MultiplexedCon
     let options = AsyncConnectionConfig::new()
         .set_connection_timeout(Some(config.timeout()))
         .set_response_timeout(None);
-    client
+    let mut conn = client
         .get_multiplexed_async_connection_with_config(&options)
         .await
-        .map_err(|e| connect_error(e, config))
+        .map_err(|e| connect_error(e, config))?;
+    // For CLIENT LIST on the server. A user who may not send it connects all the same.
+    let _ = redis::cmd("CLIENT")
+        .arg("SETNAME")
+        .arg("TableGlass")
+        .query_async::<redis::Value>(&mut conn)
+        .await;
+    Ok(conn)
 }
 
 /// The Sentinel addresses of the host field: "a", "a:26380, b" or "[::1]:26379".

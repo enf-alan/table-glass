@@ -12,6 +12,7 @@ use mysql_async::{
 use tokio::sync::Mutex;
 
 use crate::config::{ConnectionConfig, TlsMode};
+use crate::encoding::TextEncoding;
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
 use crate::log::Log;
@@ -36,6 +37,7 @@ pub(crate) struct MysqlDriver {
     cancel_requested: AtomicBool,
     is_mariadb: bool,
     log: Log,
+    encoding: TextEncoding,
 }
 
 fn engine_name(config: &ConnectionConfig) -> &'static str {
@@ -340,7 +342,7 @@ fn fraction(micros: u32, decimals: u8) -> String {
 
 /// Types a cell. The text protocol sends everything as bytes and the binary
 /// protocol sends numbers and dates in their own form; both end up the same.
-fn convert(value: MyValue, column: &Column) -> Value {
+fn convert(value: MyValue, column: &Column, encoding: &TextEncoding) -> Value {
     use ColumnType::*;
     let kind = column.column_type();
     let unsigned = column.flags().contains(ColumnFlags::UNSIGNED_FLAG);
@@ -420,7 +422,9 @@ fn convert(value: MyValue, column: &Column) -> Value {
                 MYSQL_TYPE_JSON => Value::Json { value: text() },
                 MYSQL_TYPE_GEOMETRY => Value::Bytes { value: bytes },
                 _ if column.character_set() == 63 => Value::Bytes { value: bytes },
-                _ => Value::Text { value: text() },
+                _ => Value::Text {
+                    value: encoding.read(&bytes),
+                },
             }
         }
     }
@@ -490,6 +494,7 @@ impl MysqlDriver {
             is_mariadb,
             local_infile: config.local_infile,
             log: Log::default(),
+            encoding: TextEncoding::default(),
         })
     }
 
@@ -532,7 +537,7 @@ impl MysqlDriver {
                 .map(|row| {
                     row.into_iter()
                         .zip(&columns)
-                        .map(|(value, column)| convert(value, column))
+                        .map(|(value, column)| convert(value, column, &self.encoding))
                         .collect()
                 })
                 .collect(),
@@ -588,7 +593,7 @@ impl MysqlDriver {
                     row.unwrap()
                         .into_iter()
                         .zip(columns.iter())
-                        .map(|(value, column)| convert(value, column))
+                        .map(|(value, column)| convert(value, column, &self.encoding))
                         .collect(),
                 );
             }
@@ -645,6 +650,21 @@ fn check_expression(clause: &str) -> String {
 impl SqlDriver for MysqlDriver {
     fn dialect(&self) -> Dialect {
         Dialect::Mysql
+    }
+
+    async fn view_using(&self, encoding: Option<&str>) -> Result<()> {
+        let mut guard = self.conn.lock().await;
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| CoreError::database("The connection is closed."))?;
+        self.encoding.choose(encoding)?;
+        // NULL: the bytes come as they are stored.
+        let sql = match encoding {
+            Some(_) => "SET character_set_results = NULL",
+            None => "SET character_set_results = utf8mb4",
+        };
+        let sending = self.log.sending(sql);
+        sending.ended(conn.query_drop(sql).await.map_err(map_err))
     }
 
     fn log(&self) -> &Log {

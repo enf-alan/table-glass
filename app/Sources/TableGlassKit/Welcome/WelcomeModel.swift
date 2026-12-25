@@ -399,6 +399,10 @@ public final class WelcomeModel {
 
     // MARK: Errors
 
+    public func tell(_ title: String, _ message: String) {
+        alert = Alert(title: title, message: message, confirmLabel: nil, isDestructive: false) {}
+    }
+
     /// Runs a change and shows what went wrong, if anything did.
     private func attempt(_ change: () throws -> Void) {
         do {

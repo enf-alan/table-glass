@@ -14,6 +14,7 @@
 uniffi::setup_scaffolding!();
 
 mod config;
+mod encoding;
 mod engine;
 mod error;
 mod keyvalue;
@@ -35,6 +36,7 @@ mod types;
 pub use config::{
     ConnectionConfig, SshAuth, SshTunnel, TlsMode, default_connection_config, parse_connection_url,
 };
+pub use encoding::can_read_encoding;
 pub use engine::{Engine, EngineInfo, supported_engines};
 pub use error::CoreError;
 pub use keyvalue::{

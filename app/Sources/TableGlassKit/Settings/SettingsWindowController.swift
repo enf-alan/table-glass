@@ -37,6 +37,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
     case editor = "Editor"
     case themes = "Fonts & Themes"
     case security = "Security"
+    case connections = "Connections"
     case keymap = "Keymap"
     case about = "About"
 
@@ -47,6 +48,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
         case .editor: "text.cursor"
         case .themes: "paintpalette"
         case .security: "lock.shield"
+        case .connections: "externaldrive.connected.to.line.below"
         case .keymap: "keyboard"
         case .about: "info.circle"
         }
@@ -55,7 +57,8 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
-    case newTabOpens
+    case newTabOpens, reopensWorkspaces, language
+    case connectionsFolder, queriesFolder, othersFolder, restoreFolders
     case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
     case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, showsWKT, estimatesRowsOver
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
@@ -68,11 +71,12 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case passcode, changePasscode, passcodeTouchID, autoLock, safeModeTouchID
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
-    case version
+    case version, acknowledgements
 
     public var pane: SettingsPane {
         switch self {
-        case .newTabOpens: .general
+        case .newTabOpens, .reopensWorkspaces, .language: .general
+        case .connectionsFolder, .queriesFolder, .othersFolder, .restoreFolders: .connections
         case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
         case .estimatesRowsOver: .table
         case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers, .showsWKT: .table
@@ -83,13 +87,20 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont: .themes
         case .passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
-        case .version: .about
+        case .version, .acknowledgements: .about
         }
     }
 
     public var label: String {
         switch self {
         case .newTabOpens: "Command + T to open"
+        case .reopensWorkspaces: "Reopen closed workspaces at startup"
+        case .language: "Language"
+        case .connectionsFolder: "Connections"
+        case .queriesFolder: "Queries/History"
+        case .othersFolder: "Others"
+        case .restoreFolders: "Folders"
+        case .acknowledgements: "Acknowledgements"
         case .queryTimeout: "Query time-out in seconds (0: never ask)"
         case .keepsAlive: "Keep connections alive (ping every 30 seconds)"
         case .progressStyle: "Progress in the status area"
@@ -151,6 +162,13 @@ public enum SettingItem: String, CaseIterable, Sendable {
     var keywords: String {
         switch self {
         case .newTabOpens: "new tab ⌘T"
+        case .reopensWorkspaces: "restore session launch"
+        case .language: "english translation"
+        case .connectionsFolder: "groups path location storage"
+        case .queriesFolder: "saved queries folder path location storage"
+        case .othersFolder: "boards recent folder path location storage"
+        case .restoreFolders: "default path location"
+        case .acknowledgements: "licences licenses open source libraries credits"
         case .queryTimeout: "slow long timeout"
         case .keepsAlive: "idle keepalive"
         case .progressStyle: "running spinner bar"
@@ -199,6 +217,29 @@ public final class SettingsModel {
     public var search = ""
     /// Says "Copied" for a moment after the version was copied.
     public var copied = false
+
+    /// The sheet with the libraries, while it is open.
+    var showsLibraries = false
+    var librarySearch = ""
+    var library: String?
+    var explainsLanguage = false
+    /// Counts up when a folder was chosen; the paths are read from the defaults.
+    var folderChanges = 0
+    var folderProblem: String?
+
+    func choose(_ folder: URL?, for kind: DataFolders.Kind) {
+        do {
+            try DataFolders().choose(folder, for: kind)
+            folderProblem = nil
+        } catch {
+            folderProblem = "The files could not be copied: \(error.localizedDescription)"
+        }
+        folderChanges += 1
+    }
+
+    func restoreFolders() {
+        for kind in DataFolders.Kind.allCases { choose(nil, for: kind) }
+    }
 
     /// Fonts & Themes.
     public let themes = ThemeSettingsModel()
@@ -296,7 +337,7 @@ struct SettingsView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                 }
-                                .frame(width: 310, alignment: .leading)
+                                .frame(width: !model.isSearching && [.connections, .about].contains(model.pane) ? 130 : 310, alignment: .leading)
                                 control(for: item)
                             }
                         }
@@ -321,6 +362,15 @@ struct SettingsView: View {
                 PasscodeSetupView(model: setup) { model.passcodeSetup = nil }
             }
         }
+        .sheet(isPresented: $model.showsLibraries) {
+            if let list = Acknowledgements.bundled { AcknowledgementsView(model: model, list: list) { model.showsLibraries = false } }
+        }
+        .alert("Change the language", isPresented: $model.explainsLanguage) {
+            Button("Open System Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension")!) }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("TableGlass follows the language of the Mac. One app can have another language under System Settings > General > Language & Region > Applications. For now TableGlass is in English only.")
+        }
     }
 
     private func setUpPasscode(_ purpose: PasscodeSetupView.Purpose) {
@@ -337,6 +387,23 @@ struct SettingsView: View {
             .labelsHidden()
             .frame(width: 200, alignment: .leading)
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
+        case .reopensWorkspaces: toggle($settings.reopensWorkspaces, id: "settings.reopensWorkspaces")
+        case .language:
+            HStack(spacing: 10) {
+                Text("English")
+                Button("Change Language...") { model.explainsLanguage = true }.uiID("settings.language")
+            }
+        case .connectionsFolder: folder(.connections)
+        case .queriesFolder: folder(.queries)
+        case .othersFolder: folder(.others)
+        case .restoreFolders:
+            Button("Restore Defaults") { model.restoreFolders() }
+                .disabled(model.folderChanges >= 0 && DataFolders.Kind.allCases.allSatisfy { DataFolders().chosen($0) == nil })
+                .uiID("settings.restoreFolders")
+        case .acknowledgements:
+            Button("Show Libraries...") { model.showsLibraries = true }
+                .disabled(Acknowledgements.bundled == nil)
+                .uiID("settings.acknowledgements")
         case .queryTimeout: number($settings.queryTimeout, id: "settings.queryTimeout")
         case .estimatesRowsOver: number($settings.estimatesRowsOver, id: "settings.estimatesRowsOver")
         case .keepsAlive: toggle($settings.keepsAlive, id: "settings.keepsAlive")
@@ -475,7 +542,7 @@ struct SettingsView: View {
                 Text(SettingsModel.versionInfo)
                     .textSelection(.enabled)
                     .uiID("settings.version", text: SettingsModel.versionInfo)
-                Button(model.copied ? "Copied" : "Copy Version Info") {
+                Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(SettingsModel.versionInfo, forType: .string)
                     model.copied = true
@@ -483,7 +550,11 @@ struct SettingsView: View {
                         try? await Task.sleep(for: .seconds(2))
                         model.copied = false
                     }
+                } label: {
+                    Image(systemName: model.copied ? "checkmark" : "doc.on.doc")
                 }
+                .help(model.copied ? "Copied" : "Copy Version Info")
+                .accessibilityLabel("Copy Version Info")
                 .uiID("settings.copyVersion", text: model.copied ? "Copied" : "Copy Version Info")
             }
         }
@@ -500,6 +571,15 @@ struct SettingsView: View {
             note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-. The tabular indent types line the keywords up in a column of fixed width and ignore the indent settings.")
         case .themes, .keymap:
             EmptyView()
+        case .connections:
+            if model.folderChanges >= 0, DataFolders.Kind.allCases.contains(where: { DataFolders().folder($0) != DataFolders.running[$0] }) {
+                Label("Quit and open TableGlass again to use the chosen folders.", systemImage: "arrow.clockwise.circle.fill")
+                    .uiID("settings.foldersWait")
+            }
+            if let problem = model.folderProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).uiID("settings.folderProblem", text: problem)
+            }
+            note("Others holds themes, metrics boards and the list of recent files. What TableGlass has so far is copied to a new folder; files that are there already are kept and used, and the old files stay where they are. Passwords stay in the Keychain of this Mac.")
         case .security:
             if let problem = model.passcodeProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -513,9 +593,37 @@ struct SettingsView: View {
         case .about:
             note("TableGlass is a database client for PostgreSQL, MySQL, MariaDB, SQLite, Redis, Valkey and MongoDB. "
                 + "It is inspired by TablePlus and is not affiliated with it. MIT licence.")
-            Link("github.com/enf-alan/table-glass", destination: URL(string: "https://github.com/enf-alan/table-glass")!)
-                .uiID("settings.website")
+            HStack(spacing: 16) {
+                Link("Website", destination: URL(string: "https://github.com/enf-alan/table-glass")!).uiID("settings.website")
+                Link("Report an issue", destination: URL(string: "https://github.com/enf-alan/table-glass/issues")!).uiID("settings.issues")
+                Link("Changelogs", destination: URL(string: "https://github.com/enf-alan/table-glass/releases")!).uiID("settings.changelogs")
+            }
         }
+    }
+
+    private func folder(_ kind: DataFolders.Kind) -> some View {
+        // Read again after each choice.
+        let path = model.folderChanges >= 0 ? NSString(string: DataFolders().folder(kind).path).abbreviatingWithTildeInPath : ""
+        return HStack(spacing: 8) {
+            Text(path).lineLimit(1).truncationMode(.middle).frame(width: model.isSearching ? 150 : 300, alignment: .leading).help(path)
+                .uiID("settings.folder.\(kind.rawValue)", text: path)
+            Button("Choose...") {
+                Task { if let url = await Self.pickFolder() { model.choose(url, for: kind) } }
+            }
+            .uiID("settings.folder.\(kind.rawValue).choose")
+        }
+    }
+
+    private static func pickFolder() async -> URL? {
+        #if DEBUG
+        if let url = DebugDriver.panelURL() { return url }
+        #endif
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        return await panel.begin() == .OK ? panel.url : nil
     }
 
     /// These are set where their effect shows.

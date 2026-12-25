@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1123 built, 18 partly, 40 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1134 built, 18 partly, 29 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -137,6 +137,7 @@ Compared so far:
 - 2026-12-25: Export, import and the process list. Excel files, gzip for SQL files (written and imported), Structure, Drop and Data per table, "Drop table if exists", "Include table structure" and "Include table content" for one table, file names from a pattern ("Customize"), space as quote character, "All text" for a new table from a file. The process list is a full grid: Quick Look, the copy menus and export. A MySQL statement larger than the server accepts is refused with a message of its own.
 - 2026-12-25: Results. A result can be shown as a line, bar or pie chart, with a comment in the query that asks for it and an export as picture. The rows of a SELECT on one table with its primary key can be changed, replaced, added and deleted, and every result can be copied as INSERT statements. The console lists every statement with its time, also the ones the app sends by itself, and the status area shows network stats.
 - 2026-12-25: Metrics Board. A window with boards of objects on a canvas: data table, scoreboard, bar, line and pie chart, exporter, importer, input field, dropdown, button and connection. Objects run queries, refresh on a timer or when a connected object sends its value, and can be moved, resized, connected and arranged. Boards can be made, renamed, duplicated, deleted, exported, imported and locked. The chart of a result can be added to a board. Written from TablePlus's public documentation, not yet compared with the running app. The Assistant button of this window waits for the AI chat.
+- 2026-12-25: text encodings (Connection > View Using Encoding reads the stored bytes in the chosen encoding, on PostgreSQL, MySQL and MariaDB), the log of SSH tunnels and bash scripts, reopening the workspaces at startup, folders for connections, queries and other data, the libraries with their licences, the Language entry (English only) and the client name on Redis. Not yet compared with the running TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -278,7 +279,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-71 | Open the connection picker | Menu "Connection > Open a Connection..." ⇧⌘K | all | open, built |
 | MENU-72 | Run the statement under the caret (or the selection) | Menu "Connection > Run Current Query" ⌘↩ | all | open, built |
 | MENU-73 | Run every statement in the editor | Menu "Connection > Run All Queries" ⇧⌘↩ | all | open, built |
-| MENU-74 | Choose the text encoding used to show data. The list depends on the engine: 25 MySQL character sets from "utf8mb4 - UTF8 Full Unicode" to "big5 - Big5 Traditional Chinese"; on PostgreSQL "Default", "UTF8 - all" and 31 client encodings from "EUC_TW - Traditional Chinese, Taiwanese" to "WIN1250 - Central European" (lists on SQLite, Redis, Mongo ?) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, partly: The MySQL and PostgreSQL lists are shown but every entry is disabled and has no action (the lists are shown, dimmed; choosing one is not built) |
+| MENU-74 | Choose the text encoding used to show data. The list depends on the engine: 25 MySQL character sets from "utf8mb4 - UTF8 Full Unicode" to "big5 - Big5 Traditional Chinese"; on PostgreSQL "Default", "UTF8 - all" and 31 client encodings from "EUC_TW - Traditional Chinese, Taiwanese" to "WIN1250 - Central European" (lists on SQLite, Redis, Mongo ?) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, built |
 | MENU-75 | Reload the whole workspace (item list and open tab) | Menu "Connection > Reload Workspace" ⌘R | all | open, built |
 | MENU-76 | Reload only the content of the current tab | Menu "Connection > Reload Current Tab" ⌥⌘R | all | open, built |
 | MENU-77 | Drop the connection and connect again | Menu "Connection > Reconnect" ⇧⌘R | all | open, built |
@@ -323,7 +324,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-101 | Zoom the window | Menu "Window > Zoom" | all | open, built |
 | MENU-102 | Bring all windows of the app to the front | Menu "Window > Bring All to Front" | all | open, built |
 | MENU-103 | Open the list of changes of each version | Menu "Help > Changelogs" | all | open, built |
-| MENU-104 | Turn the log of SSH and bash script activity on or off | Menu "Help > Enable SSH & Bash Script Log" | all | open, not built: No Enable SSH and Bash Script Log item in the Help menu and no such log |
+| MENU-104 | Turn the log of SSH and bash script activity on or off | Menu "Help > Enable SSH & Bash Script Log" | all | open, built |
 | MENU-105 | Send a private message to the vendor | Menu "Help > Private message..." | all | left out (feedback window) |
 | MENU-106 | Open the public issue tracker in the browser | Menu "Help > Report bug & feedback" (no key in the running app) | all | open, built |
 
@@ -677,7 +678,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-91 | Disconnect and close the workspace | ⌥⌘.; menu "Connection > Disconnect"; connection info popover "Disconnect" | all | open, built |
 | WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open, built |
 | WORK-93 | Keep an idle connection open by pinging the server every 30 seconds (setting) | Automatic; see PREF | all | open, built |
-| WORK-94 | Choose the text encoding used to show data (the lists: see MENU-74) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, not built: The View Using Encoding menu lists the encodings dimmed with no action |
+| WORK-94 | Choose the text encoding used to show data (the lists: see MENU-74) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, built |
 
 ### Notifications and other windows
 
@@ -689,7 +690,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-98 | Open the folder of a finished export | Bell popover > "Open Folder" on the task | all | open, built |
 | WORK-99 | Remove finished tasks from the list | Bell popover > "Clear finished exports and imports" | all | open, built |
 | WORK-100 | Open a SQL file in a viewer window with a path bar (editing and running ?) | Menu "File > New SQL Viewer" ⇧⌘O | all | open, built |
-| WORK-101 | Write a log of SSH and bash script activity for trouble shooting | Menu "Help > Enable SSH & Bash Script Log" | all | open, not built: The Help menu has no SSH and Bash Script Log item |
+| WORK-101 | Write a log of SSH and bash script activity for trouble shooting | Menu "Help > Enable SSH & Bash Script Log" | all | open, built |
 
 ## Sidebar item list (SIDE)
 
@@ -1505,7 +1506,7 @@ Redis and Valkey. The connection form is in CONN. Most rows here carry a questio
 | REDIS-26 | Add a new key (steps, and how its type is chosen ?) | "+ Row" ? | Redis | open, built |
 | REDIS-27 | Keep changes pending and send them on commit, as for SQL tables ? | ⌘S ? | Redis | open, built |
 | REDIS-28 | Run Redis commands in the editor and show the reply (reply layout ?) | ⌘E, then ⌘↩ ? | Redis | open, built |
-| REDIS-29 | Name the client connection after the app on the server | Automatic at connect | Redis | open, not built: No CLIENT SETNAME is sent at connect |
+| REDIS-29 | Name the client connection after the app on the server | Automatic at connect | Redis | open, built |
 
 ## MongoDB screens (MONGO)
 
@@ -1649,9 +1650,9 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-05 | Reopen the workspaces that were open when the app was closed | General > "Reopen closed workspaces at startup" | all | open, not built: No setting or code to reopen workspaces at startup |
+| PREF-05 | Reopen the workspaces that were open when the app was closed | General > "Reopen closed workspaces at startup" | all | open, built |
 | PREF-06 | What ⌘T opens: a SQL editor tab or an empty tab | General > "Command + T to open": "SQL Query Editor tab", "Empty tab" | all | open, built |
-| PREF-07 | App language: follow the system; a button explains how to change it in the macOS settings (see Extras) | General > "Language", "Change Language..." | all | open, not built: No Language setting or Change Language button |
+| PREF-07 | App language: follow the system; a button explains how to change it in the macOS settings (see Extras) | General > "Language", "Change Language..." | all | open, built |
 | PREF-08 | Send crash reports, on or off (see Extras) | General > "Report crashes" | all | open, not built: No Report crashes setting |
 | PREF-09 | Default CSV delimiter | General > "CSV default" > "Delimiter" | all | open, built |
 | PREF-10 | Default CSV quote character | General > "CSV default" > "Swap" | all | open, built |
@@ -1701,10 +1702,10 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-37 | Folder where connections and groups are stored | Connections > "Connections" path | all | open, not built: No Connections pane and no folder setting for connections |
-| PREF-38 | Folder where saved queries and history are stored | Connections > "Queries/History" path | all | open, not built: No folder setting for queries and history |
-| PREF-39 | Folder for other data: filters, column positions and widths, temporary files | Connections > "Others" path | all | open, not built: No folder setting for other data |
-| PREF-40 | Put the folders back to their defaults | Connections > "Restore Defaults" | all | open, not built: No Connections pane, so no Restore Defaults for folders |
+| PREF-37 | Folder where connections and groups are stored | Connections > "Connections" path | all | open, built |
+| PREF-38 | Folder where saved queries and history are stored | Connections > "Queries/History" path | all | open, built |
+| PREF-39 | Folder for other data: filters, column positions and widths, temporary files | Connections > "Others" path | all | open, partly: The folder holds themes, metrics boards and recent files; filters and column positions stay in the settings of the Mac |
+| PREF-40 | Put the folders back to their defaults | Connections > "Restore Defaults" | all | open, built |
 | PREF-41 | Connection sources: add, name and remove folders of shared connections (see Extras) | Connections > "Connection Sources": "This Mac", "Add", "Name", "Folder", "Remove" | all | open, not built: No connection sources |
 
 ### Keymap pane
@@ -1733,8 +1734,8 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-56 | License pane | Settings > License | all | left out (licence screens) |
 | PREF-57 | About pane: version and build | Settings > About | all | open, built |
 | PREF-58 | About pane: copy the version information | About > "Copy Version Info" | all | open, built |
-| PREF-59 | About pane: links to the web site, the issue tracker and social accounts | About > "Website", "Report an issue", "Follow us" | all | open, partly: Only one link to the GitHub repository; no Report an issue link and no Follow us links in the About pane |
-| PREF-60 | About pane: list of acknowledgements with the licences of the libraries used | About > "Acknowledgements" | all | open, not built: No Acknowledgements list |
+| PREF-59 | About pane: links to the web site, the issue tracker and social accounts | About > "Website", "Report an issue", "Follow us" | all | open, partly: Website, Report an issue and Changelogs; there are no social accounts to follow |
+| PREF-60 | About pane: list of acknowledgements with the licences of the libraries used | About > "Acknowledgements" | all | open, built |
 | PREF-61 | About pane: check for updates, receive beta updates, turn off automatic updates | About > "Check for Updates...", "Receive Beta Updates", "Turn off auto update and update notification" | all | left out (update windows) |
 
 ## Security (SEC)

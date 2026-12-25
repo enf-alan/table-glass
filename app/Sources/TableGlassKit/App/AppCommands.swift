@@ -68,6 +68,7 @@ import AppKit
     func toggleFilterBar(_ sender: Any?)
     func reconnect(_ sender: Any?)
     func disconnect(_ sender: Any?)
+    func viewUsingEncoding(_ sender: Any?)
 
     // Theme
     func chooseStyle(_ sender: Any?)
@@ -107,4 +108,6 @@ import AppKit
     func showPreferences(_ sender: Any?)
     func openChangelogs(_ sender: Any?)
     func reportBug(_ sender: Any?)
+    func toggleSetupLog(_ sender: Any?)
+    func showSetupLog(_ sender: Any?)
 }

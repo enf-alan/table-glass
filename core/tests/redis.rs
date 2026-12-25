@@ -730,3 +730,19 @@ async fn transaction(config: ConnectionConfig) {
     run(&conn, &["DEL", "tg_tx:a", "tg_tx:b"]).await;
     conn.disconnect().await;
 }
+
+#[tokio::test]
+async fn the_connection_has_the_apps_name() {
+    for engine in [Engine::Redis, Engine::Valkey] {
+        let Some(config) = ready(engine).await else {
+            continue;
+        };
+        let conn = connect_key_value(config).await.unwrap();
+        let reply = conn
+            .run_command_line("CLIENT GETNAME".into())
+            .await
+            .unwrap();
+        assert!(format!("{reply:?}").contains("TableGlass"), "{reply:?}");
+        conn.disconnect().await;
+    }
+}

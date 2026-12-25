@@ -26,6 +26,11 @@ public final class AppSettings {
         didSet { defaults.set(newTabOpens.rawValue, forKey: "general.newTabOpens") }
     }
 
+    /// The workspaces that were open when the app was quit are opened again when it starts.
+    public var reopensWorkspaces: Bool {
+        didSet { defaults.set(reopensWorkspaces, forKey: "general.reopensWorkspaces") }
+    }
+
     /// The safe mode a new connection starts with.
     public var defaultSafeMode: SafeMode {
         didSet { defaults.set(defaultSafeMode.rawValue, forKey: "security.defaultSafeMode") }
@@ -104,6 +109,7 @@ public final class AppSettings {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
+        reopensWorkspaces = defaults.bool(forKey: "general.reopensWorkspaces")
         defaultSafeMode = defaults.string(forKey: "security.defaultSafeMode").flatMap(SafeMode.init(rawValue:)) ?? .silent
         warnsWithoutWhere = defaults.object(forKey: "security.warnWithoutWhere") as? Bool ?? true
         safeModeTouchID = defaults.bool(forKey: "security.safeModeTouchID")
@@ -126,6 +132,7 @@ public final class AppSettings {
     /// Everything as the app starts with it.
     public func restoreDefaults() {
         newTabOpens = .query
+        reopensWorkspaces = false
         defaultSafeMode = .silent
         warnsWithoutWhere = true
         safeModeTouchID = false

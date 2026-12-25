@@ -103,8 +103,7 @@ public final class ThemeStore {
 
     /// Beside the list of connections, so that a copy of the app that tries things out has its own.
     static func standardFolder() -> URL {
-        let list = UserDefaults.standard.string(forKey: "connections.file").map { URL(fileURLWithPath: $0) } ?? ConnectionStore.standardFileURL()
-        return list.deletingLastPathComponent().appendingPathComponent("themes", isDirectory: true)
+        DataFolders().folder(.others).appendingPathComponent("themes", isDirectory: true)
     }
 
     public init(folder: URL?) {

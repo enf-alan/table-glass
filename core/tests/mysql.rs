@@ -835,3 +835,38 @@ async fn tells_every_statement() {
         check_statement_log(&f).await;
     }
 }
+
+async fn check_encoding(engine: Engine) {
+    let Some(f) = ready(engine).await else { return };
+    let conn = f.connect().await;
+    // UTF-8 written into a latin1 column, as old programs did, and a real latin1 text.
+    run_ok(
+        &conn,
+        "CREATE TEMPORARY TABLE tg_enc (id INT PRIMARY KEY, a VARCHAR(20) CHARACTER SET latin1, b VARCHAR(20) CHARACTER SET cp1251); \
+         INSERT INTO tg_enc VALUES (1, CONVERT(X'5A6FC3AB' USING latin1), 'Мир')",
+    )
+    .await;
+    let a = "SELECT a FROM tg_enc";
+    let b = "SELECT b FROM tg_enc";
+    assert_eq!(scalar(&conn, a).await, text("ZoÃ«"));
+    assert_eq!(scalar(&conn, b).await, text("Мир"));
+    conn.view_using_encoding(Some("utf8".into())).await.unwrap();
+    assert_eq!(scalar(&conn, a).await, text("Zoë"));
+    conn.view_using_encoding(Some("cp1251".into()))
+        .await
+        .unwrap();
+    assert_eq!(scalar(&conn, b).await, text("Мир"));
+    conn.view_using_encoding(None).await.unwrap();
+    assert_eq!(scalar(&conn, a).await, text("ZoÃ«"));
+    conn.disconnect().await;
+}
+
+#[tokio::test]
+async fn mysql_text_in_another_encoding() {
+    check_encoding(Engine::Mysql).await;
+}
+
+#[tokio::test]
+async fn mariadb_text_in_another_encoding() {
+    check_encoding(Engine::Mariadb).await;
+}
