@@ -135,7 +135,7 @@ struct BrowserSignInTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("tg-\(UUID().uuidString).db").path
         defer { try? FileManager.default.removeItem(atPath: file) }
         let secrets = MemorySecretStore(), asker = Asker(["wrong", "right"])
-        let defaults = UserDefaults(suiteName: "tg-sign-in-\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: testSuite("tg-sign-in-\(UUID().uuidString)"))!
         let connector = CoreConnector(secrets: secrets, asking: asker, knownHosts: KnownSSHHosts(defaults: defaults), allowed: AllowedCommands(defaults: defaults), targets: KnownTargets(defaults: defaults))
         var connection = SavedConnection(driver: .sqlite)
         connection.name = "Diary"

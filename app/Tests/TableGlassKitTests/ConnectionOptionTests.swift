@@ -26,8 +26,8 @@ private final class FakeAsker: ConnectionAsking, @unchecked Sendable {
 struct ConnectionOptionTests {
     private func defaults() -> UserDefaults {
         let name = "tg-options-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
+        let defaults = UserDefaults(suiteName: testSuite(name))!
+        defaults.removePersistentDomain(forName: testSuite(name))
         return defaults
     }
 

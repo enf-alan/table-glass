@@ -22,7 +22,7 @@ private final class CountingRunner: QueryRunning, @unchecked Sendable {
 @MainActor
 @Suite("Query editor: parameters, typing help, result tabs, kept text")
 struct QueryResultsTests {
-    private func settings() -> EditorSettings { EditorSettings(defaults: UserDefaults(suiteName: "tg-query-\(UUID().uuidString)")!) }
+    private func settings() -> EditorSettings { EditorSettings(defaults: UserDefaults(suiteName: testSuite("tg-query-\(UUID().uuidString)"))!) }
 
     private func tab(_ text: String) -> (QueryTabModel, CountingRunner) {
         let runner = CountingRunner()

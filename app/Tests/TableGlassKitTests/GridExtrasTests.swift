@@ -198,7 +198,7 @@ struct GridExtrasTests {
     @Test("Column order and widths are remembered per table; new columns come last")
     func layout() {
         let name = "tg-layout-\(UUID().uuidString)"
-        let store = ColumnLayouts(defaults: UserDefaults(suiteName: name)!)
+        let store = ColumnLayouts(defaults: UserDefaults(suiteName: testSuite(name))!)
         let model = TableGridModel(table: "t", schema: nil, browser: MixedTable())
         model.layouts = store
         model.filterPlace = "here/t"
@@ -210,13 +210,13 @@ struct GridExtrasTests {
         #expect(again.columnLayout.widths == ["a": 90])
         #expect(again.columnLayout.sorted(["a", "new", "b"]) { $0 } == ["b", "a", "new"])
         #expect(store.layout(for: "elsewhere") == ColumnLayout())
-        UserDefaults().removePersistentDomain(forName: name)
+        UserDefaults().removePersistentDomain(forName: testSuite(name))
     }
 
     @Test("Dragged widths, moved columns and Expand come back in a new grid of the same table")
     func layoutInTheTable() async {
         let name = "tg-layout-\(UUID().uuidString)"
-        let store = ColumnLayouts(defaults: UserDefaults(suiteName: name)!)
+        let store = ColumnLayouts(defaults: UserDefaults(suiteName: testSuite(name))!)
         func open() async -> (TableGridModel, NSTableView, TableGridView.Coordinator) {
             let model = TableGridModel(table: "t", schema: nil, browser: MixedTable())
             model.layouts = store
@@ -251,7 +251,7 @@ struct GridExtrasTests {
         #expect(fitted[1] != 222)
         let (_, third, _) = await open()
         #expect(third.tableColumns.map(\.title).prefix(3) == ["id", "label", "ok"] && third.tableColumns.map(\.width) == fitted)
-        UserDefaults().removePersistentDomain(forName: name)
+        UserDefaults().removePersistentDomain(forName: testSuite(name))
     }
 
     @Test("A result tab is named by the comment before its statement")

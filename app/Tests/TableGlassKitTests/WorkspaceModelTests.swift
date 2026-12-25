@@ -286,8 +286,8 @@ struct WorkspaceLinkTests {
     @Test("Pinned items come first in their section and are remembered per connection")
     func pins() async throws {
         let suite = "tableglass.tests.pins.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let connection = SavedConnection(driver: .postgres)
         let model = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
         model.pinDefaults = defaults
@@ -816,8 +816,8 @@ struct ItemGroupTests {
     @Test("Groups are kept per connection, list their items by name, follow the search, and deleting one leaves the items")
     func kept() async throws {
         let suite = "tableglass.tests.groups.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let connection = SavedConnection(driver: .postgres)
         let model = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
         model.pinDefaults = defaults
@@ -1061,8 +1061,8 @@ struct DiagramTests {
     @Test("Tables, keys and links are read; a link is kept once and only to a table that is drawn")
     func reads() async throws {
         let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let model = model(runner(), defaults)
         await model.load()
         #expect(model.tables.map(\.name) == ["customers", "orders", "order_items", "logs", "alone"])
@@ -1091,8 +1091,8 @@ struct DiagramTests {
     @Test("A moved table stays moved after a refresh and a reopen, per database, until Reset layout")
     func moves() async throws {
         let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let first = model(runner(), defaults)
         await first.load()
         let start = try #require(first.positions["orders"])
@@ -1123,8 +1123,8 @@ struct DiagramTests {
     @Test("Zoom stops at its ends; a failure is shown; a long table counts what it leaves out")
     func edges() async throws {
         let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let failing = runner()
         failing.failure = "permission denied"
         let model = model(failing, defaults)

@@ -49,7 +49,7 @@ struct SchemaListTests {
     private func connected() async -> (WorkspaceModel, SchemaBackend) {
         let backend = SchemaBackend()
         let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: SchemaConnector(backend: backend))
-        model.pinDefaults = UserDefaults(suiteName: "tg-schema-\(UUID())")!
+        model.pinDefaults = UserDefaults(suiteName: testSuite("tg-schema-\(UUID())"))!
         await model.connect()
         return (model, backend)
     }
@@ -207,7 +207,7 @@ struct ConnectionLinkTests {
     func landing() async throws {
         let backend = SchemaBackend()
         let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: SchemaConnector(backend: backend))
-        model.pinDefaults = UserDefaults(suiteName: "tg-link-\(UUID())")!
+        model.pinDefaults = UserDefaults(suiteName: testSuite("tg-link-\(UUID())"))!
         model.loadsLazily = true
         await model.connect()
         #expect(model.otherSchemas.isEmpty)

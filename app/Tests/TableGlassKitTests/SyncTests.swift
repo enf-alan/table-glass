@@ -64,7 +64,7 @@ private func newFolder() -> URL {
 @Suite("Sync database")
 struct SyncTests {
     private func model(_ servers: Servers, _ connections: [SavedConnection], password: String? = nil) -> SyncModel {
-        SyncModel(connections: connections, services: servers.services, backupFolder: newFolder(), defaults: UserDefaults(suiteName: "sync-\(UUID().uuidString)")!, password: { _ in password })
+        SyncModel(connections: connections, services: servers.services, backupFolder: newFolder(), defaults: UserDefaults(suiteName: testSuite("sync-\(UUID().uuidString)"))!, password: { _ in password })
     }
     private func finish(_ model: SyncModel) async { while model.isBusy { try? await Task.sleep(for: .milliseconds(5)) } }
 

@@ -29,13 +29,13 @@ struct UpdateTests {
 
         init(port: UInt16) throws {
             self.port = port
-            defaults = UserDefaults(suiteName: suite)!
+            defaults = UserDefaults(suiteName: testSuite(suite))!
             try Self.makeApp(app, version: "0.1.0")
         }
 
         deinit {
             server?.stop()
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: folder)
         }
 

@@ -61,7 +61,7 @@ struct BackupTests {
             runner: world.runner
         )
         let suite = "backup-tests-\(UUID().uuidString)"
-        let model = BackupModel(mode: mode, connections: list, services: services, defaults: UserDefaults(suiteName: suite)!)
+        let model = BackupModel(mode: mode, connections: list, services: services, defaults: UserDefaults(suiteName: testSuite(suite))!)
         return (model, world, list)
     }
 

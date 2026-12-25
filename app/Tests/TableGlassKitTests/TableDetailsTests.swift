@@ -41,8 +41,8 @@ struct TableDetailsTests {
 
     @Test("The strip stays folded after a restart")
     func strip() {
-        let name = "tg-strip-\(UUID())", defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = "tg-strip-\(UUID())", defaults = UserDefaults(suiteName: testSuite(name))!
+        defer { defaults.removePersistentDomain(forName: testSuite(name)) }
         let settings = AppSettings(defaults: defaults)
         #expect(settings.showsStrip)
         settings.showsStrip = false

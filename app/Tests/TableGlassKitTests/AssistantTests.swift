@@ -73,7 +73,7 @@ private final class Setup {
 
     init(_ mode: SafeMode = .silent) async throws {
         try await provider.start()
-        settings = ChatSettings(defaults: UserDefaults(suiteName: "tg-chat-\(UUID().uuidString)")!, secrets: MemoryNamedSecrets())
+        settings = ChatSettings(defaults: UserDefaults(suiteName: testSuite("tg-chat-\(UUID().uuidString)"))!, secrets: MemoryNamedSecrets())
         settings.programs = ChatPrograms()
         let id = settings.add(.custom)
         settings[id]?.host = "http://127.0.0.1:\(provider.port)"
@@ -300,7 +300,7 @@ struct AssistantTests {
 
     @Test("Settings: which are ready, what is remembered, addresses")
     func settings() throws {
-        let defaults = UserDefaults(suiteName: "tg-ai-\(UUID().uuidString)")!, secrets = MemoryNamedSecrets()
+        let defaults = UserDefaults(suiteName: testSuite("tg-ai-\(UUID().uuidString)"))!, secrets = MemoryNamedSecrets()
         let settings = ChatSettings(defaults: defaults, secrets: secrets)
         settings.programs = ChatPrograms()
         #expect(settings.isOn && settings.ready.isEmpty && settings.standard == nil)

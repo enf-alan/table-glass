@@ -301,8 +301,8 @@ struct AppStyleTests {
     @Test("A connection's own look wins over the defaults; a wrong style falls back")
     func look() throws {
         let suite = "tableglass-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let store = AppearanceStore(defaults: defaults)
 
         #expect(store.style(for: nil, dark: true) == AppStyle.standardDark)

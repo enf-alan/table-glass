@@ -45,8 +45,8 @@ struct AppearanceStoreTests {
     /// A private, empty settings store, removed again after the test.
     private func withDefaults(_ body: (UserDefaults) -> Void) {
         let name = "tableglass.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = UserDefaults(suiteName: testSuite(name))!
+        defer { defaults.removePersistentDomain(forName: testSuite(name)) }
         body(defaults)
     }
 

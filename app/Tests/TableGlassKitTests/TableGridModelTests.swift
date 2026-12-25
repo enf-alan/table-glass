@@ -1102,8 +1102,8 @@ private final class SQLTable: TableBrowsing, PageQueryPreviewing, @unchecked Sen
 struct FilterSettingsTests {
     private func settings() -> FilterSettings {
         let name = "tg-filter-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
+        let defaults = UserDefaults(suiteName: testSuite(name))!
+        defaults.removePersistentDomain(forName: testSuite(name))
         return FilterSettings(defaults: defaults)
     }
 

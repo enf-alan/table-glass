@@ -168,8 +168,8 @@ struct PasscodeTests {
         connection.safeMode = .safe1
         let model = WorkspaceModel(connection: connection, connector: nil)
         let suite = "passcode.\(UUID().uuidString)"
-        defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let settings = AppSettings(defaults: UserDefaults(suiteName: suite)!)
+        defer { UserDefaults().removePersistentDomain(forName: testSuite(suite)) }
+        let settings = AppSettings(defaults: UserDefaults(suiteName: testSuite(suite))!)
         settings.safeModeTouchID = on
         model.settings = settings
         model.passwordReader = { "secret" }
