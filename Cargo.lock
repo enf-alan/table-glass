@@ -3537,7 +3537,7 @@ dependencies = [
 
 [[package]]
 name = "tableglass-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3915,7 +3915,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "uniffi",
 ]
