@@ -572,6 +572,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: BackgroundTasksView(tasks: .shared))
+        if let list = popover.contentViewController?.view { popover.contentSize = list.fittingSize }
         if let item = sender as? NSToolbarItem ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.notifications }), item.isVisible {
             popover.show(relativeTo: item)
         } else if let content = window?.contentView {
@@ -996,7 +997,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             open.close()
             return
         }
-        guard let anchor = window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.status })?.view else { return }
+        guard let anchor = statusItem else { return }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: ConnectionInfoView(
@@ -1005,19 +1006,51 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             reconnect: { [weak self] in self?.reconnect(nil) },
             disconnect: { [weak self] in self?.disconnect(nil) }
         ))
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        // The size first: a popover that learns it once it is open grows upwards, over the title.
+        if let form = popover.contentViewController?.view { popover.contentSize = form.fittingSize }
+        popover.show(relativeTo: anchor)
+        #if DEBUG
+        if DebugDriver.keepsWindowsHidden { popover.contentViewController?.view.window?.level = DebugDriver.hiddenLevel }
+        #endif
         infoPopover = popover
+    }
+
+    private var statusItem: NSToolbarItem? { window?.toolbar?.items.first { $0.itemIdentifier == Item.status } }
+
+    /// Whether a place in the window is on the title in the toolbar.
+    fileprivate func isOnTitle(_ point: NSPoint) -> Bool {
+        guard let view = statusItem?.view, view.window === window else { return false }
+        return view.convert(view.bounds, to: nil).contains(point)
     }
 }
 
 /// The workspace window. It adds the one key of the toolbar that has no menu item.
 final class WorkspaceWindow: NSWindow {
+    /// The title in the toolbar is a button; dragging it moves the window like the empty space beside it.
+    /// Without a drag the title gets its click once the button is up.
+    private func pressTitle(_ event: NSEvent) {
+        while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            if next.type == .leftMouseUp {
+                super.sendEvent(event)
+                super.sendEvent(next)
+                return
+            }
+            if hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) >= 3 {
+                performDrag(with: event)
+                return
+            }
+        }
+    }
+
     /// ⌥⌫ in the item list empties the selected tables; the list itself makes nothing of the key.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .option,
            let controller = windowController as? WorkspaceWindowController, controller.isInItemList {
             controller.model.askSelected(.truncate)
             return
+        }
+        if event.type == .leftMouseDown, let controller = windowController as? WorkspaceWindowController, controller.isOnTitle(event.locationInWindow) {
+            return pressTitle(event)
         }
         guard let model = (windowController as? WorkspaceWindowController)?.model else { return super.sendEvent(event) }
         if event.type == .keyDown, opensFromItemList(event) { return }

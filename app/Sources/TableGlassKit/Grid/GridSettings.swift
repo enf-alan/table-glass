@@ -26,7 +26,7 @@ public final class GridSettings {
         shadesRows = defaults.bool(forKey: "table.shadesRows")
         hidesScrollers = defaults.object(forKey: "table.hidesScrollers") as? Bool ?? true
         showsWKT = defaults.object(forKey: "table.showsWKT") as? Bool ?? true
-        prettyJSON = defaults.bool(forKey: "table.prettyJSON")
+        prettyJSON = defaults.object(forKey: "table.prettyJSON") as? Bool ?? true
     }
 }
 

@@ -4,7 +4,7 @@ import Testing
 @testable import TableGlassKit
 
 /// Five rows with a number, a text, a boolean, an enum, JSON, bytes and a time.
-private final class MixedTable: TableBrowsing, PageQueryPreviewing, @unchecked Sendable {
+final class MixedTable: TableBrowsing, PageQueryPreviewing, @unchecked Sendable {
     private(set) var asked: [[GridFilter]] = []
     static let columns = [("id", "int4"), ("label", "text"), ("ok", "bool"), ("state", "mood"), ("doc", "jsonb"), ("pic", "bytea"), ("at", "timestamptz")]
 

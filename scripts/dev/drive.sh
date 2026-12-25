@@ -154,6 +154,10 @@ case "$OP" in
             send "$(json op=cell row="$R" column="$C" modifiers="$(list "$@")")"
         fi
         ;;
+    hover)
+        # hover <row> <column>   rest the pointer on a cell of the data grid; hover away
+        if [ "${1:-}" = away ]; then send "$(json op=hover)"; else [ $# -ge 2 ] || usage; send "$(json op=hover row="$1" column="$2")"; fi
+        ;;
     complete)
         # complete [n]   list the editor's suggestions at the caret, or accept number n (from 0)
         if [ $# -ge 1 ]; then send "$(json op=complete index="$1")"; else send "$(json op=complete)"; fi

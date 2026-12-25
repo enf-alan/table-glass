@@ -27,6 +27,8 @@ struct SQLTextView: NSViewRepresentable {
     var identifier = "query.editor"
     /// A text to read: it can be selected and searched, not changed.
     var readOnly = false
+    /// A tint on the bracket at the caret and its partner.
+    var marksBrackets = true
     /// Line numbers and the triangles that fold lines.
     var showsGutter = false
     var showsInvisibles = false
@@ -683,6 +685,7 @@ final class EditorTextView: NSTextView {
     private var brackets: [Int] = []
 
     func findBracketPair() {
+        guard coordinator?.parent.marksBrackets != false else { return }
         let range = selectedRange()
         // Of several texts below each other only the one being edited marks its brackets.
         let marks = coordinator?.parent.onHeight == nil || window?.firstResponder === self

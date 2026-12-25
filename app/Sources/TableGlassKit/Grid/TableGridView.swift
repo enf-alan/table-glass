@@ -49,6 +49,8 @@ struct TableGridView: NSViewRepresentable {
         scroll.hasHorizontalScroller = true
         scroll.drawsBackground = false
         context.coordinator.table = table
+        let coordinator = context.coordinator
+        table.peek = CellPeek(table: table) { [weak coordinator] row, place in coordinator?.peek(row: row, place: place) }
         return GridWithNumbers(scroll: scroll, table: table)
     }
 
@@ -510,6 +512,14 @@ struct TableGridView: NSViewRepresentable {
         // MARK: Quick Look
 
         private var quickPopover: NSPopover?
+
+        /// What the pointer finds on a cell: its JSON, beautified.
+        func peek(row: Int, place: Int) -> NSViewController? {
+            guard let table, let index = columnIndex(table.tableColumns[place]), quickPopover?.isShown != true, row < model.displayRowCount,
+                  let value = model.displayValue(row: row, column: index), !value.isPlaceholder, let text = PrettyJSON.text(value.copyText)
+            else { return nil }
+            return NSHostingController(rootView: JSONPeek(text: text, style: parent.style, width: 480))
+        }
 
         /// Opens the Quick Look Editor under a cell: the whole value, in a view that suits it.
         /// "Add a file...": asks for a file and puts its content in the cell.
@@ -1041,6 +1051,42 @@ final class ClosureMenuItem: NSMenuItem {
 /// The table with the grid's own keys: ⌘C copies the selected rows, Esc clears the selection.
 final class GridTableView: NSTableView {
     weak var coordinator: TableGridView.Coordinator?
+    var peek: CellPeek?
+    private var pointerArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if pointerArea == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            pointerArea = area
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        peek?.moved(to: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        peek?.left()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        peek?.close()
+        super.scrollWheel(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        peek?.close()
+        super.rightMouseDown(with: event)
+    }
+
+    override func reloadData() {
+        peek?.close()
+        super.reloadData()
+    }
 
     @objc func copy(_ sender: Any?) {
         coordinator?.copyRows(sender)
@@ -1089,6 +1135,7 @@ final class GridTableView: NSTableView {
 
     /// A click on a cell makes it the current one.
     override func mouseDown(with event: NSEvent) {
+        peek?.close()
         let point = convert(event.locationInWindow, from: nil)
         let tableColumn = column(at: point)
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -1131,6 +1178,7 @@ final class GridTableView: NSTableView {
     /// A closed tab takes the grid off the window; the keyboard must not stay with it,
     /// or the window stops reacting to clicks elsewhere.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        peek?.close()
         if newWindow == nil, let window, let responder = window.firstResponder as? NSView, responder === self || responder.isDescendant(of: self) {
             window.makeFirstResponder(nil)
         }
@@ -1142,6 +1190,7 @@ final class GridTableView: NSTableView {
     override var acceptsFirstResponder: Bool { window != nil }
 
     override func keyDown(with event: NSEvent) {
+        peek?.close()
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == 49 {
             // Space: the row detail sidebar.

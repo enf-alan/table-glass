@@ -249,6 +249,17 @@ final class DebugDriver: NSObject {
             return try menu(command["path"] as? [String] ?? [])
         case "grid":
             return try describeGrid(rows: command["count"] as? Int ?? 5)
+        case "hover":
+            // The pointer over a cell of the grid, or away from it.
+            let table = try gridTable()
+            guard let row = command["row"] as? Int, let column = command["column"] as? Int, let window = table.window else {
+                CellPeek.drivenPointer = .zero
+                return "pointer away"
+            }
+            let place = NSPoint(x: table.frameOfCell(atColumn: column, row: row).minX + 20, y: table.frameOfCell(atColumn: column, row: row).midY)
+            CellPeek.drivenPointer = window.convertPoint(toScreen: table.convert(place, to: nil))
+            (table as? GridTableView)?.peek?.moved(to: place)
+            return "pointer over row \(row), column \(column)"
         case "cell":
             // A click on a cell; with a path, a right-click that picks that menu item.
             let path = command["path"] as? [String] ?? []
