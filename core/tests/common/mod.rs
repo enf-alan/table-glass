@@ -2104,6 +2104,40 @@ pub async fn check_checks(f: &Flavor) {
     assert!(facts.rows.unwrap_or(0) > 100_000, "{facts:?}");
     assert!(facts.size_bytes.unwrap_or(0) > 1_000_000, "{facts:?}");
     assert_eq!(facts.created.is_some(), f.name != "PostgreSQL");
+
+    let details = conn.table_details(f.table("big_table")).await.unwrap();
+    let get = |key: &str| {
+        details
+            .iter()
+            .find(|d| d.key == key)
+            .map(|d| d.value.as_str())
+    };
+    assert_eq!(get("kind"), Some("Table"), "{details:?}");
+    let rows: i64 = get("rows").unwrap()[1..].parse().unwrap();
+    assert!(rows > 100_000, "{details:?}");
+    let size = |key: &str| get(key).unwrap().parse::<i64>().unwrap();
+    assert!(size("data_bytes") > 1_000_000, "{details:?}");
+    assert_eq!(
+        size("data_bytes") + size("index_bytes"),
+        size("total_bytes")
+    );
+    assert!(size("columns") > 0);
+    assert_eq!(get("engine").is_some(), f.name != "PostgreSQL");
+    assert_eq!(get("owner").is_some(), f.name == "PostgreSQL");
+    let view = conn
+        .table_details(f.table("active_customers"))
+        .await
+        .unwrap();
+    assert!(
+        view.iter().any(|d| d.key == "kind" && d.value == "View"),
+        "{view:?}"
+    );
+    assert!(
+        !view.iter().any(|d| d.key == "rows" || d.key == "comment"),
+        "{view:?}"
+    );
+    let gone = conn.table_details(f.table("tg_not_there")).await;
+    assert!(gone.unwrap_err().to_string().contains("tg_not_there"));
     conn.disconnect().await;
 }
 

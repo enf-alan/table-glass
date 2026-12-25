@@ -1153,6 +1153,83 @@ pub fn facts_query(dialect: Dialect, table: &TableRef) -> String {
     }
 }
 
+/// One row about a table or view; the names of the columns are the keys of `TableDetail`.
+pub fn details_query(dialect: Dialect, table: &TableRef) -> String {
+    let name = quote_text(dialect, &table.name);
+    match dialect {
+        // Partitions hold the rows of a partitioned table, so they are added up.
+        Dialect::Postgres => format!(
+            "WITH RECURSIVE parts AS ( \
+               SELECT c.oid, c.reltuples, c.relkind FROM pg_class c \
+               JOIN pg_namespace n ON n.oid = c.relnamespace \
+               WHERE c.relname = {name} AND n.nspname = {} AND c.relkind IN ('r', 'p', 'm', 'f', 'v') \
+               UNION ALL \
+               SELECT c.oid, c.reltuples, c.relkind FROM parts JOIN pg_inherits i ON i.inhparent = parts.oid \
+               JOIN pg_class c ON c.oid = i.inhrelid WHERE parts.relkind = 'p' \
+             ), sums AS ( \
+               SELECT CASE WHEN min(reltuples) FILTER (WHERE relkind <> 'p') >= 0 \
+                           THEN sum(reltuples) FILTER (WHERE relkind <> 'p') END::bigint AS rows, \
+                      sum(pg_table_size(oid)) AS data, sum(pg_indexes_size(oid)) AS indexes FROM parts \
+             ) SELECT CASE c.relkind WHEN 'v' THEN 'View' WHEN 'm' THEN 'Materialized view' WHEN 'f' THEN 'Foreign table' \
+                                     WHEN 'p' THEN 'Partitioned table' ELSE 'Table' END AS kind, \
+                      n.nspname::text AS schema, \
+                      pg_get_userbyid(c.relowner)::text AS owner, \
+                      CASE WHEN c.relkind <> 'v' THEN '~' || s.rows END AS rows, \
+                      CASE WHEN c.relkind NOT IN ('v', 'f') THEN s.data::text END AS data_bytes, \
+                      CASE WHEN c.relkind NOT IN ('v', 'f') THEN s.indexes::text END AS index_bytes, \
+                      CASE WHEN c.relkind NOT IN ('v', 'f') THEN (s.data + s.indexes)::text END AS total_bytes, \
+                      (SELECT count(*) FROM pg_attribute a \
+                       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)::text AS columns, \
+                      t.spcname::text AS tablespace, \
+                      obj_description(c.oid, 'pg_class') AS comment \
+               FROM sums s, pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+               LEFT JOIN pg_tablespace t ON t.oid = c.reltablespace \
+               WHERE c.oid = (SELECT oid FROM parts LIMIT 1)",
+            match &table.schema {
+                Some(schema) => quote_text(dialect, schema),
+                None => "current_schema()".to_string(),
+            }
+        ),
+        Dialect::Mysql => format!(
+            "SELECT CASE t.TABLE_TYPE WHEN 'VIEW' THEN 'View' WHEN 'SYSTEM VIEW' THEN 'System view' ELSE 'Table' END AS `kind`, \
+                    t.ENGINE AS `engine`, \
+                    CONCAT('~', t.TABLE_ROWS) AS `rows`, \
+                    CAST(t.DATA_LENGTH AS CHAR) AS `data_bytes`, \
+                    CAST(t.INDEX_LENGTH AS CHAR) AS `index_bytes`, \
+                    CAST(t.DATA_LENGTH + t.INDEX_LENGTH AS CHAR) AS `total_bytes`, \
+                    CAST((SELECT COUNT(*) FROM information_schema.COLUMNS c \
+                          WHERE c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME) AS CHAR) AS `columns`, \
+                    CAST(t.AUTO_INCREMENT AS CHAR) AS `auto_increment`, \
+                    t.ROW_FORMAT AS `row_format`, \
+                    SUBSTRING_INDEX(t.TABLE_COLLATION, '_', 1) AS `encoding`, \
+                    t.TABLE_COLLATION AS `collation`, \
+                    DATE_FORMAT(t.CREATE_TIME, '%Y-%m-%d %H:%i:%s') AS `created`, \
+                    DATE_FORMAT(t.UPDATE_TIME, '%Y-%m-%d %H:%i:%s') AS `updated`, \
+                    CASE t.TABLE_TYPE WHEN 'VIEW' THEN NULL ELSE t.TABLE_COMMENT END AS `comment` \
+             FROM information_schema.TABLES t WHERE t.TABLE_NAME = {name} AND t.TABLE_SCHEMA = {}",
+            match &table.schema {
+                Some(schema) => quote_text(dialect, schema),
+                None => "DATABASE()".to_string(),
+            }
+        ),
+        Dialect::Sqlite => {
+            let schema = table.schema.as_deref().unwrap_or("main");
+            let place = quote_text(dialect, schema);
+            format!(
+                "SELECT CASE type WHEN 'view' THEN 'View' ELSE 'Table' END AS kind, \
+                        CASE type WHEN 'table' THEN CAST((SELECT count(*) FROM {}) AS TEXT) END AS rows, \
+                        CAST((SELECT count(*) FROM pragma_table_info({name}, {place})) AS TEXT) AS columns, \
+                        CASE type WHEN 'table' THEN CAST((SELECT count(*) FROM pragma_index_list({name}, {place})) AS TEXT) END AS indexes, \
+                        CASE type WHEN 'table' THEN CAST((SELECT count(*) FROM {schema_name}.sqlite_master \
+                          WHERE type = 'trigger' AND tbl_name = {name}) AS TEXT) END AS triggers \
+                 FROM {schema_name}.sqlite_master WHERE type IN ('table', 'view') AND name = {name}",
+                quote_table(dialect, table),
+                schema_name = quote_ident(dialect, schema)
+            )
+        }
+    }
+}
+
 /// The definition as it is shown: what the database answered, made into a
 /// statement that could be run again.
 pub fn definition_text(

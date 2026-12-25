@@ -17,6 +17,7 @@ struct HistoryList: View {
         VStack(spacing: 4) {
             list
             HStack {
+                if let app = model.settings, !app.showsStrip { StripFoldButton(settings: app) }
                 Spacer()
                 Menu {
                     Toggle("Log original values when updating or deleting data", isOn: Bindable(library.settings).logsOriginals)
@@ -152,6 +153,7 @@ struct SavedQueryList: View {
                 .uiID("sidebar.queries", text: "\(library.saved.count)")
             }
             HStack {
+                if let app = model.settings, !app.showsStrip { StripFoldButton(settings: app) }
                 Menu {
                     newItems(in: nil)
                     Divider()

@@ -39,7 +39,9 @@ sync_file() {
 
 step "Rust core ($CONFIG)"
 if [ "$CONFIG" = release ]; then
-    cargo build -p tableglass-core --release
+    # What is given to others does not say in which folder it was built.
+    RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$ROOT=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo" \
+        cargo build -p tableglass-core --release
 else
     cargo build -p tableglass-core
 fi
@@ -57,6 +59,7 @@ SCRATCH="$ROOT/app/.build/$MODE"
 SWIFT_FLAGS=(--package-path app --scratch-path "$SCRATCH" -Xlinker "-L$LIB_DIR")
 # A slow machine (GitHub's) must not give up on an expression that a fast one compiles.
 SWIFT_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -solver-expression-time-threshold=600)
+if [ "$CONFIG" = release ]; then SWIFT_FLAGS+=(-Xswiftc -file-prefix-map -Xswiftc "$ROOT=." -Xswiftc -gnone); fi
 TOOLCHAIN="$(cd "$(dirname "$(xcrun -f swiftc)")/.." && pwd)"
 for dir in "$TOOLCHAIN/lib/swift/host/plugins" "$TOOLCHAIN/lib/swift/host/plugins/testing"; do
     if [ -d "$dir" ]; then
@@ -92,6 +95,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TableGlass" "$APP/Contents/MacOS/TableGlass"
 cp "$BIN_DIR/tableglass-mcp" "$APP/Contents/MacOS/tableglass-mcp"
+if [ "$CONFIG" = release ]; then
+    # The list of object files for the debugger names the build folder too.
+    strip -S "$APP/Contents/MacOS/TableGlass" "$APP/Contents/MacOS/tableglass-mcp"
+fi
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD_NUMBER/" app/Info.plist > "$APP/Contents/Info.plist"
 if [ -f app/Resources/AppIcon.icns ]; then
     cp app/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

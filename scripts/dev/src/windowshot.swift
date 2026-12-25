@@ -27,6 +27,8 @@ final class StripeView: NSView {
     }
 }
 
+/// The driven app keeps its windows under the desktop picture; an app the user has open is not to be in the picture.
+let onlyHidden = CommandLine.arguments.contains("--hidden")
 let hiddenLayer = Int(CGWindowLevelForKey(.desktopWindow)) - 1
 
 struct Failure: Error, CustomStringConvertible { let description: String }
@@ -42,7 +44,7 @@ func findWindows(of appName: String) async throws -> [SCWindow] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let windows = content.windows.filter {
             // Layer 0, or under the desktop picture, where the driver keeps the windows out of sight.
-            $0.owningApplication?.applicationName == appName && ($0.windowLayer == 0 || $0.windowLayer == hiddenLayer) && $0.frame.width > 100
+            $0.owningApplication?.applicationName == appName && ($0.windowLayer == hiddenLayer || (!onlyHidden && $0.windowLayer == 0)) && $0.frame.width > 100
         }.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
         let frames = windows.map(\.frame)
         if !frames.isEmpty && frames == last {

@@ -327,6 +327,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 }
             }
             item.view = host
+            // The status area draws its own capsule: without this the toolbar puts a second one of glass behind it.
+            item.isBordered = false
             item.visibilityPriority = .high
             return item
         case Item.database:
@@ -538,6 +540,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func toggleLeftSidebar(_ sender: Any?) { model.showsSidebar.toggle() }
     @objc func toggleRightSidebar(_ sender: Any?) { model.showsDetail.toggle() }
     @objc func toggleBottomSidebar(_ sender: Any?) { model.showsConsole.toggle() }
+    @objc func toggleConnectionStrip(_ sender: Any?) { model.settings?.showsStrip.toggle() }
     @objc func findItemsInSidebar(_ sender: Any?) { model.focusSidebarSearch() }
 
     @objc func newTab(_ sender: Any?) { model.newTab(model.settings?.newTabOpens == .empty ? .empty : .query) }

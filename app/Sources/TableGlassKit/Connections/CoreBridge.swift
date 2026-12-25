@@ -1275,6 +1275,12 @@ extension SQLBackend: TableScripting {
     }
 }
 
+extension SQLBackend: TableDetailing {
+    func tableDetails(table: String, schema: String?) async throws -> [TableDetail] {
+        try await translating { try await link.tableDetails(table: TableRef(schema: schema, name: table)) }.map { TableDetail(key: $0.key, value: $0.value) }
+    }
+}
+
 extension SQLBackend: StructureEditing {
     func definition(table: String, schema: String?) async throws -> TableDefinition {
         let structure = try await translating { try await link.tableStructure(table: TableRef(schema: schema, name: table)) }

@@ -56,6 +56,7 @@ struct SidebarFooter: View {
 
     var body: some View {
         HStack {
+            if let app = model.settings, !app.showsStrip { StripFoldButton(settings: app) }
             if model.hasSchemas, let shown = model.currentSchema {
                 Picker("Schema", selection: Binding(get: { shown }, set: { name in Task { await model.showSchema(name) } })) {
                     ForEach(names(with: shown), id: \.self) { Text($0).tag($0) }

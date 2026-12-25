@@ -186,6 +186,8 @@ struct RowDetailSidebar: View {
                 TreeValueSidebar(model: documents, style: style)
             } else if let grid = model.detailGrid, !grid.detailRows.isEmpty {
                 RowDetailFields(grid: grid, search: model.detailSearch, settings: .shared, style: style)
+            } else if let table = model.detailedTable {
+                TableDetailsView(model: model.tableDetails, item: table.item, grid: table.grid, source: table.source, style: style)
             } else {
                 Placeholder(
                     symbol: "sidebar.right", title: "No row selected",
