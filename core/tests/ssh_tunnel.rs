@@ -222,7 +222,7 @@ async fn password_login_reaches_the_database() {
     let mut tunneled = config.clone();
     tunneled.ssh = Some(ssh.password());
 
-    let line = test_connection(tunneled.clone()).await.unwrap();
+    let line = test_connection(tunneled.clone(), None).await.unwrap();
     assert!(line.starts_with("PostgreSQL "), "{line}");
     // The SSH server was asked for the database's own address.
     let target = format!("{}:{}", config.host, config.port.unwrap());
@@ -304,7 +304,7 @@ async fn private_key_login() {
         passphrase: None,
     });
     assert!(
-        test_connection(ok)
+        test_connection(ok, None)
             .await
             .unwrap()
             .starts_with("PostgreSQL ")
@@ -315,7 +315,7 @@ async fn private_key_login() {
         path: ssh.key("stranger"),
         passphrase: None,
     });
-    let error = test_connection(stranger).await.unwrap_err();
+    let error = test_connection(stranger, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(
         error.message().contains("SSH") && error.message().contains("private key"),
@@ -327,7 +327,7 @@ async fn private_key_login() {
         path: ssh.key("user_rsa"),
         passphrase: None,
     });
-    let error = test_connection(rsa).await.unwrap_err();
+    let error = test_connection(rsa, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
 
     // A locked key: wrong passphrase, none, then the right one.
@@ -335,20 +335,20 @@ async fn private_key_login() {
         path: ssh.key("user_locked"),
         passphrase: Some("nope".into()),
     });
-    let error = test_connection(wrong).await.unwrap_err();
+    let error = test_connection(wrong, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Ssh { .. }), "{error:?}");
     assert!(error.message().contains("user_locked"), "{error:?}");
     let none = with(SshAuth::PrivateKey {
         path: ssh.key("user_locked"),
         passphrase: None,
     });
-    let error = test_connection(none).await.unwrap_err();
+    let error = test_connection(none, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Ssh { .. }), "{error:?}");
     let right = with(SshAuth::PrivateKey {
         path: ssh.key("user_locked"),
         passphrase: Some("open sesame".into()),
     });
-    let error = test_connection(right).await.unwrap_err();
+    let error = test_connection(right, None).await.unwrap_err();
     // The file opens; the server just does not know this key.
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
 
@@ -357,7 +357,7 @@ async fn private_key_login() {
         path: ssh.key("no_such_key"),
         passphrase: None,
     });
-    let error = test_connection(missing).await.unwrap_err();
+    let error = test_connection(missing, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Ssh { .. }), "{error:?}");
     assert!(error.message().contains("no_such_key"), "{error:?}");
 }
@@ -377,7 +377,7 @@ async fn refusals_are_told_apart() {
     c.ssh = Some(ssh.tunnel(SshAuth::Password {
         password: "wrong".into(),
     }));
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(
         error.message().contains("SSH") && error.message().contains(SSH_USER),
@@ -388,7 +388,7 @@ async fn refusals_are_told_apart() {
     let mut c = config.clone();
     c.ssh = Some(ssh.password());
     c.password = Some("wrong".into());
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(
         error.message().contains("PostgreSQL") && !error.message().contains("SSH"),
@@ -400,10 +400,10 @@ async fn refusals_are_told_apart() {
     let mut tunnel = ssh.password();
     tunnel.host_key_fingerprint = Some(ssh.host_fingerprint.clone());
     c.ssh = Some(tunnel.clone());
-    assert!(test_connection(c.clone()).await.is_ok());
+    assert!(test_connection(c.clone(), None).await.is_ok());
     tunnel.host_key_fingerprint = Some("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
     c.ssh = Some(tunnel);
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Ssh { .. }), "{error:?}");
     assert!(error.message().contains("different key"), "{error:?}");
     assert!(error.message().contains(&ssh.host_fingerprint), "{error:?}");
@@ -413,7 +413,7 @@ async fn refusals_are_told_apart() {
     let mut tunnel = ssh.password();
     tunnel.port = closed_port().await;
     c.ssh = Some(tunnel);
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(error.message().contains("SSH server"), "{error:?}");
 
@@ -423,7 +423,7 @@ async fn refusals_are_told_apart() {
     tunnel.port = config.port.unwrap();
     c.ssh = Some(tunnel);
     c.connect_timeout_secs = 3;
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(
         matches!(error, CoreError::Ssh { .. } | CoreError::Unreachable { .. }),
         "{error:?}"
@@ -435,7 +435,7 @@ async fn refusals_are_told_apart() {
     c.ssh = Some(ssh.password());
     c.port = Some(closed_port().await);
     let started = std::time::Instant::now();
-    let error = test_connection(c).await.unwrap_err();
+    let error = test_connection(c, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(error.message().contains("PostgreSQL"), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(8));
@@ -466,10 +466,10 @@ async fn every_engine_goes_through_the_tunnel() {
         if !available(name, &config).await {
             continue;
         }
-        let direct = test_connection(config.clone()).await.unwrap();
+        let direct = test_connection(config.clone(), None).await.unwrap();
         let mut tunneled = config.clone();
         tunneled.ssh = Some(ssh.password());
-        let line = test_connection(tunneled)
+        let line = test_connection(tunneled, None)
             .await
             .unwrap_or_else(|e| panic!("{name} through SSH: {e:?}"));
         assert_eq!(line, direct);
@@ -510,8 +510,8 @@ async fn a_tunnel_for_another_program() {
     let mut local = config.clone();
     local.host = "127.0.0.1".into();
     local.port = Some(tunnel.port());
-    assert!(test_connection(local.clone()).await.is_ok());
+    assert!(test_connection(local.clone(), None).await.is_ok());
     tunnel.close();
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert!(test_connection(local).await.is_err());
+    assert!(test_connection(local, None).await.is_err());
 }

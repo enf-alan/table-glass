@@ -249,7 +249,7 @@ struct WelcomeView: View {
                 )
                 .draggable(row.id.uuidString)
                 .dropDestination(for: String.self) { ids, _ in
-                    drop(ids, on: row)
+                    _ = drop(ids, on: row)
                 }
             }
         }

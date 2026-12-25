@@ -921,9 +921,11 @@ struct ConsoleLogView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
                             ForEach(model.shownConsole) { entry in
-                                (Text("-- \(Self.time.string(from: entry.time))\(entry.elapsedMs.map { " · " + NetworkStats.text($0) } ?? "")").foregroundStyle(style.secondary)
-                                    + Text(entry.failed ? " · failed\n" : "\n").foregroundStyle(style[.failure])
-                                    + Text(ConsoleColors.text(entry, style: model.settings?.consoleColors == false ? nil : style, sql: model.queryLanguage == .sql)))
+                                let took = entry.elapsedMs.map { " · " + NetworkStats.text($0) } ?? ""
+                                let head = Text("-- \(Self.time.string(from: entry.time))\(took)").foregroundStyle(style.secondary)
+                                let end = Text(entry.failed ? " · failed\n" : "\n").foregroundStyle(style[.failure])
+                                let sql = Text(ConsoleColors.text(entry, style: model.settings?.consoleColors == false ? nil : style, sql: model.queryLanguage == .sql))
+                                Text("\(head)\(end)\(sql)")
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(style[.commandLog])
                                     .textSelection(.enabled)

@@ -201,7 +201,8 @@ public final class DatabaseSearchModel {
                 failure = error.localizedDescription
             }
             // Paused or changed while the table was read: its answer still counts, the next table waits.
-            guard queue.first == item else { return }
+            // Another run may have counted it already (paused and resumed meanwhile): on to the next one.
+            guard queue.first == item else { continue }
             queue.removeFirst()
             searched += 1
             if let hit { hits.append(hit) }

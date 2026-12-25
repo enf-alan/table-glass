@@ -36,6 +36,7 @@ pub(crate) struct MysqlDriver {
     /// does) is still reported as cancelled.
     cancel_requested: AtomicBool,
     is_mariadb: bool,
+    old_server: bool,
     log: Log,
     encoding: TextEncoding,
 }
@@ -207,7 +208,8 @@ fn build_opts(config: &ConnectionConfig, tls: bool) -> Result<Opts> {
         // Report rows matched, not rows changed, so saving a cell with the
         // value it already has still counts as one row.
         .client_found_rows(true)
-        .enable_cleartext_plugin(config.cleartext_password);
+        .enable_cleartext_plugin(config.cleartext_password)
+        .secure_auth(!config.old_server);
     builder = match &config.socket_path {
         Some(socket) => builder.socket(Some(socket.clone())),
         None => builder
@@ -228,6 +230,11 @@ fn build_opts(config: &ConnectionConfig, tls: bool) -> Result<Opts> {
             ssl = ssl.with_client_identity(Some(
                 ClientIdentity::new(archive.der.into()).with_password(archive.password),
             ));
+        }
+        if let Some(name) = config.tls_server_name.as_deref().map(str::trim)
+            && !name.is_empty()
+        {
+            ssl = ssl.with_danger_tls_hostname_override(Some(name.to_string()));
         }
         builder = builder.ssl_opts(ssl);
     }
@@ -492,6 +499,7 @@ impl MysqlDriver {
             opts,
             cancel_requested: AtomicBool::new(false),
             is_mariadb,
+            old_server: config.old_server,
             local_infile: config.local_infile,
             log: Log::default(),
             encoding: TextEncoding::default(),
@@ -741,19 +749,24 @@ impl SqlDriver for MysqlDriver {
                 arguments: None,
             });
         }
+        // Servers before 5.5 have no list of parameters.
+        let arguments = if self.old_server {
+            "NULL"
+        } else {
+            "(SELECT GROUP_CONCAT(CONCAT_WS(' ', \
+                        IF(r.ROUTINE_TYPE = 'PROCEDURE', p.PARAMETER_MODE, NULL), \
+                        p.PARAMETER_NAME, p.DTD_IDENTIFIER) \
+                     ORDER BY p.ORDINAL_POSITION SEPARATOR ', ') \
+             FROM information_schema.PARAMETERS p \
+             WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA \
+               AND p.SPECIFIC_NAME = r.SPECIFIC_NAME \
+               AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0)"
+        };
         let (_, rows) = self
             .query(
-                "SELECT r.ROUTINE_SCHEMA, r.ROUTINE_NAME, r.ROUTINE_TYPE, r.ROUTINE_COMMENT, \
-                        (SELECT GROUP_CONCAT(CONCAT_WS(' ', \
-                                    IF(r.ROUTINE_TYPE = 'PROCEDURE', p.PARAMETER_MODE, NULL), \
-                                    p.PARAMETER_NAME, p.DTD_IDENTIFIER) \
-                                 ORDER BY p.ORDINAL_POSITION SEPARATOR ', ') \
-                         FROM information_schema.PARAMETERS p \
-                         WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA \
-                           AND p.SPECIFIC_NAME = r.SPECIFIC_NAME \
-                           AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0) \
+                &format!("SELECT r.ROUTINE_SCHEMA, r.ROUTINE_NAME, r.ROUTINE_TYPE, r.ROUTINE_COMMENT, {arguments} \
                  FROM information_schema.ROUTINES r \
-                 WHERE r.ROUTINE_SCHEMA = COALESCE(?, DATABASE()) ORDER BY r.ROUTINE_NAME",
+                 WHERE r.ROUTINE_SCHEMA = COALESCE(?, DATABASE()) ORDER BY r.ROUTINE_NAME"),
                 schema_param(),
             )
             .await?;

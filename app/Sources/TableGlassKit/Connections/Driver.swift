@@ -95,7 +95,6 @@ public enum Driver: String, Codable, CaseIterable, Sendable, Identifiable {
     public var dialects: [String] {
         switch self {
         case .mysql: ["Default", "Old - Old MySQL"]
-        case .mongodb: ["Default", "Old - MongoDB 3.6 and 4.0"]
         default: []
         }
     }

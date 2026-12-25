@@ -1,5 +1,8 @@
 //! TLS settings shared by the engines that use the system TLS library.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::config::{ConnectionConfig, TlsMode};
 use crate::error::{CoreError, Result};
 
@@ -121,6 +124,73 @@ pub(crate) fn client_pem(config: &ConnectionConfig) -> Result<Option<(Vec<u8>, V
         &format!("the client key {key}"),
     )?;
     Ok(Some((certificate, key_pem)))
+}
+
+/// A file with the client's certificate and key together, for a library that
+/// reads them from one file. Its copy is removed when this is dropped.
+pub(crate) struct ClientKeyFile {
+    pub path: PathBuf,
+    is_copy: bool,
+}
+
+impl Drop for ClientKeyFile {
+    fn drop(&mut self) {
+        if self.is_copy {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+pub(crate) fn client_key_file(config: &ConnectionConfig) -> Result<Option<ClientKeyFile>> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let mut config = config.clone();
+    // One file chosen, under either name, holds both.
+    if config
+        .tls_cert_path
+        .as_deref()
+        .is_none_or(|p| p.trim().is_empty())
+    {
+        config.tls_cert_path = config.tls_key_path.clone();
+    }
+    let Some((cert, key)) = client_files(&config)? else {
+        return Ok(None);
+    };
+    if cert == key {
+        return Ok(Some(ClientKeyFile {
+            path: PathBuf::from(cert),
+            is_copy: false,
+        }));
+    }
+    let Some((certificate, key)) = client_pem(&config)? else {
+        return Ok(None);
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "tableglass-{}-{}-{nanos}.pem",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Only this user may read it, from the moment it exists.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| CoreError::tls(format!("Could not prepare the client certificate: {e}")))?;
+    let made = ClientKeyFile {
+        path,
+        is_copy: true,
+    };
+    file.write_all(&certificate)
+        .and_then(|()| file.write_all(b"\n"))
+        .and_then(|()| file.write_all(&key))
+        .map_err(|e| CoreError::tls(format!("Could not prepare the client certificate: {e}")))?;
+    Ok(Some(made))
 }
 
 /// The innermost cause of an error, which is usually the part worth showing.

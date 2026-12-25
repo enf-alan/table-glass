@@ -147,7 +147,7 @@ struct SavedQueryList: View {
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
                 // Dropped beside the folders: to the top of the list.
-                .dropDestination(for: URL.self) { urls, _ in drop(urls, into: nil) }
+                .dropDestination(for: URL.self) { urls, _ in _ = drop(urls, into: nil) }
                 .contextMenu { newMenu(in: nil) }
                 .uiID("sidebar.queries", text: "\(library.saved.count)")
             }
@@ -225,7 +225,7 @@ struct SavedQueryList: View {
             model.selectedLibraryRow = folder.id
             model.toggleQueryFolder(folder)
         }
-        .dropDestination(for: URL.self) { urls, _ in drop(urls, into: folder) }
+        .dropDestination(for: URL.self) { urls, _ in _ = drop(urls, into: folder) }
         .help(folder.url.path)
         .uiID("folder.\(folder.name)", text: isOpen ? "open" : "closed")
         .contextMenu {

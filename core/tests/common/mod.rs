@@ -214,7 +214,7 @@ impl Flavor {
 }
 
 pub async fn check_test_connection(f: &Flavor) {
-    let line = test_connection(f.config.clone()).await.unwrap();
+    let line = test_connection(f.config.clone(), None).await.unwrap();
     let (name, version) = line.split_once(' ').expect("name and version");
     assert_eq!(name, f.name, "{line}");
     assert!(
@@ -233,7 +233,7 @@ pub async fn check_test_connection(f: &Flavor) {
 pub async fn check_wrong_password(f: &Flavor) {
     let mut config = f.config.clone();
     config.password = Some("not the password".into());
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(error.message().contains(f.name), "{error:?}");
     assert!(error.message().contains("password"), "{error:?}");
@@ -243,7 +243,7 @@ pub async fn check_unreachable_host(f: &Flavor) {
     let mut config = f.config.clone();
     config.port = Some(closed_port().await);
     let started = Instant::now();
-    let error = test_connection(config.clone()).await.unwrap_err();
+    let error = test_connection(config.clone(), None).await.unwrap_err();
     assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
     assert!(
         error
@@ -257,7 +257,7 @@ pub async fn check_unreachable_host(f: &Flavor) {
 pub async fn check_unknown_database(f: &Flavor) {
     let mut config = f.config.clone();
     config.database = "no_such_database".into();
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(
         matches!(error, CoreError::UnknownDatabase { .. }),
         "{error:?}"

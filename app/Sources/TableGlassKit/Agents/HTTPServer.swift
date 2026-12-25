@@ -4,6 +4,8 @@ import Network
 struct HTTPRequest: Sendable {
     var method: String
     var path: String
+    /// What stands after the "?".
+    var query = ""
     /// Names in lower case.
     var headers: [String: String]
     var body: Data
@@ -77,8 +79,8 @@ struct HTTPReader {
             rest = Data(rest.dropFirst(length))
         }
         buffer = rest
-        let path = String(first[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
-        return HTTPRequest(method: String(first[0]), path: path, headers: headers, body: body, peer: peer)
+        let target = first[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return HTTPRequest(method: String(first[0]), path: target[0], query: target.count > 1 ? target[1] : "", headers: headers, body: body, peer: peer)
     }
 
     private mutating func waiting(_ headers: [String: String]) -> HTTPRequest? {
@@ -245,7 +247,7 @@ final class HTTPServer: @unchecked Sendable {
                 }
                 work = Task { [handler, weak self] in
                     let response = await handler(request)
-                    self?.queue.async { self?.answer(response, last: request.headers["connection"]?.lowercased() == "close") }
+                    self?.queue.async { [weak self] in self?.answer(response, last: request.headers["connection"]?.lowercased() == "close") }
                 }
             } catch {
                 let status = switch error as? HTTPReader.Problem { case .tooLarge: 413; case .headTooLarge: 431; default: 400 }

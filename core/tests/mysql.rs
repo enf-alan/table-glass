@@ -194,7 +194,7 @@ macro_rules! engine_tests {
                 );
                 let config = parse_connection_url(url).unwrap();
                 assert_eq!(config.engine, $engine);
-                assert!(test_connection(config).await.unwrap().starts_with(f.name));
+                assert!(test_connection(config, None).await.unwrap().starts_with(f.name));
             }
 
             #[tokio::test]
@@ -384,10 +384,10 @@ async fn tls(f: &Flavor) {
         "the connection is not encrypted"
     );
     config.tls = TlsMode::Preferred;
-    assert!(test_connection(config.clone()).await.is_ok());
+    assert!(test_connection(config.clone(), None).await.is_ok());
     // …and fails clearly when it is checked, because nobody signed it.
     config.tls = TlsMode::VerifyFull;
-    let error = test_connection(config).await.unwrap_err();
+    let error = test_connection(config, None).await.unwrap_err();
     assert!(matches!(error, CoreError::Tls { .. }), "{error:?}");
     assert!(error.message().contains("encrypted"), "{error:?}");
     // Without TLS the session has no cipher.

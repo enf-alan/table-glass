@@ -11,7 +11,8 @@ name = "tableglass_core"
 crate-type = ["lib", "staticlib"]
 
 [dependencies]
-rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
+# "bundled-sqlcipher": SQLite that also reads encrypted files, with the system's own cryptography on a Mac.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher", "column_decltype"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 uniffi = { version = "0.33", features = ["tokio"] }
@@ -20,9 +21,8 @@ bytes = "1"
 encoding_rs = "0.8"
 fallible-iterator = "0.3"
 futures-util = "0.3"
-# No "dns-resolver": it is only for mongodb+srv addresses and needs the
-# SystemConfiguration framework at link time.
-mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
+# "dns-resolver" is for mongodb+srv addresses.
+mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls", "dns-resolver"] }
 # "minimal-rust": zlib in Rust, so the app does not have to link the system's.
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
 native-tls = "0.2"

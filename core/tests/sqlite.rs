@@ -76,7 +76,7 @@ async fn test_connection_names_the_library() {
 #[tokio::test]
 async fn a_missing_file_is_not_created() {
     let scratch = Scratch::new("missing.sqlite");
-    let error = test_connection(scratch.config()).await.unwrap_err();
+    let error = test_connection(scratch.config(), None).await.unwrap_err();
     assert!(
         matches!(error, CoreError::UnknownDatabase { .. }),
         "{error:?}"
@@ -86,12 +86,12 @@ async fn a_missing_file_is_not_created() {
 
     let mut no_path = default_connection_config(Engine::Sqlite);
     no_path.file_path = None;
-    let error = test_connection(no_path).await.unwrap_err();
+    let error = test_connection(no_path, None).await.unwrap_err();
     assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
 
     let mut folder = default_connection_config(Engine::Sqlite);
     folder.file_path = Some(std::env::temp_dir().to_string_lossy().into_owned());
-    let error = test_connection(folder).await.unwrap_err();
+    let error = test_connection(folder, None).await.unwrap_err();
     assert!(
         matches!(error, CoreError::UnknownDatabase { .. }),
         "{error:?}"
@@ -106,10 +106,11 @@ async fn a_file_that_is_not_a_database_is_refused() {
         "This is a text file, not a database. ".repeat(40),
     )
     .unwrap();
-    let error = test_connection(scratch.config()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Database { .. }), "{error:?}");
+    let error = test_connection(scratch.config(), None).await.unwrap_err();
+    // It looks like an encrypted one, so a passphrase may be asked for.
+    assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
     assert!(
-        error.message().contains("is not a SQLite database"),
+        error.message().contains("it is not a SQLite database"),
         "{error:?}"
     );
 }
@@ -667,4 +668,68 @@ async fn counter() {
 async fn tells_every_statement() {
     let Some(f) = ready() else { return };
     check_statement_log(&f).await;
+}
+
+#[tokio::test]
+async fn an_encrypted_file_opens_with_its_passphrase_or_its_raw_key() {
+    let raw = format!("x'{}'", "0f".repeat(32));
+    for (name, key) in [("pass", "it's \"secret\""), ("raw", raw.as_str())] {
+        let scratch = Scratch::new(&format!("cipher-{name}.sqlite"));
+        let mut config = scratch.config();
+        config.create_file = true;
+        config.passphrase = Some(key.to_string());
+        let db = connect_sql(config.clone()).await.unwrap();
+        let run = db
+            .run_query(
+                "CREATE TABLE a (b TEXT); INSERT INTO a VALUES ('hidden words')".into(),
+                None,
+            )
+            .await;
+        assert!(run.failure.is_none(), "{:?}", run.failure);
+        db.disconnect().await;
+        let bytes = std::fs::read(&scratch.0).unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3"));
+        assert!(!bytes.windows(12).any(|w| w == b"hidden words"));
+
+        config.create_file = false;
+        let db = connect_sql(config.clone()).await.unwrap();
+        let run = db.run_query("SELECT b FROM a".into(), None).await;
+        assert_eq!(
+            run.results[0].rows[0][0].as_text().as_deref(),
+            Some("hidden words")
+        );
+        db.disconnect().await;
+
+        for wrong in [None, Some("wrong".to_string())] {
+            config.passphrase = wrong;
+            let error = connect_sql(config.clone()).await.err().unwrap();
+            assert!(matches!(error, CoreError::AuthFailed { .. }), "{error:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn files_of_older_encryption_open_and_a_plain_file_ignores_a_passphrase() {
+    let scratch = Scratch::new("cipher3.sqlite");
+    let made = rusqlite::Connection::open(&scratch.0).unwrap();
+    made.pragma_update(None, "key", "old").unwrap();
+    made.pragma_update(None, "cipher_compatibility", 3).unwrap();
+    made.execute_batch("CREATE TABLE a (b); INSERT INTO a VALUES (7)")
+        .unwrap();
+    drop(made);
+    let mut config = scratch.config();
+    config.passphrase = Some("old".into());
+    let db = connect_sql(config).await.unwrap();
+    assert!(
+        db.run_query("SELECT b FROM a".into(), None)
+            .await
+            .failure
+            .is_none()
+    );
+    db.disconnect().await;
+
+    let Some(f) = ready() else { return };
+    let mut config = f.config;
+    config.passphrase = Some("not needed".into());
+    connect_sql(config).await.unwrap().disconnect().await;
 }

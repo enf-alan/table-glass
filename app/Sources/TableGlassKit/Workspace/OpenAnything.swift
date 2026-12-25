@@ -53,8 +53,6 @@ public struct AnythingCommand: Equatable, Sendable {
     }
 }
 
-extension Selector: @retroactive @unchecked Sendable {}
-
 /// One line of Open Anything.
 public struct AnythingEntry: Identifiable, Equatable, Sendable {
     public enum Target: Equatable, Sendable {

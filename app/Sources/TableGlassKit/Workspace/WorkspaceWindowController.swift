@@ -865,7 +865,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             Task { await model.commitItemOperations() }
             if model.currentQuery != nil { return }
         }
-        if let query = model.currentQuery {
+        if model.currentQuery != nil {
             // The changed rows of the result in front go first; without any, ⌘S saves the text.
             if let grid = model.detailGrid, grid.hasChanges {
                 window?.makeFirstResponder(nil)

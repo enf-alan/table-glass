@@ -13,6 +13,8 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     /// a reconnect or another database of the same workspace does not ask again.
     private let lock = NSLock()
     private var asked: [String: String] = [:]
+    /// What identity providers gave, for the next connection of the same workspace.
+    private var tokens: [UUID: BrowserSignIn.Kept] = [:]
     /// The passwords of links, which are not in the connection list and leave nothing in the Keychain.
     private var lent: [UUID: (password: String?, ssh: String?)] = [:]
 
@@ -29,7 +31,10 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     }
 
     public func forgetAsked(_ connection: UUID) {
-        lock.withLock { asked = asked.filter { !$0.key.hasPrefix(connection.uuidString) } }
+        lock.withLock {
+            asked = asked.filter { !$0.key.hasPrefix(connection.uuidString) }
+            tokens[connection] = nil
+        }
     }
 
     public func lend(password: String?, sshPassword: String?, to connection: UUID) {
@@ -43,6 +48,8 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         if let saved = (try? secrets.secret(.password, for: connection)) ?? nil, !saved.isEmpty { return saved }
         return lock.withLock { lent[connection]?.password }
     }
+    /// Of an encrypted SQLite file.
+    private func savedPassphrase(_ connection: UUID) -> String? { (try? secrets.secret(.sqlitePassphrase, for: connection)) ?? nil }
     private func savedSSHPassword(_ connection: UUID) -> String? {
         if let saved = (try? secrets.secret(.sshPassword, for: connection)) ?? nil, !saved.isEmpty { return saved }
         return lock.withLock { lent[connection]?.ssh }
@@ -53,14 +60,14 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
     public func test(_ connection: SavedConnection, password: String, sshPassword: String) async throws -> String {
         defer { forgetAsked(connection.id) }
         return try await connecting(connection, password: password, sshPassword: sshPassword) { config in
-            try await testConnection(config: config)
+            try await testConnection(config: config, signIn: browserSignIn(for: connection))
         }
     }
 
     // MARK: Open (a workspace window, with the saved passwords)
 
     public func open(_ connection: SavedConnection) async throws -> WorkspaceBackend {
-        let password = savedPassword(connection.id), sshPassword = savedSSHPassword(connection.id)
+        let password = connection.driver == .sqlite ? savedPassphrase(connection.id) : savedPassword(connection.id), sshPassword = savedSSHPassword(connection.id)
         if !(password ?? "").isEmpty || !(sshPassword ?? "").isEmpty { try await checkTarget(connection) }
         return try await connecting(connection, password: password ?? "", sshPassword: sshPassword ?? "") { config -> WorkspaceBackend in
             switch connection.driver {
@@ -71,7 +78,7 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             case .redis, .valkey:
                 return KeyValueBackend(link: try await connectKeyValue(config: config))
             case .mongodb:
-                return DocumentBackend(link: try await connectDocument(config: config), database: config.database)
+                return DocumentBackend(link: try await connectDocument(config: config, signIn: browserSignIn(for: connection)), database: config.database)
             }
         }
     }
@@ -92,9 +99,14 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             var config = try await Self.config(for: connection, password: password, sshPassword: sshPassword, sshKeyPassphrase: nil)
             if let ssh = config.ssh { log.write(connection.title, "SSH: looking for the server \(ssh.host):\(ssh.port)") }
             try await finishSSH(&config, of: connection)
+            let passphraseSlot = "\(connection.id.uuidString).file"
+            if connection.driver == .sqlite, password.isEmpty { config.passphrase = lock.withLock { asked[passphraseSlot] } }
             do {
                 return try await logged(connection, config, connect)
             } catch let error as CoreError {
+                if case .AuthFailed = error, connection.driver == .sqlite, let asking {
+                    return try await withPassphrase(connection, config, slot: passphraseSlot, asking, connect)
+                }
                 guard case .Ssh = error, let changed = try await acceptedNewHostKey(config, of: connection) else { throw error }
                 config.ssh?.hostKeyFingerprint = changed
                 return try await logged(connection, config, connect)
@@ -105,9 +117,48 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             if connection.ssh.isEnabled, connection.driver.supportsSSH {
                 log.write(connection.title, "SSH: not connected: \((error as? CoreError)?.text ?? error.localizedDescription)")
             }
-            if let error = error as? CoreError { throw ConnectionFailure(error.text) }
+            if let error = error as? CoreError {
+                if case .Cancelled = error { throw ConnectionFailure(error.text, isCancelled: true) }
+                throw ConnectionFailure(error.text)
+            }
             throw error
         }
+    }
+
+    /// Asks for the passphrase of an encrypted file until one opens it or the user cancels.
+    private func withPassphrase<T>(
+        _ connection: SavedConnection, _ config: ConnectionConfig, slot: String, _ asking: ConnectionAsking,
+        _ connect: (ConnectionConfig) async throws -> T
+    ) async throws -> T {
+        let file = "“\(URL(fileURLWithPath: connection.filePath).lastPathComponent)”"
+        var config = config
+        var message = (config.passphrase ?? "").isEmpty ? "\(file) is encrypted, or it is not a SQLite database." : "The saved passphrase does not open \(file)."
+        while true {
+            guard let answer = await asking.secret(title: "Passphrase for \(connection.title)", message: message, offersToKeep: true) else {
+                throw ConnectionFailure("Not connected: no passphrase was given.", isCancelled: true)
+            }
+            config.passphrase = answer.text
+            do {
+                let opened = try await connect(config)
+                lock.withLock { asked[slot] = answer.text }
+                if answer.keep { try secrets.setSecret(answer.text, .sqlitePassphrase, for: connection.id) }
+                return opened
+            } catch CoreError.AuthFailed {
+                message = "This passphrase does not open \(file). Try again."
+            }
+        }
+    }
+
+    /// The way to an identity provider, for a MongoDB server that asks for one.
+    private func browserSignIn(for connection: SavedConnection) -> BrowserSignIn {
+        let id = connection.id
+        return BrowserSignIn(
+            title: connection.title, server: KnownTargets.target(of: connection), kept: lock.withLock { tokens[id] },
+            isKnown: { [allowed] in allowed.isAllowed("sign-in \($0)", for: id) },
+            allow: { [allowed] in allowed.allow("sign-in \($0)", for: id) },
+            keep: { [weak self] kept in self?.lock.withLock { self?.tokens[id] = kept } },
+            asking: asking
+        )
     }
 
     /// Connects, and tells the log how it went when it goes through an SSH server.
@@ -354,6 +405,8 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
             config.password = password.isEmpty ? nil : password
             config.database = connection.database
             if connection.driver == .sqlite {
+                config.password = nil
+                config.passphrase = password.isEmpty ? nil : password
                 config.filePath = expand(connection.filePath)
                 // Like the reference app: a path with no file yet makes a new database.
                 config.createFile = true
@@ -385,6 +438,11 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         config.disableChannelBinding = connection.options.contains(SavedConnection.Option.disableChannelBinding)
         config.systemSchemas = connection.options.contains(SavedConnection.Option.loadSystemSchemas)
         config.cleartextPassword = connection.options.contains(SavedConnection.Option.cleartextPlugin)
+        if connection.driver == .mysql || connection.driver == .mariadb {
+            let name = connection.sniName.trimmingCharacters(in: .whitespaces)
+            config.tlsServerName = name.isEmpty ? nil : name
+            config.oldServer = connection.driver.dialects.firstIndex(of: connection.dialect) == 1
+        }
         config.localInfile = connection.options.contains(SavedConnection.Option.loadDataLocalInfile)
 
         if connection.driver.supportsSSH, connection.ssh.isEnabled {

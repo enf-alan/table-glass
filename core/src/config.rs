@@ -89,6 +89,18 @@ pub struct ConnectionConfig {
     pub create_file: bool,
     /// MongoDB only: the database that holds the user ("authSource").
     pub auth_database: Option<String>,
+    /// MongoDB only: how to log in, by the name MongoDB gives it
+    /// ("MONGODB-X509", "MONGODB-OIDC", "SCRAM-SHA-256", ...). `None` lets the server choose.
+    pub auth_mechanism: Option<String>,
+    /// MongoDB only: the address when it names several hosts or is a
+    /// `mongodb+srv` one, without user, password, login and TLS options.
+    pub mongodb_address: Option<String>,
+    /// SQLite only: the passphrase of an encrypted file, or its raw key as `x'...'`.
+    pub passphrase: Option<String>,
+    /// MySQL only: the server name to ask for in TLS, when it is not the host.
+    pub tls_server_name: Option<String>,
+    /// MySQL only: a server of before 5.5, with its old kind of password.
+    pub old_server: bool,
     pub ssh: Option<SshTunnel>,
     /// How long to wait for the server to answer, in seconds. 0 means 10.
     pub connect_timeout_secs: u32,
@@ -125,6 +137,11 @@ impl ConnectionConfig {
             file_path: None,
             create_file: false,
             auth_database: None,
+            auth_mechanism: None,
+            mongodb_address: None,
+            passphrase: None,
+            tls_server_name: None,
+            old_server: false,
             ssh: None,
             connect_timeout_secs: 0,
         }
@@ -154,6 +171,10 @@ impl ConnectionConfig {
         }
         if let Some(socket) = &self.socket_path {
             return socket.clone();
+        }
+        if let Some(address) = &self.mongodb_address {
+            let hosts = address.split_once("://").map_or("", |(_, rest)| rest);
+            return hosts.split('/').next().unwrap_or("").to_string();
         }
         if self.host.contains(':') {
             format!("[{}]:{}", self.host, self.port_or_default())
@@ -189,6 +210,11 @@ impl ConnectionConfig {
             }
             if ssh.user.trim().is_empty() {
                 return Err(CoreError::invalid("Enter the SSH user."));
+            }
+            if self.mongodb_address.is_some() {
+                return Err(CoreError::invalid(
+                    "An SSH tunnel leads to one host. Use a mongodb:// address with one host.",
+                ));
             }
             if self.sentinel {
                 return Err(CoreError::invalid(
@@ -228,12 +254,7 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
         "rediss" => (Engine::Redis, true),
         "valkey" => (Engine::Valkey, false),
         "valkeys" => (Engine::Valkey, true),
-        "mongodb" => (Engine::Mongodb, false),
-        "mongodb+srv" => {
-            return Err(CoreError::not_supported(
-                "mongodb+srv:// addresses are not supported yet. Use mongodb:// with the host and port.",
-            ));
-        }
+        "mongodb" | "mongodb+srv" => (Engine::Mongodb, false),
         other => {
             return Err(CoreError::invalid(format!(
                 "Unknown kind of connection URL: {other}://"
@@ -257,13 +278,19 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
         return Ok(config);
     }
 
-    let parsed = url::Url::parse(text).map_err(|e| {
-        if text.contains(',') {
-            CoreError::not_supported("A URL with several hosts is not supported yet. Use one host.")
-        } else {
-            CoreError::invalid(format!("The connection URL could not be read: {e}"))
+    let mut one_host = text.to_string();
+    if engine == Engine::Mongodb
+        && let Some((address, first)) = several_hosts(&scheme, rest)
+    {
+        one_host = first;
+        config.mongodb_address = Some(address);
+        if scheme == "mongodb+srv" {
+            // Such an address means encrypted, unless it says otherwise.
+            config.tls = TlsMode::VerifyFull;
         }
-    })?;
+    }
+    let parsed = url::Url::parse(&one_host)
+        .map_err(|e| CoreError::invalid(format!("The connection URL could not be read: {e}")))?;
 
     if let Some(host) = parsed.host_str() {
         let host = percent_decode(host.trim_start_matches('[').trim_end_matches(']'))?;
@@ -309,6 +336,7 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
             "sslkey" | "ssl-key" => config.tls_key_path = Some(value),
             "sslnegotiation" => config.tls_direct = value.eq_ignore_ascii_case("direct"),
             "authsource" => config.auth_database = Some(value),
+            "authmechanism" => config.auth_mechanism = Some(value.to_ascii_uppercase()),
             "socket" | "unix_socket" => config.socket_path = Some(value),
             "host" if value.starts_with('/') => config.socket_path = Some(value),
             "connect_timeout" | "connecttimeout" => {
@@ -335,6 +363,39 @@ pub fn parse_connection_url(url: String) -> Result<ConnectionConfig> {
         })?;
     }
     Ok(config)
+}
+
+/// For a MongoDB address with several hosts, or one that is looked up in DNS:
+/// what the driver reads itself, and the same URL with only the first host.
+fn several_hosts(scheme: &str, rest: &str) -> Option<(String, String)> {
+    let rest = rest.strip_prefix("//")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let (user, hosts) = match authority.rsplit_once('@') {
+        Some((user, hosts)) => (format!("{user}@"), hosts),
+        None => (String::new(), authority),
+    };
+    if scheme != "mongodb+srv" && !hosts.contains(',') {
+        return None;
+    }
+    // The login and TLS are set from the config, where the form can change them.
+    let options: Vec<&str> = tail
+        .split_once('?')
+        .map_or("", |(_, query)| query.split('#').next().unwrap_or(""))
+        .split('&')
+        .filter(|option| {
+            let name = option.split('=').next().unwrap_or("").to_ascii_lowercase();
+            !(name.is_empty()
+                || name.starts_with("auth")
+                || name.starts_with("tls")
+                || name == "ssl")
+        })
+        .collect();
+    let first = hosts.split(',').next().unwrap_or("");
+    Some((
+        format!("{scheme}://{hosts}/?{}", options.join("&")),
+        format!("mongodb://{user}{first}{tail}"),
+    ))
 }
 
 fn is_true(value: &str) -> bool {
@@ -496,14 +557,38 @@ mod tests {
                 "{bad}: {err:?}"
             );
         }
-        assert!(matches!(
-            parse_connection_url("mongodb+srv://cluster.example.com/db".into()).unwrap_err(),
-            CoreError::NotSupported { .. }
-        ));
-        assert!(matches!(
-            parse_connection_url("mongodb://a:1,b:2/db".into()).unwrap_err(),
-            CoreError::NotSupported { .. }
-        ));
+    }
+
+    #[test]
+    fn reads_mongodb_addresses_of_several_hosts() {
+        let c = parse_connection_url(
+            "mongodb://ada:p%40ss@a.test:1,b.test:2/shop?replicaSet=rs0&authSource=admin&tls=true&authMechanism=scram-sha-256".into(),
+        )
+        .unwrap();
+        assert_eq!(c.user, "ada");
+        assert_eq!(c.password.as_deref(), Some("p@ss"));
+        assert_eq!(c.database, "shop");
+        assert_eq!(c.tls, TlsMode::Required);
+        assert_eq!(c.auth_database.as_deref(), Some("admin"));
+        assert_eq!(c.auth_mechanism.as_deref(), Some("SCRAM-SHA-256"));
+        assert_eq!(
+            c.mongodb_address.as_deref(),
+            Some("mongodb://a.test:1,b.test:2/?replicaSet=rs0")
+        );
+        assert_eq!(c.target(), "a.test:1,b.test:2");
+
+        let c =
+            parse_connection_url("mongodb+srv://ada:x@cluster.example.com/shop".into()).unwrap();
+        assert_eq!(c.tls, TlsMode::VerifyFull);
+        assert_eq!(
+            c.mongodb_address.as_deref(),
+            Some("mongodb+srv://cluster.example.com/?")
+        );
+        let c =
+            parse_connection_url("mongodb+srv://cluster.example.com/?tls=false".into()).unwrap();
+        assert_eq!(c.tls, TlsMode::Disabled);
+        let c = parse_connection_url("mongodb://localhost/db".into()).unwrap();
+        assert_eq!(c.mongodb_address, None);
     }
 
     #[test]

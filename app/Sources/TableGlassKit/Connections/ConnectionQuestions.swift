@@ -7,6 +7,12 @@ public protocol ConnectionAsking: Sendable {
     /// A password to type; `nil` when the user cancels. With `offersToKeep` the answer says whether to store it.
     func secret(title: String, message: String, offersToKeep: Bool) async -> (text: String, keep: Bool)?
     func confirm(title: String, message: String, detail: String, button: String) async -> Bool
+    /// Says that something is waited for. Ends when the user presses Cancel, or when its task is cancelled.
+    func waiting(title: String, message: String) async
+}
+
+extension ConnectionAsking {
+    public func waiting(title: String, message: String) async { try? await Task.sleep(for: .seconds(86_400)) }
 }
 
 /// The keys of the SSH servers this Mac has connected to, by "host:port".
@@ -175,6 +181,7 @@ final class ConnectionQuestion {
     let message: String
     /// A command or a key to look at; empty for none.
     let detail: String
+    /// Empty while something is waited for: then there is only Cancel.
     let button: String
     let asksForText: Bool
     let offersToKeep: Bool
@@ -232,7 +239,7 @@ struct ConnectionQuestionView: View {
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             }
             if question.asksForText {
-                SecureField("", text: $question.text, prompt: Text("Password"))
+                SecureField("", text: $question.text, prompt: Text(question.title.hasPrefix("Passphrase") ? "Passphrase" : "Password"))
                     .textFieldStyle(.roundedBorder)
                     .focused($focused)
                     .onSubmit { question.finish(true) }
@@ -243,13 +250,16 @@ struct ConnectionQuestionView: View {
                     .uiID("question.keep")
             }
             HStack {
+                if question.button.isEmpty { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel") { question.finish(false) }
                     .keyboardShortcut(.cancelAction)
                     .uiID("question.cancel")
-                Button(question.button) { question.finish(true) }
-                    .keyboardShortcut(question.asksForText ? .defaultAction : nil)
-                    .uiID("question.accept")
+                if !question.button.isEmpty {
+                    Button(question.button) { question.finish(true) }
+                        .keyboardShortcut(question.asksForText ? .defaultAction : nil)
+                        .uiID("question.accept")
+                }
             }
         }
         .padding(20)
@@ -269,6 +279,32 @@ public final class ConnectionQuestionWindows: ConnectionAsking {
 
     public func confirm(title: String, message: String, detail: String, button: String) async -> Bool {
         await Self.ask { ConnectionQuestion(title: title, message: message, detail: detail, button: button, asksForText: false, answer: $0) } != nil
+    }
+
+    /// The question of a wait, which may be over before its window is there.
+    @MainActor
+    private final class Wait {
+        var question: ConnectionQuestion?
+        var isOver = false
+        nonisolated init() {}
+        func end() {
+            isOver = true
+            question?.finish(false)
+        }
+    }
+
+    public func waiting(title: String, message: String) async {
+        let wait = Wait()
+        await withTaskCancellationHandler {
+            _ = await Self.ask { answer in
+                let question = ConnectionQuestion(title: title, message: message, button: "", asksForText: false, answer: answer)
+                wait.question = question
+                if wait.isOver { DispatchQueue.main.async { question.finish(false) } }
+                return question
+            }
+        } onCancel: {
+            Task { @MainActor in wait.end() }
+        }
     }
 
     @MainActor

@@ -11,6 +11,8 @@
 //!
 //! Passwords are passed in with each [`ConnectionConfig`] and never stored.
 
+use std::sync::Arc;
+
 uniffi::setup_scaffolding!();
 
 mod config;
@@ -46,7 +48,7 @@ pub use keyvalue::{
 pub use log::{SentStatement, StatementWatcher};
 pub use mongo::{
     CollectionInfo, CollectionKind, DocumentConnection, DocumentDatabase, DocumentIndex,
-    FindRequest, FindResult, connect_document,
+    FindRequest, FindResult, IdentitySignIn, IdentityToken, connect_document,
 };
 pub use pg_objects::{SequenceInfo, TypeEntry, TypeInfo, TypeKind};
 pub use split::split_statements;
@@ -58,7 +60,10 @@ pub use types::*;
 /// Tries a configuration: connects, asks the server who it is, disconnects.
 /// Returns a short line such as "PostgreSQL 18.1".
 #[uniffi::export(async_runtime = "tokio")]
-pub async fn test_connection(config: ConnectionConfig) -> Result<String, CoreError> {
+pub async fn test_connection(
+    config: ConnectionConfig,
+    sign_in: Option<Arc<dyn IdentitySignIn>>,
+) -> Result<String, CoreError> {
     match config.engine {
         Engine::Postgres | Engine::Mysql | Engine::Mariadb | Engine::Sqlite => {
             let connection = connect_sql(config).await?;
@@ -73,7 +78,7 @@ pub async fn test_connection(config: ConnectionConfig) -> Result<String, CoreErr
             version
         }
         Engine::Mongodb => {
-            let connection = connect_document(config).await?;
+            let connection = connect_document(config, sign_in).await?;
             let version = connection.server_version().await;
             connection.disconnect().await;
             version

@@ -437,7 +437,7 @@ struct SQLTextView: NSViewRepresentable {
                 case _ where isKey: colour = style.ns(.jsonKey)
                 case .word:
                     colour = style.ns(EditorColors.word(token.range, in: text, sql: parent.sql))
-                case .string, .quotedName where !parent.sql: colour = style.ns(.singleQuoted)
+                case .string where !parent.sql, .quotedName where !parent.sql: colour = style.ns(.singleQuoted)
                 case .string: colour = style.ns(text.character(at: token.range.location) == 34 ? .doubleQuoted : .singleQuoted)
                 case .number: colour = style.ns(.number)
                 case .comment: colour = style.ns(.comment)
@@ -893,7 +893,7 @@ final class EditorTextView: NSTextView {
     }
 
     /// Where `word` stands in `text` with no letter, digit or underscore right before or after it.
-    static func occurrences(of word: String, in text: String) -> [NSRange] {
+    nonisolated static func occurrences(of word: String, in text: String) -> [NSRange] {
         let whole = text as NSString
         guard !word.isEmpty else { return [] }
         func isWord(_ index: Int) -> Bool {

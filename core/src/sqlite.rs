@@ -40,6 +40,62 @@ fn map_err(e: rusqlite::Error) -> CoreError {
     }
 }
 
+/// Opens the file and reads from it, which is when a wrong passphrase shows.
+fn open_file(path: &str, flags: OpenFlags, passphrase: Option<&str>) -> Result<Connection> {
+    // A passphrase given for a file that is not encrypted is not needed.
+    let is_plain = || {
+        let mut start = [0u8; 16];
+        std::fs::File::open(path)
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut start))
+            .is_ok()
+            && &start == b"SQLite format 3\0"
+    };
+    let key = passphrase.filter(|p| !p.is_empty() && !is_plain());
+    // Files made by older versions of SQLCipher are encrypted in other ways.
+    let versions: &[Option<i64>] = match key {
+        Some(_) => &[None, Some(3), Some(2), Some(1)],
+        None => &[None],
+    };
+    for version in versions {
+        let conn = Connection::open_with_flags(path, flags)
+            .or_else(|_| {
+                // A file we may not write to can still be read.
+                Connection::open_with_flags(
+                    path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )
+            })
+            .map_err(|e| CoreError::database(format!("Could not open {path}: {e}")))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(map_err)?;
+        if let Some(key) = key {
+            conn.pragma_update(None, "key", key).map_err(map_err)?;
+        }
+        if let Some(version) = version {
+            conn.pragma_update(None, "cipher_compatibility", version)
+                .map_err(map_err)?;
+        }
+        match conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        }) {
+            Ok(_) => return Ok(conn),
+            Err(rusqlite::Error::SqliteFailure(failure, _))
+                if failure.code == rusqlite::ErrorCode::NotADatabase => {}
+            Err(e) => {
+                return Err(CoreError::database(format!(
+                    "{path} could not be read: {}",
+                    map_err(e).message()
+                )));
+            }
+        }
+    }
+    Err(CoreError::auth(if key.is_some() {
+        format!("The passphrase does not open {path}, or the file is not a SQLite database.")
+    } else {
+        format!("{path} is encrypted, or it is not a SQLite database.")
+    }))
+}
+
 fn to_sql_value(value: &Value) -> SqlValue {
     match value {
         Value::Null => SqlValue::Null,
@@ -145,6 +201,20 @@ fn run_prepared(
         rows.push(cells);
     }
     Ok(rows_result(columns, rows, truncated))
+}
+
+fn is_attach(sql: &str) -> bool {
+    sql.get(..6)
+        .is_some_and(|w| w.eq_ignore_ascii_case("attach"))
+}
+
+/// Next to a file made by the sqlite3 of macOS, which keeps some bytes of each
+/// page free, SQLCipher takes an ATTACH without a key for one with an empty
+/// key, and fails. Saying that there is no key makes it work.
+fn attach_without_key(conn: &Connection, sql: &str) -> Option<StatementResult> {
+    let sql = sql.trim_end().trim_end_matches(';');
+    conn.execute_batch(&format!("{sql}\nKEY ''")).ok()?;
+    Some(affected_result(0))
 }
 
 fn query(conn: &Connection, statement: &Statement) -> Result<ResultSet> {
@@ -315,6 +385,7 @@ impl SqliteDriver {
     pub async fn connect(config: &ConnectionConfig) -> Result<Self> {
         let path = config.file_path.clone().unwrap_or_default();
         let create = config.create_file;
+        let passphrase = config.passphrase.clone();
         let conn = tokio::task::spawn_blocking(move || -> Result<Connection> {
             let exists = Path::new(&path).exists();
             if !exists && !create {
@@ -331,26 +402,7 @@ impl SqliteDriver {
             if create {
                 flags |= OpenFlags::SQLITE_OPEN_CREATE;
             }
-            let conn = Connection::open_with_flags(&path, flags)
-                .or_else(|_| {
-                    // A file we may not write to can still be read.
-                    Connection::open_with_flags(
-                        &path,
-                        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-                    )
-                })
-                .map_err(|e| CoreError::database(format!("Could not open {path}: {e}")))?;
-            conn.busy_timeout(std::time::Duration::from_secs(5))
-                .map_err(map_err)?;
-            conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map_err(|e| {
-                CoreError::database(format!(
-                    "{path} is not a SQLite database, or it is encrypted: {}",
-                    map_err(e).message()
-                ))
-            })?;
+            let conn = open_file(&path, flags, passphrase.as_deref())?;
             conn.execute_batch("PRAGMA foreign_keys = ON")
                 .map_err(map_err)?;
             // A double-quoted name that matches no column is an error, as in
@@ -505,7 +557,12 @@ impl SqlDriver for SqliteDriver {
                 loop {
                     out.start_statement();
                     let result = match batch.next() {
-                        Ok(Some(statement)) => run_prepared(conn, statement, &[], max_rows),
+                        Ok(Some(statement)) => {
+                            let text = statement.expanded_sql().filter(|t| is_attach(t));
+                            run_prepared(conn, statement, &[], max_rows).or_else(|e| {
+                                text.and_then(|t| attach_without_key(conn, &t)).ok_or(e)
+                            })
+                        }
                         Ok(None) => break,
                         Err(e) => Err(e),
                     };

@@ -107,8 +107,8 @@ private final class MetricsWindow: NSWindow {
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case Selector(("undo:")): board?.canUndo == true
-        case Selector(("redo:")): board?.canRedo == true
+        case #selector(undoChange(_:)): board?.canUndo == true
+        case #selector(redoChange(_:)): board?.canRedo == true
         default: super.validateMenuItem(item)
         }
     }

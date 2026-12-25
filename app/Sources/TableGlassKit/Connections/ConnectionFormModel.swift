@@ -184,7 +184,7 @@ public final class ConnectionFormModel: Identifiable {
         allowTypedCommands()
         message = .testing
         do {
-            let info = try await tester.test(draft, password: password, sshPassword: sshPassword)
+            let info = try await tester.test(draft, password: draft.driver == .sqlite ? sqlitePassphrase : password, sshPassword: sshPassword)
             message = .success(info.isEmpty ? "Connection is OK" : "Connection is OK · \(info)")
         } catch {
             message = .failure(error.localizedDescription)

@@ -150,7 +150,7 @@ public final class ThemeSettingsModel {
         panel.message = "Choose theme files, or folders with theme files in them."
         guard let urls = pick(panel) else { return }
         let added = themes.importThemes(urls)
-        if let first = added.first {
+        if !added.isEmpty {
             note = "\(Self.count(added.count)) imported."
         }
     }
