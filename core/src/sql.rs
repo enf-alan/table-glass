@@ -1,7 +1,8 @@
 //! The SQL engines behind one interface, and the object the app holds.
 
+use std::future::Future;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
@@ -47,6 +48,9 @@ pub(crate) trait SqlDriver: Send + Sync {
 
     /// Stops the statement that is running now, if there is one.
     async fn cancel(&self) -> Result<()>;
+    /// Asks the server for a sign of life. It must not wait for a statement that is running, and
+    /// it must work inside a transaction that failed.
+    async fn ping(&self) -> Result<()>;
     async fn close(&self);
 }
 
@@ -92,6 +96,13 @@ pub async fn connect_sql(config: ConnectionConfig) -> Result<Arc<SqlConnection>>
         driver,
         _tunnel: tunnel,
     }))
+}
+
+/// A dead network does not say that it is dead: an answer that does not come is a lost connection.
+pub(crate) async fn answered_in_time(ping: impl Future<Output = Result<()>>) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(10), ping)
+        .await
+        .unwrap_or_else(|_| Err(CoreError::database("The server does not answer.")))
 }
 
 fn millis(started: Instant) -> f64 {
@@ -174,6 +185,66 @@ impl SqlConnection {
     /// How many rows of a table pass the filters.
     pub async fn count_rows(&self, table: TableRef, filters: Vec<Filter>) -> Result<u64> {
         self.driver.count(&table, &filters).await
+    }
+
+    /// Keeps the connection awake, and tells whether it is still there. A connection that is busy
+    /// counts as there. A server that does not answer within ten seconds counts as gone.
+    pub async fn ping(&self) -> Result<()> {
+        answered_in_time(self.driver.ping()).await
+    }
+
+    /// How many rows the server believes a table has, from its statistics: quick, and not exact.
+    /// `None` when it has no idea (SQLite, a view, a table that was never analyzed).
+    pub async fn estimate_rows(&self, table: TableRef) -> Result<Option<u64>> {
+        let dialect = self.driver.dialect();
+        let text = |value: &str| {
+            sqlgen::literal(
+                dialect,
+                &Value::Text {
+                    value: value.into(),
+                },
+            )
+        };
+        let sql = match dialect {
+            Dialect::Sqlite => return Ok(None),
+            Dialect::Postgres => format!(
+                "SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid = to_regclass({}) AND relkind IN ('r', 'p', 'm') AND reltuples >= 0",
+                text(&sqlgen::quote_table(dialect, &table))
+            ),
+            Dialect::Mysql => format!(
+                "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} AND TABLE_ROWS IS NOT NULL",
+                table
+                    .schema
+                    .as_deref()
+                    .map(text)
+                    .unwrap_or_else(|| "DATABASE()".into()),
+                text(&table.name)
+            ),
+        };
+        let rows = self.first_rows(&sql).await?;
+        Ok(match rows.first().and_then(|r| r.first()) {
+            Some(Value::Int { value }) => u64::try_from(*value).ok(),
+            Some(Value::UInt { value }) => Some(*value),
+            _ => None,
+        })
+    }
+
+    /// The cipher of the TLS connection; empty when it is not encrypted.
+    pub async fn tls_cipher(&self) -> Result<String> {
+        let (sql, column) = match self.driver.dialect() {
+            Dialect::Sqlite => return Ok(String::new()),
+            Dialect::Postgres => (
+                "SELECT cipher FROM pg_catalog.pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl",
+                0,
+            ),
+            Dialect::Mysql => ("SHOW SESSION STATUS LIKE 'Ssl_cipher'", 1),
+        };
+        let rows = self.first_rows(sql).await?;
+        Ok(match rows.first().and_then(|r| r.get(column)) {
+            Some(Value::Text { value }) => value.clone(),
+            Some(Value::Bytes { value }) => String::from_utf8_lossy(value).into_owned(),
+            _ => String::new(),
+        })
     }
 
     /// The queries a page of a table comes from, with the values written in:
@@ -291,6 +362,11 @@ impl SqlConnection {
                 "Sequences and types are shown for PostgreSQL only.",
             ));
         }
+        self.first_rows(sql).await
+    }
+
+    /// The rows of the first answer to a question of our own.
+    async fn first_rows(&self, sql: &str) -> Result<Vec<Vec<Value>>> {
         let run = self.driver.run(sql, None).await;
         if let Some(failure) = run.failure {
             return Err(CoreError::database(failure.message));

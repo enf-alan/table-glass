@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 876 built, 89 partly, 215 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 913 built, 75 partly, 192 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -104,6 +104,10 @@ Compared so far:
   outside the app, the age of the history, original values, recent files. Changes committed in a grid are now in the
   history as well. "Import..." copies a SQL file into the list (Queries) or adds the entries of a history file or the
   statements of a SQL file (History); what it does in TablePlus is not known. The history is kept for ever at first.
+- 2026-12-24, workspace gaps and time-outs: questions before changes are lost, lost connections, the query time-out, the
+  estimated row count, the console filter and colours, CSV defaults. Not known from TablePlus, so chosen here: the estimate
+  starts at 1,000,000 rows, the progress styles are Line, Spinner and None, and the console segments are All, Queries and
+  Background.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -215,7 +219,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | MENU-53 | Show or hide the left sidebar | Menu "View > Toggle sidebars > Toggle Left Sidebar" ⌘0 | all | open, built |
-| MENU-54 | Show or hide the right sidebar (row detail) | Menu "View > Toggle sidebars > Toggle Right Sidebar" Space | all | open, partly: The menu item toggles the row detail, but no code gives it the Space key (the grid's keyDown has no Space case) |
+| MENU-54 | Show or hide the right sidebar (row detail) | Menu "View > Toggle sidebars > Toggle Right Sidebar" Space | all | open, built |
 | MENU-55 | Show or hide the bottom sidebar (console log) | Menu "View > Toggle sidebars > Toggle Bottom Sidebar" ⌃⌘C | all | open, built |
 | MENU-56 | Show or hide the result pane of the SQL editor | Menu "View > Toggle sidebars > Toggle Query Results Pane" `` ⌃` `` | all | open, built |
 | MENU-57 | Enter or leave full screen | Menu "View > Enter Full Screen" ⌃⌘F | all | open, built |
@@ -266,7 +270,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | MENU-84 | Open the "Open Anything" quick switcher | Menu "Navigate > Open Anything" ⌘P | all | open, built |
-| MENU-85 | Open the jump bar of the data grid | Menu "Navigate > Jump..." ⌘L (a second hidden item gives ⌃G) | SQL; Redis ?; Mongo ? | open, partly: Jump with Cmd-L opens the jump bar; the second hidden key Ctrl-G is missing |
+| MENU-85 | Open the jump bar of the data grid | Menu "Navigate > Jump..." ⌘L (a second hidden item gives ⌃G) | SQL; Redis ?; Mongo ? | open, built |
 | MENU-86 | Open a new tab | Menu "Navigate > New Tab" ⌘T | all | open, built |
 | MENU-87 | Close the current tab | Menu "Navigate > Close Tab" ⌘W | all | open, built |
 | MENU-88 | Switch the current table tab to its data | Menu "Navigate > Show Table Data" ⌃⌘[ | SQL; Redis ?; Mongo ? | open, built |
@@ -533,15 +537,15 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | --- | --- | --- | --- | --- |
 | WORK-16 | Show the tag, the server version, the connection name and the database in the middle of the toolbar, in the status colour of the connection | Toolbar status area ("LOCAL \| PostgreSQL 18.7 : name : database") | all | open, built |
 | WORK-17 | Show the tag of the connection in the status area | Toolbar status area | all | open, built |
-| WORK-18 | Show activity while a query runs, as a moving progress bar in the status area | Toolbar status area | all | open, not built: The status area shows no progress bar while a query runs |
+| WORK-18 | Show activity while a query runs, as a moving progress bar in the status area | Toolbar status area | all | open, built |
 | WORK-19 | Show a different look for the states normal, error, disconnected and reconnecting | Toolbar status area | all | open, built |
 | WORK-20 | Network stats in the status area (content ?) | Toolbar status area, part with tooltip "Network stats" | all | open, not built: The status area has no network stats part |
 | WORK-21 | Open the connection info popover | Click the status area | all | open, built |
-| WORK-22 | Reconnect by clicking the status area while disconnected | Click the status area when the connection is lost | all | open, not built: A click on the status area always opens the info popover and never reconnects |
-| WORK-23 | Connection info: host, server version, database, user, driver and TLS cipher | Connection info popover: "Host", "Server", "DB", "User", "Driver", "Cipher" | all | open, partly: The Cipher line is always empty and DB shows the saved database not the one switched to |
-| WORK-24 | Connection info: change the status colour (five presets or the colour picker) | Connection info popover, colour buttons | all | open, partly: Only the five preset colours and no colour picker |
+| WORK-22 | Reconnect by clicking the status area while disconnected | Click the status area when the connection is lost | all | open, built |
+| WORK-23 | Connection info: host, server version, database, user, driver and TLS cipher | Connection info popover: "Host", "Server", "DB", "User", "Driver", "Cipher" | all | open, built |
+| WORK-24 | Connection info: change the status colour (five presets or the colour picker) | Connection info popover, colour buttons | all | open, built |
 | WORK-25 | Connection info: choose the theme used for this connection (choices and storage ?) | Connection info popover, popup "Theme" | all | open, built |
-| WORK-26 | Connection info: choose the progress bar style (full list ?) | Connection info popover, popup "Progress Bar style": "Progress Line", "Energy Squares" | all | open, not built: There is no progress bar style popup |
+| WORK-26 | Connection info: choose the progress bar style (full list ?) | Connection info popover, popup "Progress Bar style": "Progress Line", "Energy Squares" | all | open, built |
 | WORK-27 | Connection info: edit the connection, reconnect, disconnect | Connection info popover: "Edit", "Reconnect", "Disconnect" | all | open, built |
 
 ### Database strip
@@ -558,10 +562,10 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | WORK-32 | Open a new tab; it holds a SQL editor or is empty, depending on a setting | ⌘T; menu "Navigate > New Tab"; tab bar context menu "New Tab" | all | open, built |
-| WORK-33 | Close the current tab | ⌘W; menu "Navigate > Close Tab"; close button on the tab; middle-click the tab | all | open, partly: Middle-click on a tab does not close it |
+| WORK-33 | Close the current tab | ⌘W; menu "Navigate > Close Tab"; close button on the tab; middle-click the tab | all | open, built |
 | WORK-34 | Close all tabs except this one | Right-click a tab > "Close other Tabs" | all | open, built |
 | WORK-35 | Close the tabs to the right of this one | Right-click a tab > "Close Tabs to the Right" | all | open, built |
-| WORK-36 | Close all tabs ? | Right-click a tab > "Close all Tabs" ? | all | open, not built: The model has closeAllTabs but no menu entry calls it |
+| WORK-36 | Close all tabs ? | Right-click a tab > "Close all Tabs" ? | all | open, built |
 | WORK-37 | Give a tab a custom name | Right-click a tab > "Rename Tab"; small prompt for the name | all | open, built |
 | WORK-38 | Reorder tabs by dragging ? | ? | all | open, built |
 | WORK-39 | Go to the next or previous tab | ⌘] and ⌘[ | all | open, built |
@@ -570,7 +574,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-42 | When the current tab has pending changes or is a SQL editor, leave it alone: use an empty tab or an unchanged table, view or function tab, and make a new tab only when there is none | Open an item from the left sidebar | all | open, partly: With a pending or editor tab in front it uses an empty tab or a new tab and never an unchanged table or view tab |
 | WORK-43 | Open an item and keep its tab | Double-click the item | all | open, not built: A double-click on an item does nothing more than a click and there are no kept tabs |
 | WORK-44 | Always open an item in a new tab | Right-click the item > "Open in new tab" | all | open, built |
-| WORK-45 | Ask before closing a tab or window that has pending changes, with a hint that ⌘S commits | Close a tab with uncommitted changes | all | open, partly: Only closing one tab asks and closing the window or Close other Tabs or Close Tabs to the Right does not |
+| WORK-45 | Ask before closing a tab or window that has pending changes, with a hint that ⌘S commits | Close a tab with uncommitted changes | all | open, built |
 | WORK-46 | Split the content area into two panes side by side | ⇧⌘D; menu "Navigate > Split Pane Right" | all | open, not built: Nothing answers splitPaneRight |
 | WORK-47 | Move focus between panes | ⌥⌘] and ⌥⌘[ | all | open, not built: Nothing answers selectNextPane and selectPreviousPane |
 | WORK-48 | Close a split pane again ? | ? | all | open, not built: There are no split panes |
@@ -590,7 +594,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-57 | Rename a database that is not the open one | Right-click > "Rename..."; prompt for the new name | PG, MySQL; Redis ?; Mongo ? | open, not built: There is no Rename for a database |
 | WORK-58 | Drop a database that is not the open one, after the user types its name to confirm | Right-click > "Drop..." | PG, MySQL; Redis ?; Mongo ? | open, built |
 | WORK-59 | Close the switcher without a change | Button "Cancel" | all | open, built |
-| WORK-60 | Show a hint in the empty item list when no database is chosen yet | Left sidebar text that points to ⌘K | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, not built: The empty item list has no hint that points to Command K |
+| WORK-60 | Show a hint in the empty item list when no database is chosen yet | Left sidebar text that points to ⌘K | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
 
 ### Connection picker
 
@@ -623,27 +627,27 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-78 | Show every statement the app sent to the server, also the ones it sends in the background, with the time of each | Bottom pane; toolbar "Panels" first part; ⌃⌘C; menu "View > Toggle sidebars > Toggle Bottom Sidebar" | all | open, partly: Only editor statements and a few notes are logged and not the statements the grid and the app send in the background |
+| WORK-78 | Show every statement the app sent to the server, also the ones it sends in the background, with the time of each | Bottom pane; toolbar "Panels" first part; ⌃⌘C; menu "View > Toggle sidebars > Toggle Bottom Sidebar" | all | open, partly: Editor statements, table pages, counts and commits are logged; the reads of names, columns and indexes are not |
 | WORK-79 | Show a hint while the log is empty | Console log pane | all | open, built |
-| WORK-80 | Keep only the last 1,000 entries | Console log pane | all | open, partly: The log keeps the last 5000 entries not 1000 |
-| WORK-81 | Show a short note instead of the full text of a very large statement | Console log pane | all | open, partly: A long statement is cut at 400 characters without a note that says so |
+| WORK-80 | Keep only the last 1,000 entries | Console log pane | all | open, built |
+| WORK-81 | Show a short note instead of the full text of a very large statement | Console log pane | all | open, built |
 | WORK-82 | Empty the log | Console log pane, clear button (tooltip "Clear the console") | all | open, built |
-| WORK-83 | Colour the statements by syntax, on or off | Console log pane, checkbox "Enable syntax highlighting" | all | open, not built: The console has no syntax colours and no checkbox for them |
-| WORK-84 | Filter the log with the header segments (what they filter ?) | Console log pane, segmented control | all | open, not built: The console header has no filter segments |
+| WORK-83 | Colour the statements by syntax, on or off | Console log pane, checkbox "Enable syntax highlighting" | all | open, built |
+| WORK-84 | Filter the log with the header segments (what they filter ?) | Console log pane, segmented control | all | open, built |
 
 ### Reload, reconnect and disconnect
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-85 | Reload the item list and the open tab | ⌘R; toolbar "Reload"; menu "Connection > Reload Workspace" | all | open, partly: Reload Workspace reads only the item list again and not the open tab |
-| WORK-86 | When there are pending changes, ask before reloading and offer to reload and discard them | ⌘R with uncommitted changes | all | open, not built: Reload does not ask about pending changes |
+| WORK-85 | Reload the item list and the open tab | ⌘R; toolbar "Reload"; menu "Connection > Reload Workspace" | all | open, built |
+| WORK-86 | When there are pending changes, ask before reloading and offer to reload and discard them | ⌘R with uncommitted changes | all | open, built |
 | WORK-87 | Reload only the current tab | ⌥⌘R; menu "Connection > Reload Current Tab"; grid context menu "Refresh" | all | open, built |
 | WORK-88 | Reconnect | ⇧⌘R; menu "Connection > Reconnect"; connection info popover "Reconnect" | all | open, built |
-| WORK-89 | Tell the user when the connection is lost and how to reconnect | Message in the workspace that names ⇧⌘R | all | open, partly: The text that names Shift Command R shows after a disconnect or failed connect but a link lost under way is not noticed |
-| WORK-90 | Offer to reconnect this workspace or all workspaces (where ?) | ? | all | open, not built: There is no offer to reconnect this or all workspaces |
+| WORK-89 | Tell the user when the connection is lost and how to reconnect | Message in the workspace that names ⇧⌘R | all | open, built |
+| WORK-90 | Offer to reconnect this workspace or all workspaces (where ?) | ? | all | open, built |
 | WORK-91 | Disconnect and close the workspace | ⌥⌘.; menu "Connection > Disconnect"; connection info popover "Disconnect" | all | open, partly: Disconnect closes the link but leaves the window open |
-| WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open, not built: There is no time-out setting and no prompt during a long query |
-| WORK-93 | Keep an idle connection open by pinging the server every 30 seconds (setting) | Automatic; see PREF | all | open, not built: Only the SSH tunnel has a keepalive and there is no 30 second ping of the server or a setting for it |
+| WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open, partly: The question comes for statements of the SQL editor and not for a slow table page |
+| WORK-93 | Keep an idle connection open by pinging the server every 30 seconds (setting) | Automatic; see PREF | all | open, built |
 | WORK-94 | Choose the text encoding used to show data (the lists: see MENU-74) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, not built: The View Using Encoding menu lists the encodings dimmed with no action |
 
 ### Notifications and other windows
@@ -786,8 +790,8 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-05 | Change the page size and the starting row | Bottom bar page settings button > popover "Limit", "Offset", "Go" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-06 | Reject a limit or offset that is not a valid number, with a message | Page settings popover | SQL; Redis ?; Mongo ? | open, built |
 | GRID-07 | Show the row count in the bottom bar; show a waiting text while counting | Bottom bar, count text | SQL; Redis ?; Mongo ? | open, built |
-| GRID-08 | For big tables show an estimated count first | Bottom bar count text (threshold in PREF) | SQL; Redis ?; Mongo ? | open, not built: The count is always an exact COUNT; no estimate is read first and there is no threshold setting |
-| GRID-09 | Get the exact count on request, with or without the current filter | Click the count text > popover button "Count", checkbox "Include current filter conditions" | SQL; Redis ?; Mongo ? | open, not built: The count text is plain text; there is no popover with Count and the filter checkbox |
+| GRID-08 | For big tables show an estimated count first | Bottom bar count text (threshold in PREF) | SQL; Redis ?; Mongo ? | open, built |
+| GRID-09 | Get the exact count on request, with or without the current filter | Click the count text > popover button "Count", checkbox "Include current filter conditions" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-10 | Show line numbers at the left of the rows (setting) | Settings > Table > "Show line numbers in table view" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-11 | Shade every second row (setting) | Settings > Table > "Alternating row background colors" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-12 | Hide the scroll bars until scrolling (setting) | Settings > Table > "Auto hide table scrollers" | SQL; Redis ?; Mongo ? | open, built |
@@ -1188,7 +1192,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | --- | --- | --- | --- | --- |
 | SQL-43 | Suggest names while typing: databases, schemas, tables, views, columns, functions, procedures, keywords | Type in the editor | SQL; Mongo; Redis ? | open, partly: Tables views columns functions and keywords are suggested for SQL; databases and schemas are not and nothing is suggested on MongoDB or Redis |
 | SQL-44 | Suggest the columns of the tables named in the statement, also through table aliases | Type after a table or alias name and a dot | SQL | open, built |
-| SQL-45 | Suggest saved queries by their keywords | Type a keyword set in the saved query window | SQL; Mongo; Redis ? | open, not built: Saved queries have no keywords and are not suggested |
+| SQL-45 | Suggest saved queries by their keywords | Type a keyword set in the saved query window | SQL; Mongo; Redis ? | open, built |
 | SQL-46 | Suggest collections and shell methods | Type in the editor | Mongo | open, not built: Suggestions are off when the editor is not SQL so no collections or shell methods are suggested |
 | SQL-47 | Open or close the suggestion list by hand | Esc | SQL; Mongo; Redis ? | open, built |
 | SQL-48 | Move in the suggestion list | ⌃N and ⌃P | SQL; Mongo; Redis ? | open, built |
@@ -1280,7 +1284,7 @@ Windows are quoted from the export and import wizard nibs.
 | IMEX-18 | Start the export, or leave the window | Buttons "Export..." and "Cancel" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-19 | Say so when no table is ticked | Message on "Export..." | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-20 | Run the export in the background and show its progress under the toolbar bell | Toolbar bell | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-21 | When the export is done, offer to open its folder; the offer can be turned off | Popup after export with "Open containing folder" and "Don't show this again"; Settings > Table | SQL; Redis ?; Mongo ? | open, partly: The export window offers Open containing folder when done but there is no Don't show this again and no setting to turn the offer off |
+| IMEX-21 | When the export is done, offer to open its folder; the offer can be turned off | Popup after export with "Open containing folder" and "Don't show this again"; Settings > Table | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-22 | Say so when an export stopped before the end | Notice after a failed export | SQL; Redis ?; Mongo ? | open, built |
 
 ### Export one table, a result or a filter
@@ -1425,7 +1429,7 @@ Five levels per connection. The level names are quoted from the toolbar menu.
 | SAFE-03 | Level "Alert Mode 2": the same, but SELECT, EXPLAIN and SHOW go through without asking | Same two places | all | open, built |
 | SAFE-04 | Level "Safe Mode 1": ask for the password before anything is sent (password prompt per driver ?) | Same two places | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
 | SAFE-05 | Level "Safe Mode 2": the same, but SELECT, EXPLAIN and SHOW go through without asking | Same two places | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
-| SAFE-06 | Show the current level on the toolbar button | Toolbar "Safe Mode" button | all | open, partly: The toolbar button always reads Safe Mode and the level shows only as the check mark in its menu |
+| SAFE-06 | Show the current level on the toolbar button | Toolbar "Safe Mode" button | all | open, built |
 | SAFE-07 | Change the level of the open connection | Toolbar "Safe Mode" menu | all | open, built |
 | SAFE-08 | Ask for the password before the level is lowered from a safe mode | Toolbar "Safe Mode" menu while a safe mode is on | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
 | SAFE-09 | Alert window: title that alert mode is on, the statements in a read-only viewer, send or cancel | Window with "Send" and "Cancel" | all | open, built |
@@ -1436,7 +1440,7 @@ Five levels per connection. The level names are quoted from the toolbar menu.
 | SAFE-14 | Which other actions ask (imports, deleting objects, reloads) ? | ? | all | open, unsure: The row does not say which actions and here imports and item delete or truncate or clone and definitions and database create or drop and Kill ask while a reload does not |
 | SAFE-15 | Default level for new connections | Settings > Security > "Default Safe Mode for new connection" | all | open, built |
 | SAFE-16 | Warn before an UPDATE or DELETE that has no WHERE part, with a text that says what it would change | Sheet before the statement is sent; Settings > Security > "Warn before UPDATE or DELETE without WHERE" | SQL | open, built |
-| SAFE-17 | In Silent Mode, say that the warning comes from that setting | Text in the warning sheet | SQL | open, partly: The warning shows in Silent Mode but its text does not say that it comes from the setting |
+| SAFE-17 | In Silent Mode, say that the warning comes from that setting | Text in the warning sheet | SQL | open, built |
 
 ## Redis screens (REDIS)
 
@@ -1543,7 +1547,7 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 | THEME-04 | Use a theme that was imported from a file or a Git repository | Theme menu > "More themes"; Settings > Fonts & Themes | all | open, not built: No theme import |
 | THEME-05 | Exact content and order of the Theme menu and of the theme list ? | ? | all | open, unsure: The reference content is not known; TableGlass's Theme menu lists five light styles, five dark styles and Theme Settings |
 | THEME-06 | Choose which theme Auto uses for light and which for dark | Settings > Fonts & Themes, right-click a theme > "Make default (for Auto theme)" | all | open, built |
-| THEME-07 | Open the theme settings from the menu bar | Menu "Theme > Theme Settings" | all | open, partly: Theme > Theme Settings opens Preferences, but on the pane shown last, not on Fonts & Themes |
+| THEME-07 | Open the theme settings from the menu bar | Menu "Theme > Theme Settings" | all | open, built |
 | THEME-08 | Give one connection its own theme (choices and storage ?) | Connection info popover, popup "Theme" | all | open, built |
 | THEME-09 | Give each connection a status colour that tints its status area | Connection form; connection info popover | all | open, built |
 
@@ -1620,12 +1624,12 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-06 | What ⌘T opens: a SQL editor tab or an empty tab | General > "Command + T to open": "SQL Query Editor tab", "Empty tab" | all | open, built |
 | PREF-07 | App language: follow the system; a button explains how to change it in the macOS settings (see Extras) | General > "Language", "Change Language..." | all | open, not built: No Language setting or Change Language button |
 | PREF-08 | Send crash reports, on or off (see Extras) | General > "Report crashes" | all | open, not built: No Report crashes setting |
-| PREF-09 | Default CSV delimiter | General > "CSV default" > "Delimiter" | all | open, not built: No default CSV delimiter setting in Preferences |
-| PREF-10 | Default CSV quote character | General > "CSV default" > "Swap" | all | open, not built: No default CSV quote setting in Preferences |
-| PREF-11 | Default CSV line break | General > "CSV default" > "Line break" | all | open, not built: No default CSV line break setting in Preferences |
-| PREF-12 | Default CSV decimal mark | General > "CSV default" > "Decimal" | all | open, not built: No default CSV decimal setting in Preferences |
-| PREF-13 | Query time-out in seconds (300 when not changed) | General > "Query time out" | all | open, not built: No Query time out setting |
-| PREF-14 | Keep connections alive with a ping every 30 seconds, on or off (on when not changed) | General > "Keep connection alive" | all | open, not built: No Keep connection alive setting |
+| PREF-09 | Default CSV delimiter | General > "CSV default" > "Delimiter" | all | open, built |
+| PREF-10 | Default CSV quote character | General > "CSV default" > "Swap" | all | open, built |
+| PREF-11 | Default CSV line break | General > "CSV default" > "Line break" | all | open, built |
+| PREF-12 | Default CSV decimal mark | General > "CSV default" > "Decimal" | all | open, built |
+| PREF-13 | Query time-out in seconds (300 when not changed) | General > "Query time out" | all | open, built |
+| PREF-14 | Keep connections alive with a ping every 30 seconds, on or off (on when not changed) | General > "Keep connection alive" | all | open, built |
 
 ### Table
 
@@ -1633,18 +1637,18 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | --- | --- | --- | --- | --- |
 | PREF-15 | Hide the scroll bars of grids until scrolling | Table > "Auto hide table scrollers" | all | open, built |
 | PREF-16 | Shade every second row | Table > "Alternating row background colors" | all | open, built |
-| PREF-17 | Estimate the row count instead of counting when a table has more rows than a given number (default number ?) | Table > "Estimate count when table has more than" | all | open, not built: No estimate-count setting |
+| PREF-17 | Estimate the row count instead of counting when a table has more rows than a given number (default number ?) | Table > "Estimate count when table has more than" | all | open, built |
 | PREF-18 | Warn that turning an option off can slow down the loading of rows (which option ?) | Message when the option is turned off | all | open, not built: No such warning; the option it belongs to does not exist |
 | PREF-19 | Show PostGIS geometry as readable text | Table > "Automatically convert PostGIS geometry to WKT" | PG | open, not built: No PostGIS to WKT setting |
 | PREF-20 | Show line numbers in table data | Table > "Show line numbers in table view" | all | open, built |
 | PREF-21 | Show line numbers in query results | Table > "Show line numbers in query results" | all | open, built |
-| PREF-22 | Offer to open the folder after an export | Table > "Show open containing folder popup after exporting data" | all | open, not built: No setting; the export windows always offer Open containing folder themselves |
+| PREF-22 | Offer to open the folder after an export | Table > "Show open containing folder popup after exporting data" | all | open, built |
 
 ### Editor
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-23 | Save query files automatically while editing | Editor > "Automatically save queries while editing" | all | open, not built: No auto-save setting for query files |
+| PREF-23 | Save query files automatically while editing | Editor > "Automatically save queries while editing" | all | open, built |
 | PREF-24 | Write keywords in upper case automatically | Editor > "Automatically UPPERCASE keywords" | all | open, built |
 | PREF-25 | Insert closing brackets and quotes automatically | Editor > "Automatically insert closing braces and quotes" | all | open, built |
 | PREF-26 | Key that accepts a suggestion: Enter or Tab, Enter only, Tab only | Editor > "Complete Key" | all | open, built |
@@ -1801,7 +1805,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | --- | --- | --- | --- | --- | --- |
 | KEY-52 | Open Anything | ⌘P | Workspace | menu nib, nib (toolbar tooltip), docs | open, built |
 | KEY-53 | Jump bar | ⌘L | Data grid | menu nib, docs | open, built |
-| KEY-54 | Jump bar (second key) | ⌃G | Data grid | menu nib (hidden alias item) | open, partly: The jump bar opens with Cmd-L only; Ctrl-G is not bound |
+| KEY-54 | Jump bar (second key) | ⌃G | Data grid | menu nib (hidden alias item) | open, built |
 | KEY-55 | New tab | ⌘T | Workspace | menu nib, docs | open, built |
 | KEY-56 | Close tab | ⌘W | Workspace | menu nib, docs | open, built |
 | KEY-57 | Show table data | ⌃⌘[ | Table tab | menu nib, nib (tooltip) | open, built |

@@ -633,6 +633,15 @@ impl KeyValueConnection {
         })
     }
 
+    /// Keeps the connection awake, and tells whether it is still there. A busy one counts as there.
+    pub async fn ping(&self) -> Result<()> {
+        if self.conn.try_lock().is_err() {
+            return Ok(());
+        }
+        crate::sql::answered_in_time(async { self.send(&redis::cmd("PING")).await.map(|_| ()) })
+            .await
+    }
+
     /// Every database of the server with its number of keys.
     pub async fn list_databases(&self) -> Result<Vec<KeyDatabase>> {
         // Hosted services often refuse CONFIG; 16 is the usual number.

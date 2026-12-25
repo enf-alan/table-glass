@@ -55,7 +55,9 @@ public final class DefinitionModel {
     @ObservationIgnored public var onSaved: ((Bool) async -> Void)?
     /// Asked before the statements are sent; `false` keeps them here (the connection's safe mode).
     @ObservationIgnored public var confirm: (([String]) async -> Bool)?
-    @ObservationIgnored private let reader: DefinitionReading
+    @ObservationIgnored private var reader: DefinitionReading
+    /// Goes on over a new connection, with the text as it is.
+    func use(_ reader: DefinitionReading) { self.reader = reader }
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var wasPending = false
 

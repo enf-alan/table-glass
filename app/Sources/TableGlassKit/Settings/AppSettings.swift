@@ -36,11 +36,66 @@ public final class AppSettings {
         didSet { defaults.set(warnsWithoutWhere, forKey: "security.warnWithoutWhere") }
     }
 
+    /// After how many seconds a running query is asked about; 0 never asks.
+    public var queryTimeout: Int {
+        didSet { defaults.set(max(0, queryTimeout), forKey: "general.queryTimeout") }
+    }
+
+    /// A sign of life every 30 seconds, so that an idle connection stays open.
+    public var keepsAlive: Bool {
+        didSet { defaults.set(keepsAlive, forKey: "general.keepsAlive") }
+    }
+
+    /// Tables with more rows than this show the server's guess instead of a count; 0 always counts.
+    public var estimatesRowsOver: Int {
+        didSet { defaults.set(max(0, estimatesRowsOver), forKey: "table.estimatesRowsOver") }
+    }
+
+    /// What a CSV export starts with.
+    public var csvDelimiter: ExportOptions.Delimiter {
+        didSet { defaults.set(csvDelimiter.rawValue, forKey: "csv.delimiter") }
+    }
+
+    public var csvQuote: ExportOptions.Quote {
+        didSet { defaults.set(csvQuote.rawValue, forKey: "csv.quote") }
+    }
+
+    public var csvLineBreak: ExportOptions.LineBreak {
+        didSet { defaults.set(csvLineBreak.rawValue, forKey: "csv.lineBreak") }
+    }
+
+    public var csvDecimal: ExportOptions.Decimal {
+        didSet { defaults.set(csvDecimal.rawValue, forKey: "csv.decimal") }
+    }
+
+    /// "Open containing folder" after an export.
+    public var offersFolder: Bool {
+        didSet { defaults.set(offersFolder, forKey: "export.offersFolder") }
+    }
+
+    public var consoleColors: Bool {
+        didSet { defaults.set(consoleColors, forKey: "console.colors") }
+    }
+
+    public var progressStyle: ProgressStyle {
+        didSet { defaults.set(progressStyle.rawValue, forKey: "status.progressStyle") }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
         defaultSafeMode = defaults.string(forKey: "security.defaultSafeMode").flatMap(SafeMode.init(rawValue:)) ?? .silent
         warnsWithoutWhere = defaults.object(forKey: "security.warnWithoutWhere") as? Bool ?? true
+        queryTimeout = defaults.object(forKey: "general.queryTimeout") as? Int ?? 300
+        keepsAlive = defaults.object(forKey: "general.keepsAlive") as? Bool ?? true
+        estimatesRowsOver = defaults.object(forKey: "table.estimatesRowsOver") as? Int ?? 1_000_000
+        csvDelimiter = defaults.string(forKey: "csv.delimiter").flatMap(ExportOptions.Delimiter.init(rawValue:)) ?? .comma
+        csvQuote = defaults.string(forKey: "csv.quote").flatMap(ExportOptions.Quote.init(rawValue:)) ?? .double
+        csvLineBreak = defaults.string(forKey: "csv.lineBreak").flatMap(ExportOptions.LineBreak.init(rawValue:)) ?? .lf
+        csvDecimal = defaults.string(forKey: "csv.decimal").flatMap(ExportOptions.Decimal.init(rawValue:)) ?? .point
+        offersFolder = defaults.object(forKey: "export.offersFolder") as? Bool ?? true
+        consoleColors = defaults.object(forKey: "console.colors") as? Bool ?? true
+        progressStyle = defaults.string(forKey: "status.progressStyle").flatMap(ProgressStyle.init(rawValue:)) ?? .line
     }
 
     /// Everything as the app starts with it.
@@ -48,5 +103,12 @@ public final class AppSettings {
         newTabOpens = .query
         defaultSafeMode = .silent
         warnsWithoutWhere = true
+        queryTimeout = 300
+        keepsAlive = true
+        estimatesRowsOver = 1_000_000
+        (csvDelimiter, csvQuote, csvLineBreak, csvDecimal) = (.comma, .double, .lf, .point)
+        offersFolder = true
+        consoleColors = true
+        progressStyle = .line
     }
 }

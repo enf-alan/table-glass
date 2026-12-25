@@ -54,6 +54,18 @@ public struct ExportOptions: Equatable, Sendable {
 
     public init() {}
 
+    /// What an export window starts with: the CSV settings of the preferences.
+    @MainActor public static var standard: ExportOptions {
+        var options = ExportOptions()
+        let settings = AppSettings.shared
+        // A delimiter of one's own is typed in the window; there is none to start with.
+        options.delimiter = settings.csvDelimiter
+        options.quote = settings.csvQuote
+        options.lineBreak = settings.csvLineBreak
+        options.decimal = settings.csvDecimal
+        return options
+    }
+
     /// The character between fields.
     public var separator: String {
         switch delimiter {

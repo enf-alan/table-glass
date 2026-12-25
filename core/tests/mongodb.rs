@@ -75,6 +75,7 @@ async fn test_connection_names_the_server() {
     assert_eq!(parsed.auth_database.as_deref(), Some("admin"));
     let conn = connect_document(parsed).await.unwrap();
     assert_eq!(conn.server_version().await.unwrap(), line);
+    conn.ping().await.unwrap();
     assert_eq!(
         conn.count(database(), "customers".into(), None)
             .await

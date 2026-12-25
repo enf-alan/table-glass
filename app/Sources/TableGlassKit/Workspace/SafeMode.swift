@@ -159,6 +159,17 @@ public struct SafePrompt: Equatable, Sendable {
     public var language = QueryLanguage.sql
 }
 
+extension SafeMode {
+    /// The shield in the toolbar.
+    var symbol: String {
+        switch self {
+        case .silent: "shield"
+        case .safe1, .safe2: "lock.shield"
+        default: "exclamationmark.shield"
+        }
+    }
+}
+
 extension WorkspaceModel {
     /// The password of the connection as it is stored; `nil` or empty when there is none.
     private var storedPassword: String? {
@@ -315,6 +326,8 @@ struct SafePromptView: View {
         switch prompt.purpose {
         case .send where prompt.onlyWarns:
             return SafeWords.question(prompt, connection: model.connection.title)
+                + (model.connection.safeMode == .silent
+                    ? "\n\nThis connection is in Silent Mode. The question comes from \"\(SettingItem.warnsWithoutWhere.label)\" in Preferences > Security." : "")
         case .send:
             let count = prompt.statements.count
             let what = count == 1 ? "This statement is" : "These \(count) statements are"

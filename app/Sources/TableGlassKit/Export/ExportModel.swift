@@ -27,7 +27,7 @@ public final class RowExportModel: Identifiable {
     /// The filter's conditions, shown in the window of a filter export.
     public let conditions: [String]
     public var fields: [Field]
-    public var options = ExportOptions()
+    public var options = ExportOptions.standard
     public private(set) var problem: String?
     public private(set) var isRunning = false
     public private(set) var written = 0

@@ -182,7 +182,10 @@ struct TableContentView: View {
                 .foregroundStyle(style.secondary)
                 .monospacedDigit()
                 .modifier(CountRoom())
-                .help(count)
+                .contentShape(Rectangle())
+                .onTapGesture { if !model.isQueryResult, !model.isFirstLoad { model.openCount() } }
+                .help(model.isQueryResult ? count : count + ". Click to count the rows.")
+                .popover(isPresented: $model.showsCount) { RowCountPopover(model: model) }
                 .uiID("grid.count", text: count)
             Spacer(minLength: 0)
             if !model.hiddenColumns.isEmpty {
@@ -364,6 +367,37 @@ extension EnvironmentValues {
 }
 
 /// The row count keeps its width until nothing else can give way.
+/// Under the row count: the exact number on request, with or without the filter.
+struct RowCountPopover: View {
+    @Bindable var model: TableGridModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.totalIsEstimate ? "This number is the server's estimate." : "Count the rows of \(model.table)")
+                .font(.callout)
+                .uiID("count.title", text: model.totalIsEstimate ? "estimate" : "exact")
+            Toggle("With the current filter", isOn: $model.countsWithFilter)
+                .toggleStyle(.checkbox)
+                .disabled(model.appliedFilters.isEmpty)
+                .uiID("count.filter", text: model.countsWithFilter ? "on" : "off")
+            HStack(spacing: 10) {
+                Button("Count") { Task { await model.countExactly() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.isCounting)
+                    .uiID("count.go")
+                if model.isCounting {
+                    ProgressView().controlSize(.small)
+                } else if let result = model.countResult {
+                    Text(result).monospacedDigit().textSelection(.enabled)
+                        .uiID("count.result", text: result)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 260, alignment: .leading)
+    }
+}
+
 private struct CountRoom: ViewModifier {
     @Environment(\.isTight) private var isTight
 

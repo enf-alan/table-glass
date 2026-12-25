@@ -13,7 +13,7 @@ public final class TablesExportModel {
     }
 
     public var items: [Item]
-    public var options = ExportOptions()
+    public var options = ExportOptions.standard
     public private(set) var problem: String?
     public private(set) var isRunning = false
     /// The table being written, and how far the run is.

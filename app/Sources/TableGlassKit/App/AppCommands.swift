@@ -78,6 +78,7 @@ import AppKit
     func jump(_ sender: Any?)
     func newTab(_ sender: Any?)
     func closeTab(_ sender: Any?)
+    func closeAllTabs(_ sender: Any?)
     func showTableData(_ sender: Any?)
     func showTableStructure(_ sender: Any?)
     func selectNextPane(_ sender: Any?)

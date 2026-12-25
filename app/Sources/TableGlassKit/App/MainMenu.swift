@@ -241,6 +241,7 @@ enum MainMenu {
         menu.addItem(.separator())
         add(menu, "New Tab", #selector(AppCommands.newTab(_:)), "t")
         add(menu, "Close Tab", #selector(AppCommands.closeTab(_:)), "w")
+        add(menu, "Close All Tabs", #selector(AppCommands.closeAllTabs(_:)))
         menu.addItem(.separator())
         add(menu, "Show Table Data", #selector(AppCommands.showTableData(_:)), "[", [.command, .control])
         add(menu, "Show Table Structure", #selector(AppCommands.showTableStructure(_:)), "]", [.command, .control])

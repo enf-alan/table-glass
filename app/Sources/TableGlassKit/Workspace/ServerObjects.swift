@@ -102,8 +102,10 @@ public final class ServerObjectModel {
     /// The lines of the list that are picked.
     public var picked: Set<UUID> = []
 
-    @ObservationIgnored let backend: ObjectEditing
-    @ObservationIgnored let reader: DefinitionReading?
+    @ObservationIgnored private(set) var backend: ObjectEditing
+    @ObservationIgnored private(set) var reader: DefinitionReading?
+    /// Goes on over a new connection, with the fields as they are.
+    func use(_ backend: ObjectEditing, _ reader: DefinitionReading?) { (self.backend, self.reader) = (backend, reader) }
     @ObservationIgnored public var confirm: (([String]) async -> Bool)?
     @ObservationIgnored public var onPendingChanged: ((Bool) -> Void)?
     /// Told the name after a save.

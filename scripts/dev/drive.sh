@@ -93,10 +93,13 @@ PY
 
 list() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@"; }
 
+# Ends the copy of the app that this script started, and no other one (the user may have the app open).
+stop_own() { pkill -f -- "-debug\.driver $DIR( |\$)" 2>/dev/null || true; }
+
 case "$OP" in
     start)
         [ -d "$APP" ] || { echo "error: $APP not found; run scripts/build.sh debug first" >&2; exit 1; }
-        pkill -x TableGlass 2>/dev/null || true
+        stop_own
         rm -rf "$DIR"; mkdir -p "$DIR"
         open -g -n "$APP" --args -ApplePersistenceIgnoreState YES -debug.driver "$DIR" "$@"
         for _ in $(seq 1 100); do [ -f "$DIR/ready" ] && break; sleep 0.1; done
@@ -105,7 +108,7 @@ case "$OP" in
         echo "started"
         ;;
     stop)
-        pkill -x TableGlass 2>/dev/null || true
+        stop_own
         rm -rf "$DIR"
         echo "stopped"
         ;;

@@ -848,6 +848,65 @@ pub async fn check_cancel(f: &Flavor) {
     assert_eq!(number(&scalar(&conn, "SELECT 1").await), 1.0);
 }
 
+/// A ping does not wait for a running statement, works between and after statements, and tells
+/// when the server has hung up. `kill` ends the connection it is given the number of.
+#[allow(dead_code)]
+pub async fn check_ping(f: &Flavor, own_number: &str, kill: impl Fn(String) -> String) {
+    let conn = f.connect().await;
+    conn.ping().await.unwrap();
+    let runner = Arc::clone(&conn);
+    let slow_sql = f.slow_sql.to_string();
+    let slow = tokio::spawn(async move { runner.run_query(slow_sql, None).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    conn.ping().await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the ping waited for the statement"
+    );
+    conn.cancel().await.unwrap();
+    let _ = slow.await.unwrap();
+    // A failed statement inside a transaction does not count as a lost connection.
+    conn.run_query("BEGIN; SELECT * FROM tg_no_such_table".into(), None)
+        .await;
+    conn.ping().await.unwrap();
+    conn.run_query("ROLLBACK".into(), None).await;
+
+    let number = number(&scalar(&conn, own_number).await) as u64;
+    let other = f.connect().await;
+    let run = other.run_query(kill(number.to_string()), None).await;
+    assert!(run.failure.is_none(), "{:?}", run.failure);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(conn.ping().await.is_err());
+    other.ping().await.unwrap();
+}
+
+/// The server's own guess is near the truth for a table it has analyzed, and there is none for
+/// a view or a table that does not exist.
+#[allow(dead_code)]
+pub async fn check_estimate(f: &Flavor, analyze: &str) {
+    let conn = f.connect().await;
+    let run = conn.run_query(analyze.to_string(), None).await;
+    assert!(run.failure.is_none(), "{:?}", run.failure);
+    let guess = conn
+        .estimate_rows(f.table("big_table"))
+        .await
+        .unwrap()
+        .unwrap();
+    // The servers guess from a random sample (MySQL gave 1,351,646 for 1,000,000 rows), so only
+    // the size of the number is checked.
+    assert!((300_000..3_000_000).contains(&guess), "{guess}");
+    assert!(
+        conn.estimate_rows(f.table("Weird Table"))
+            .await
+            .unwrap()
+            .is_none_or(|n| n < 1000)
+    );
+    for none in ["active_customers", "tg_no_such'table"] {
+        assert_eq!(conn.estimate_rows(f.table(none)).await.unwrap(), None);
+    }
+}
+
 /// Stop works on this PostgreSQL connection, and one that comes when the query has just ended
 /// does not stop the next one.
 #[allow(dead_code)]

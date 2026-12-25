@@ -80,6 +80,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         model.library?.reloadSaved()
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let names = model.unsavedNames
+        guard !names.isEmpty else { return true }
+        model.carefully("Close this window and lose the changes?", button: "Close and Discard", losing: names) { [weak self] in self?.window?.close() }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
         let model = model
@@ -141,6 +148,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         static let user = NSToolbarItem.Identifier("user")
     }
 
+    /// The shield says which level is on: its picture and its tooltip.
+    private weak var safeModeItem: NSMenuToolbarItem?
+
+    private func followSafeMode() {
+        withObservationTracking {
+            let mode = model.connection.safeMode
+            safeModeItem?.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: "Safe Mode: \(mode.label)")
+            safeModeItem?.toolTip = "Safe mode of this connection: \(mode.label)"
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followSafeMode() }
+        }
+    }
+
     private var statusWidthConstraint: NSLayoutConstraint?
     private var statusResizeObserver: NSObjectProtocol?
     /// What is left of the toolbar beside the other items, between 240 and 720 points.
@@ -180,8 +200,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             item.label = "Safe Mode"
             item.paletteLabel = "Safe Mode"
             item.toolTip = "Safe mode of this connection"
-            item.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: "Safe Mode")
             item.showsIndicator = true
+            safeModeItem = item
+            followSafeMode()
             let menu = NSMenu()
             for mode in SafeMode.allCases {
                 let entry = menu.addItem(withTitle: mode.label, action: #selector(AppCommands.chooseSafeMode(_:)), keyEquivalent: "")
@@ -197,7 +218,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 model: model, appearance: appearanceStore,
                 // Asked each time: the owner sets `tagColor` after this item is made.
                 tagColor: { [weak self] name in self?.tagColor(name) },
-                showInfo: { [weak self] in self?.showConnectionInfo(nil) }
+                showInfo: { [weak self] in self?.showConnectionInfo(nil) },
+                reconnect: { [weak self] in self?.reconnect(nil) }
             ))
             // As wide as the window leaves room for, so the whole text shows where it can.
             host.translatesAutoresizingMaskIntoConstraints = false
@@ -371,6 +393,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
             return model.currentGrid != nil || model.currentDefinition != nil || model.currentObject != nil
+        case #selector(AppCommands.closeAllTabs(_:)):
+            return !model.tabs.isEmpty
         case #selector(AppCommands.reloadWorkspace(_:)):
             return model.link == .connected
         case #selector(AppCommands.reconnect(_:)):
@@ -447,6 +471,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Open a Connection...", "⇧⌘K", #selector(AppCommands.openConnection(_:))),
         AnythingCommand("Open a Database...", "⌘K", #selector(AppCommands.openDatabase(_:))),
         AnythingCommand("New SQL Query", "⌘E", #selector(AppCommands.newQueryTab(_:))),
+        AnythingCommand("Close All Tabs", "", #selector(AppCommands.closeAllTabs(_:))),
         AnythingCommand("Reload Workspace", "⌘R", #selector(AppCommands.reloadWorkspace(_:))),
         AnythingCommand("Reconnect", "⇧⌘R", #selector(AppCommands.reconnect(_:))),
         AnythingCommand("Disconnect", "", #selector(AppCommands.disconnect(_:))),
@@ -509,9 +534,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func reloadWorkspace(_ sender: Any?) {
-        let model = model
-        Task { await model.reloadItems() }
+        model.reload(items: true)
     }
+
+    @objc func closeAllTabs(_ sender: Any?) { model.closeAllTabs() }
 
     /// Edit > Find > Find… (⌘F) on a table tab shows or hides the filter bar, as in TablePlus.
     @objc override func performTextFinderAction(_ sender: Any?) {
@@ -741,20 +767,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func reloadCurrentTab(_ sender: Any?) {
-        if let object = model.currentObject {
-            Task { await object.reload() }
-            return
-        }
-        if let definition = model.currentDefinition {
-            Task { await definition.load() }
-            return
-        }
-        guard let grid = model.currentGrid else { return }
-        if let structure = model.currentStructure {
-            Task { await structure.reload() }
-        } else {
-            Task { await grid.reload() }
-        }
+        model.reload(items: false)
     }
 
     @objc func reconnect(_ sender: Any?) {
@@ -764,7 +777,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     @objc func disconnect(_ sender: Any?) {
         let model = model
-        Task { await model.disconnect() }
+        // The text of the editors stays; everything else would be gone.
+        let losing = model.unsaved(in: model.tabs.filter { $0.kind != .query && $0.kind != .newTable }, items: true)
+        model.carefully("Disconnect and lose the changes?", button: "Disconnect and Discard", losing: losing) {
+            Task { await model.disconnect() }
+        }
     }
 
     @objc func editConnection(_ sender: Any?) {
@@ -810,6 +827,12 @@ final class WorkspaceWindow: NSWindow {
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
         }
         let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // ⌃G: the second key of the jump bar.
+        if keys == .control, event.charactersIgnoringModifiers?.lowercased() == "g",
+           let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, !grid.columns.isEmpty {
+            grid.openJumpBar()
+            return true
+        }
         // ⌘⌫ in the item list.
         if keys == .command, event.keyCode == 51, let controller = windowController as? WorkspaceWindowController, controller.isInItemList {
             controller.model.askSelected(.delete)

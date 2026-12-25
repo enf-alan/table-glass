@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use bytes::BytesMut;
 use futures_util::{StreamExt, pin_mut};
 use postgres_native_tls::MakeTlsConnector;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock, RwLockReadGuard};
 use tokio_postgres::error::{DbError, SqlState};
 use tokio_postgres::types::{Format, IsNull, Kind, ToSql, Type, to_sql_checked};
 use tokio_postgres::{CancelToken, Client, NoTls, SimpleQueryMessage};
@@ -36,6 +36,8 @@ pub(crate) struct PostgresDriver {
     place: Place,
     /// Held while a cancel is on its way; the next statement waits for it.
     cancelling: Mutex<()>,
+    /// Read by every statement while it runs.
+    busy: RwLock<()>,
     tls: Option<MakeTlsConnector>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -213,6 +215,7 @@ impl PostgresDriver {
             cancel: client.cancel_token(),
             place: Place::of(config),
             cancelling: Mutex::new(()),
+            busy: RwLock::new(()),
             client,
             tls,
             task,
@@ -221,13 +224,15 @@ impl PostgresDriver {
     }
 
     /// Waits until a cancel that is on its way has arrived, so it cannot stop what comes next.
-    async fn settled(&self) {
+    /// The answer is held while a statement runs, so that `ping` knows of it.
+    async fn settled(&self) -> RwLockReadGuard<'_, ()> {
         drop(self.cancelling.lock().await);
+        self.busy.read().await
     }
 
     /// Runs a statement with bound parameters whose result columns are all text.
     async fn query_text(&self, statement: &Statement) -> Result<Vec<Vec<Option<String>>>> {
-        self.settled().await;
+        let _busy = self.settled().await;
         let params = text_params(statement);
         let stream = self
             .client
@@ -588,6 +593,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn list_objects(&self, schema: Option<String>) -> Result<Vec<DbObject>> {
+        let _busy = self.settled().await;
         let mut objects = Vec::new();
         let relations = self
             .client
@@ -683,6 +689,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn table_structure(&self, table: &TableRef) -> Result<TableStructure> {
+        let _busy = self.settled().await;
         let (oid, comment) = self.table_oid(table).await?;
 
         let rows = self
@@ -856,7 +863,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn run(&self, sql: &str, max_rows: Option<u64>) -> QueryRun {
-        self.settled().await;
+        let _busy = self.settled().await;
         let mut out = Collector::new();
         for (index, statement) in split_statements(sql).iter().enumerate() {
             out.start_statement();
@@ -868,7 +875,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn page(&self, request: &PageRequest) -> Result<ResultSet> {
-        self.settled().await;
+        let _busy = self.settled().await;
         let table = quote_table(Dialect::Postgres, &request.table);
         let described = self
             .client
@@ -935,7 +942,7 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn apply(&self, statements: &[Statement], commit: bool) -> Result<Vec<u64>> {
-        self.settled().await;
+        let _busy = self.settled().await;
         self.client.batch_execute("BEGIN").await.map_err(map_err)?;
         let mut affected = Vec::with_capacity(statements.len());
         let mut outcome = Ok(());
@@ -967,6 +974,14 @@ impl SqlDriver for PostgresDriver {
         outcome?;
         ended?;
         Ok(affected)
+    }
+
+    async fn ping(&self) -> Result<()> {
+        // A statement that is still running would answer first: then there is a connection.
+        let Ok(_idle) = self.busy.try_write() else {
+            return Ok(());
+        };
+        self.client.batch_execute("").await.map_err(map_err)
     }
 
     async fn cancel(&self) -> Result<()> {

@@ -1082,3 +1082,15 @@ async fn sequences_types_and_overloaded_functions() {
     run_ok(&conn, "DROP SCHEMA tg_objects CASCADE").await;
     conn.disconnect().await;
 }
+
+#[tokio::test]
+async fn ping_estimate_and_cipher() {
+    let Some(f) = ready().await else { return };
+    check_ping(&f, "SELECT pg_backend_pid()", |n| {
+        format!("SELECT pg_terminate_backend({n})")
+    })
+    .await;
+    check_estimate(&f, "ANALYZE big_table").await;
+    // This server is reached without TLS.
+    assert_eq!(f.connect().await.tls_cipher().await.unwrap(), "");
+}
