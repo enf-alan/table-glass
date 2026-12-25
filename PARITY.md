@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 720 built, 124 partly, 336 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 767 built, 112 partly, 301 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -73,6 +73,14 @@ Compared so far:
   follows `~/.ssh/config`; the first key of an SSH server is kept and a changed one is asked about; bootstrap
   script and SQL run. Own choice: a script or password command that came with an imported connection is shown
   and asked about before it runs the first time. How TablePlus words these questions was not compared.
+- 2026-12-24, the grid and the row detail: the sidebar's fields can be edited, for all selected rows at once
+  (differing values show "Multiple values"), with popups for enum and boolean columns, EMPTY, NULL, DEFAULT, NOW()
+  and "Add a file...", PRETTY and MINIFY, copy, the kind, size and picture of a binary value, and a search for
+  fields. Undo and redo of pending edits. Search and replace within the loaded rows; search in a result. Filter
+  lines joined with OR, ILIKE and the case insensitive operators on PostgreSQL, and the filter bar's keys. Line
+  numbers, shaded rows and scroll bars as settings; column order and widths kept per table. Own choices: undo
+  keeps 200 steps, layouts of 300 tables are kept, and a width set by "Expand columns" is kept too. Built from the
+  documentation, not compared with the running TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -757,9 +765,9 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-07 | Show the row count in the bottom bar; show a waiting text while counting | Bottom bar, count text | SQL; Redis ?; Mongo ? | open, built |
 | GRID-08 | For big tables show an estimated count first | Bottom bar count text (threshold in PREF) | SQL; Redis ?; Mongo ? | open, not built: The count is always an exact COUNT; no estimate is read first and there is no threshold setting |
 | GRID-09 | Get the exact count on request, with or without the current filter | Click the count text > popover button "Count", checkbox "Include current filter conditions" | SQL; Redis ?; Mongo ? | open, not built: The count text is plain text; there is no popover with Count and the filter checkbox |
-| GRID-10 | Show line numbers at the left of the rows (setting) | Settings > Table > "Show line numbers in table view" | SQL; Redis ?; Mongo ? | open, not built: The grid has no line number column and Settings has no such switch |
-| GRID-11 | Shade every second row (setting) | Settings > Table > "Alternating row background colors" | SQL; Redis ?; Mongo ? | open, not built: Alternating row colours are switched off in code and Settings has no such switch |
-| GRID-12 | Hide the scroll bars until scrolling (setting) | Settings > Table > "Auto hide table scrollers" | SQL; Redis ?; Mongo ? | open, not built: Scroll bars always hide themselves; Settings has no switch for it |
+| GRID-10 | Show line numbers at the left of the rows (setting) | Settings > Table > "Show line numbers in table view" | SQL; Redis ?; Mongo ? | open, built |
+| GRID-11 | Shade every second row (setting) | Settings > Table > "Alternating row background colors" | SQL; Redis ?; Mongo ? | open, built |
+| GRID-12 | Hide the scroll bars until scrolling (setting) | Settings > Table > "Auto hide table scrollers" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-13 | Reload the rows of the current tab | Right-click > "Refresh"; ⌥⌘R | SQL; Redis ?; Mongo ? | open, built |
 | GRID-14 | Draw special values so they can be told apart: NULL, empty text, default, dates, binary data, foreign keys (exact look ?) | Grid cells | SQL; Redis ?; Mongo ? | open, partly: NULL and EMPTY and DEFAULT are dimmed words and binary is hex and a foreign key has an arrow but dates look like any other text |
 
@@ -788,7 +796,7 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-28 | Put the columns back in table order | Right-click a column header > "Reset column positions" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-29 | Copy the name of a column | Right-click a column header > "Copy name" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-30 | Change a column width by dragging its edge; move a column by dragging its header | Drag in the header row | SQL; Redis ?; Mongo ? | open, built |
-| GRID-31 | Remember column positions and widths per table | Automatic | SQL; Redis ?; Mongo ? | open, not built: Column order and widths live only in the open table view; nothing is saved per table |
+| GRID-31 | Remember column positions and widths per table | Automatic | SQL; Redis ?; Mongo ? | open, built |
 | GRID-32 | Choose the visible columns in a popover with one token per column | Bottom bar "Columns" > "Columns to Show..."; ⌥⌘F; popover with "Add column", "Apply", "Clear" | SQL; Redis ?; Mongo ? | open, partly: The popover is a tick list with Show All and Done; no tokens and no Add column or Apply or Clear and no shortcut Option-Command-F |
 | GRID-33 | Scroll to a column by name | Bottom bar "Columns" > "Jump to Column..." | SQL; Redis ?; Mongo ? | open, built |
 
@@ -809,7 +817,7 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | GRID-41 | Open Quick Look for the selected cell | Right-click > "Quick Look Editor"; ⌘↩; middle-click the cell | SQL; Redis ?; Mongo ? | open, built |
-| GRID-42 | Show the selected row in the row detail sidebar | Space; toolbar "Panels" second part | SQL; Redis ?; Mongo ? | open, partly: The toolbar button and the menu item show the row detail but the Space key does nothing in the grid |
+| GRID-42 | Show the selected row in the row detail sidebar | Space; toolbar "Panels" second part | SQL; Redis ?; Mongo ? | open, built |
 | GRID-43 | Follow a foreign key: open the referenced table filtered to the referenced row | Click the arrow in a foreign key cell | SQL | open, built |
 | GRID-44 | Filter the table by the value of a cell in one step (full list of choices ?) | Right-click a cell > "Quick Filter" > "IS NULL", "Contains", … | SQL; Redis ?; Mongo ? | open, built |
 | GRID-45 | Show PostGIS geometry values as readable text (setting) | Settings > Table > "Automatically convert PostGIS geometry to WKT" | PG | open, not built: No PostGIS geometry conversion to WKT and no such setting |
@@ -823,10 +831,10 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-48 | Jump bar: go to a row of the current page or of the whole table | Jump bar suggestions | SQL; Redis ?; Mongo ? | open, built |
 | GRID-49 | Jump bar: find a value in the loaded rows, with at most 1,000 matches listed | Type the value in the jump bar | SQL; Redis ?; Mongo ? | open, not built: The jump bar does not look for values in the loaded rows |
 | GRID-50 | Jump bar: search options match case, whole word, regular expression; loose or contains matching | Options of the jump bar field | SQL; Redis ?; Mongo ? | open, not built: The jump bar has no search options |
-| GRID-51 | Search and replace inside the loaded rows of the table | Bottom bar "Columns" > "Search and Replace Within Table..." | SQL; Redis ?; Mongo ? | open, not built: There is no Search and Replace Within Table |
-| GRID-52 | Replace the current match, or all matches | Return; ⌘↩ | SQL; Redis ?; Mongo ? | open, not built: There is no Search and Replace Within Table |
-| GRID-53 | Use groups of a regular expression in the replacement | Write `$1` in the replacement text | SQL; Redis ?; Mongo ? | open, not built: There is no Search and Replace Within Table |
-| GRID-54 | Undo a whole replace in one step | ⌘Z | SQL; Redis ?; Mongo ? | open, not built: There is no Search and Replace Within Table and the grid has no undo |
+| GRID-51 | Search and replace inside the loaded rows of the table | Bottom bar "Columns" > "Search and Replace Within Table..." | SQL; Redis ?; Mongo ? | open, built |
+| GRID-52 | Replace the current match, or all matches | Return; ⌘↩ | SQL; Redis ?; Mongo ? | open, built |
+| GRID-53 | Use groups of a regular expression in the replacement | Write `$1` in the replacement text | SQL; Redis ?; Mongo ? | open, built |
+| GRID-54 | Undo a whole replace in one step | ⌘Z | SQL; Redis ?; Mongo ? | open, built |
 
 ## Filter bar (FILT)
 
@@ -837,21 +845,21 @@ The bar above the grid with one line per condition.
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | FILT-01 | Show or hide the filter bar | Bottom bar "Filters" button; ⌘F | SQL; Redis ?; Mongo ? | open, built |
-| FILT-02 | Each line: a checkbox that includes or excludes the line when all are applied | Filter line checkbox; ⌘B | SQL; Redis ?; Mongo ? | open, partly: The checkbox is there but Command-B does not toggle it |
+| FILT-02 | Each line: a checkbox that includes or excludes the line when all are applied | Filter line checkbox; ⌘B | SQL; Redis ?; Mongo ? | open, built |
 | FILT-03 | Each line: choose the column, or "Any column" | Filter line, first popup | SQL; Redis ?; Mongo ? | open, built |
 | FILT-04 | Each line: choose "Raw SQL" and type the condition by hand | Filter line, first popup > "Raw SQL" | SQL; Redis ?; Mongo ? | open, built |
 | FILT-05 | Each line: choose the operator | Filter line, second popup | SQL; Redis ?; Mongo ? | open, built |
 | FILT-06 | Each line: type the value | Filter line, text field | SQL; Redis ?; Mongo ? | open, built |
 | FILT-07 | Apply one line | Button "Apply" on the line; Return in its field | SQL; Redis ?; Mongo ? | open, built |
 | FILT-08 | Mark a line that is in effect | The button of the line reads "Applied" | SQL; Redis ?; Mongo ? | open, built |
-| FILT-09 | Add a line by cloning the current one | Button + on the line; ⌘I | SQL; Redis ?; Mongo ? | open, partly: The + button clones the line but Command-I adds a table row instead |
-| FILT-10 | Remove a line | Button − on the line; ⇧⌘I | SQL; Redis ?; Mongo ? | open, partly: The - button removes the line but Shift-Command-I does not |
-| FILT-11 | Move between lines | ⌘↑ and ⌘↓ | SQL; Redis ?; Mongo ? | open, not built: Command-Up and Command-Down do not move between filter lines |
+| FILT-09 | Add a line by cloning the current one | Button + on the line; ⌘I | SQL; Redis ?; Mongo ? | open, built |
+| FILT-10 | Remove a line | Button − on the line; ⇧⌘I | SQL; Redis ?; Mongo ? | open, built |
+| FILT-11 | Move between lines | ⌘↑ and ⌘↓ | SQL; Redis ?; Mongo ? | open, built |
 | FILT-12 | Open the column popup or the operator popup from the keyboard | ⌘← and ⌘→ | SQL; Redis ?; Mongo ? | open, not built: Command-Left and Command-Right do not open the column or operator popup |
-| FILT-13 | Apply all checked lines joined with AND | Button "Apply All"; ⌘↩; its menu "Apply All Checked Filters with AND - Default" | SQL; Redis ?; Mongo ? | open, partly: The Apply All button and Command-Return work but the button has no menu with the AND entry |
-| FILT-14 | Apply all checked lines joined with OR | Menu of "Apply All" > "Apply All Checked Filters with OR"; ⇧⌘↩ | SQL; Redis ?; Mongo ? | open, not built: Lines can only be joined with AND; there is no OR entry and no Shift-Command-Return |
+| FILT-13 | Apply all checked lines joined with AND | Button "Apply All"; ⌘↩; its menu "Apply All Checked Filters with AND - Default" | SQL; Redis ?; Mongo ? | open, built |
+| FILT-14 | Apply all checked lines joined with OR | Menu of "Apply All" > "Apply All Checked Filters with OR"; ⇧⌘↩ | SQL; Redis ?; Mongo ? | open, built |
 | FILT-15 | Remove the filter and reload the table | Button "Clear" | SQL; Redis ?; Mongo ? | open, built |
-| FILT-16 | Show the query that the filter produces, for the current line and for all checked lines | Button "SQL" > popover | SQL; Redis ?; Mongo ? | open, partly: The SQL popover shows the queries of all checked lines only and not of the current line alone |
+| FILT-16 | Show the query that the filter produces, for the current line and for all checked lines | Button "SQL" > popover | SQL; Redis ?; Mongo ? | open, built |
 | FILT-17 | Export the rows that match the filter | Button "Export" in the filter bar | SQL; Redis ?; Mongo ? | open, built |
 | FILT-18 | Leave the filter bar and go back to the grid | Esc | SQL; Redis ?; Mongo ? | open, built |
 | FILT-19 | Show a line of key hints under the filter lines | Filter bar | SQL; Redis ?; Mongo ? | open, built |
@@ -869,8 +877,8 @@ The bar above the grid with one line per condition.
 | FILT-26 | Pattern match written by the user | Operator popup: "LIKE" | PG, SQLite; MySQL ?; Redis ?; Mongo ? | open, built |
 | FILT-27 | Contains, does not contain | Operator popup: "Contains", "Not contains" | PG, SQLite; MySQL ?; Redis ?; Mongo ? | open, built |
 | FILT-28 | Starts with, ends with | Operator popup: "Has prefix", "Has suffix" | PG, SQLite; MySQL ?; Redis ?; Mongo ? | open, built |
-| FILT-29 | Pattern match without regard to case | Operator popup: "ILIKE" | PG | open, not built: The operator popup has LIKE and NOT LIKE but no ILIKE |
-| FILT-30 | Contains, does not contain, starts with, ends with, each without regard to case | Operator popup: entries marked as case insensitive | PG | open, not built: There are no case insensitive Contains or prefix or suffix operators |
+| FILT-29 | Pattern match without regard to case | Operator popup: "ILIKE" | PG | open, built |
+| FILT-30 | Contains, does not contain, starts with, ends with, each without regard to case | Operator popup: entries marked as case insensitive | PG | open, built |
 
 ### Filter settings
 
@@ -890,31 +898,31 @@ Changes made in a grid are kept as pending changes until they are committed.
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | EDIT-01 | Edit a cell in place | Double-click the cell; Return on the selected cell | SQL; Redis ?; Mongo ? | open, built |
-| EDIT-02 | Finish the edit and go to the next cell | Tab | SQL; Redis ?; Mongo ? | open, partly: Tab finishes the edit but the keyboard goes back to the table and the next cell is not opened |
-| EDIT-03 | Pick the value of an enum or boolean column from a popup (also inside the grid cell ?) | Popup of the field in the row detail sidebar | PG, MySQL; SQLite ? | open, not built: There is no popup for enum or boolean values in the grid or in the row detail |
-| EDIT-04 | Set a cell to a special value from a menu (entries per column type ?) | Right-click > "Set Value" > "EMPTY", "NULL", "DEFAULT"; ⌥↩; ⌥-click the cell | SQL; Redis ?; Mongo ? | open, partly: Set Value has EMPTY and NULL and DEFAULT but Option-Return and Option-click do not open it |
+| EDIT-02 | Finish the edit and go to the next cell | Tab | SQL; Redis ?; Mongo ? | open, built |
+| EDIT-03 | Pick the value of an enum or boolean column from a popup (also inside the grid cell ?) | Popup of the field in the row detail sidebar | PG, MySQL; SQLite ? | open, built |
+| EDIT-04 | Set a cell to a special value from a menu (entries per column type ?) | Right-click > "Set Value" > "EMPTY", "NULL", "DEFAULT"; ⌥↩; ⌥-click the cell | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-05 | Load the content of a file into a cell | Right-click > "Set Value > Add a file..." | SQL; Redis ?; Mongo ? | open, built |
-| EDIT-06 | Set a date or time cell to the current time ? | Right-click > "Set Value > NOW()" ? | SQL | open, not built: Set Value has no NOW() entry |
+| EDIT-06 | Set a date or time cell to the current time ? | Right-click > "Set Value > NOW()" ? | SQL | open, built |
 | EDIT-07 | Pick a date and time in a calendar popover ? | Right-click > "Set Value > Date Picker..." ? | SQL | open, not built: There is no date picker |
-| EDIT-08 | Save the content of a binary cell to a file, or edit it as hex ? | Right-click > "Set Value > Save as...", "Edit hex..." ? | SQL | open, not built: Set Value has no Save as or Edit hex for binary cells |
-| EDIT-09 | Add a new empty row at the end | Bottom bar "+ Row"; ⌘I; right-click > "Add Row"; double-click the empty area under the last row | SQL; Redis ?; Mongo ? | open, partly: The + Row button and Command-I and Add Row work but a double-click under the last row adds nothing |
+| EDIT-08 | Save the content of a binary cell to a file, or edit it as hex ? | Right-click > "Set Value > Save as...", "Edit hex..." ? | SQL | open, partly: "Save as..." is there; editing the bytes as hex is not |
+| EDIT-09 | Add a new empty row at the end | Bottom bar "+ Row"; ⌘I; right-click > "Add Row"; double-click the empty area under the last row | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-10 | Duplicate the selected rows as new rows | Right-click > "Duplicate"; ⌘D | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-11 | Mark the selected rows for deletion | Right-click > "Delete"; Delete key | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-12 | Paste copied rows as new rows (accepted clipboard formats ?) | Right-click > "Paste"; ⌘V | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-13 | Paste the clipboard over the selected cells | Right-click > "Paste to Selected Cells"; ⇧⌘V | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-14 | Say which cells were skipped when a paste does not fit the selection | Message after ⇧⌘V | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-15 | Show pending changes with their own background: one colour each for changed cells, new rows and rows to delete | Grid, before commit | SQL; Redis ?; Mongo ? | open, built |
-| EDIT-16 | Undo and redo pending edits step by step | ⌘Z and ⇧⌘Z | SQL; Redis ?; Mongo ? | open, not built: Pending edits in the grid cannot be undone or redone; nothing in the grid answers Undo |
+| EDIT-16 | Undo and redo pending edits step by step | ⌘Z and ⇧⌘Z | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-17 | Commit: send all pending changes to the server | ⌘S; toolbar commit button; menu "Edit > Commit" | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-18 | Preview: show the statements that a commit would send | ⇧⌘P; toolbar preview button; menu "Edit > Preview" | SQL; Redis ?; Mongo ? | open, built |
-| EDIT-19 | Preview popover: commit or discard from there, or open the preview in a separate window | Preview popover: "Commit", "Discard", "Open in Window"; Esc closes | SQL; Redis ?; Mongo ? | open, partly: The preview is a sheet with Copy and Close and Commit; it has no Discard and no Open in Window |
-| EDIT-20 | Discard: drop all pending changes after a confirmation and reload the tab | ⇧⌘⌫; toolbar discard button; menu "Edit > Discard" | SQL; Redis ?; Mongo ? | open, partly: Discard drops the changes at once with no confirmation and does not reload the tab |
+| EDIT-19 | Preview popover: commit or discard from there, or open the preview in a separate window | Preview popover: "Commit", "Discard", "Open in Window"; Esc closes | SQL; Redis ?; Mongo ? | open, built |
+| EDIT-20 | Discard: drop all pending changes after a confirmation and reload the tab | ⇧⌘⌫; toolbar discard button; menu "Edit > Discard" | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-21 | When a commit fails, show the error and say whether everything was undone or a part was saved | Commit with an error | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-22 | Table without a primary key: when a change would hit several identical rows, save nothing, say how many rows would change, and offer to save again by the physical place of the row so that only one row changes (which engines ?) | Commit; alert button "Save Again with Row Identity" | ? | open, partly: A table without a primary key is always changed by row identity (ctid or rowid or LIMIT 1) in the first commit; there is no message with the count and no Save Again with Row Identity button |
 | EDIT-23 | Do not allow edits in the rows of a view | Open a view | SQL | open, built |
 | EDIT-24 | Ask for confirmation before the commit when the connection is in an alert or safe mode | Commit; see SAFE | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-25 | Warn before an UPDATE or DELETE that has no WHERE part, when that setting is on | Run or commit such a statement; see SAFE | SQL | open, built |
-| EDIT-26 | Edit several selected rows at once in the row detail sidebar | Select rows, then edit a field in the sidebar; see DET | SQL; Redis ?; Mongo ? | open, not built: The row detail sidebar only shows the first selected row and cannot be edited |
+| EDIT-26 | Edit several selected rows at once in the row detail sidebar | Select rows, then edit a field in the sidebar; see DET | SQL; Redis ?; Mongo ? | open, built |
 
 ## Row detail sidebar (DET)
 
@@ -922,23 +930,23 @@ The right sidebar. Its first tab, "Details", shows the selected row as a form. T
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| DET-01 | Show or hide the sidebar | Space (when no text field has focus); toolbar "Panels" second part; menu "View > Toggle sidebars > Toggle Right Sidebar" | all | open, partly: The toolbar button and the menu item toggle the sidebar but the Space key does nothing |
+| DET-01 | Show or hide the sidebar | Space (when no text field has focus); toolbar "Panels" second part; menu "View > Toggle sidebars > Toggle Right Sidebar" | all | open, built |
 | DET-02 | Show the fields of the selected row one under the other, each with its column name and type | Right sidebar > "Details" | SQL; Redis ?; Mongo ? | open, built |
 | DET-03 | Show a hint when no row is selected | Right sidebar > "Details" | SQL; Redis ?; Mongo ? | open, built |
-| DET-04 | Edit a field; the change joins the pending changes of the grid | Type in the field | SQL; Redis ?; Mongo ? | open, not built: Fields in the row detail are read only |
-| DET-05 | Set a field to empty, NULL or the column default (other entries per type ?) | Menu button of the field > "EMPTY", "NULL", "DEFAULT" | SQL; Redis ?; Mongo ? | open, not built: Fields have no menu button |
-| DET-06 | Set a date or time field to the current time ? | Menu button of the field > "NOW()" ? | SQL | open, not built: Fields have no menu button and no NOW() |
-| DET-07 | Pick enum and boolean values from a popup | Field of an enum or boolean column | PG, MySQL; SQLite ? | open, not built: There is no popup for enum or boolean fields |
-| DET-08 | Pretty print or minify JSON text in a field | Buttons "PRETTY" and "MINIFY" of the field | SQL; Redis ?; Mongo ? | open, not built: Fields have no PRETTY and MINIFY buttons |
-| DET-09 | Pretty print JSON fields automatically | Sidebar settings button > "Auto Pretty JSON" | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no settings button and no Auto Pretty JSON |
-| DET-10 | Load a file into a field | Menu button of the field > "Add a file..." | SQL; Redis ?; Mongo ? | open, not built: Fields have no Add a file entry |
-| DET-11 | Copy the value of a field | Copy button of the field | SQL; Redis ?; Mongo ? | open, not built: Fields have no copy button; the text can only be selected |
-| DET-12 | Show a binary field with its kind and size, and as a picture when it holds an image | Field of a binary column | SQL; Redis ?; Mongo ? | open, not built: A binary field shows its hex text only; no kind or size or picture |
-| DET-13 | Find a field by name | Field "Search for field..." at the top | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no search field |
-| DET-14 | Find a field by its value | Type `>` and then the text in the search field | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no search field |
-| DET-15 | Go to the next and previous match | Return and ⇧↩ in the search field | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no search field |
-| DET-16 | Search options: match case, whole word, regular expression; loose (default) or contains matching | Magnifier menu of the search field | SQL; Redis ?; Mongo ? | open, not built: The sidebar has no search field |
-| DET-17 | Edit several selected rows at once: a value typed in a field goes to all of them (how differing values are shown ?) | Select several rows, edit a field | SQL; Redis ?; Mongo ? | open, not built: The sidebar shows the first selected row only and cannot be edited |
+| DET-04 | Edit a field; the change joins the pending changes of the grid | Type in the field | SQL; Redis ?; Mongo ? | open, built |
+| DET-05 | Set a field to empty, NULL or the column default (other entries per type ?) | Menu button of the field > "EMPTY", "NULL", "DEFAULT" | SQL; Redis ?; Mongo ? | open, built |
+| DET-06 | Set a date or time field to the current time ? | Menu button of the field > "NOW()" ? | SQL | open, built |
+| DET-07 | Pick enum and boolean values from a popup | Field of an enum or boolean column | PG, MySQL; SQLite ? | open, built |
+| DET-08 | Pretty print or minify JSON text in a field | Buttons "PRETTY" and "MINIFY" of the field | SQL; Redis ?; Mongo ? | open, built |
+| DET-09 | Pretty print JSON fields automatically | Sidebar settings button > "Auto Pretty JSON" | SQL; Redis ?; Mongo ? | open, built |
+| DET-10 | Load a file into a field | Menu button of the field > "Add a file..." | SQL; Redis ?; Mongo ? | open, built |
+| DET-11 | Copy the value of a field | Copy button of the field | SQL; Redis ?; Mongo ? | open, built |
+| DET-12 | Show a binary field with its kind and size, and as a picture when it holds an image | Field of a binary column | SQL; Redis ?; Mongo ? | open, built |
+| DET-13 | Find a field by name | Field "Search for field..." at the top | SQL; Redis ?; Mongo ? | open, built |
+| DET-14 | Find a field by its value | Type `>` and then the text in the search field | SQL; Redis ?; Mongo ? | open, built |
+| DET-15 | Go to the next and previous match | Return and ⇧↩ in the search field | SQL; Redis ?; Mongo ? | open, built |
+| DET-16 | Search options: match case, whole word, regular expression; loose (default) or contains matching | Magnifier menu of the search field | SQL; Redis ?; Mongo ? | open, built |
+| DET-17 | Edit several selected rows at once: a value typed in a field goes to all of them (how differing values are shown ?) | Select several rows, edit a field | SQL; Redis ?; Mongo ? | open, built |
 | DET-18 | Show the form of a column, index or other structure row when the structure view has focus | Space in the structure view | SQL | open, not built: The structure view has no sidebar form |
 | DET-19 | Turn the AI chat tab on or off (see Extras) | Sidebar settings button > "Enable LLM Chat" | all | open, not built: There is no AI chat tab and no sidebar settings button |
 
@@ -1202,14 +1210,14 @@ The pane under the editor.
 | RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open, not built: There is no Chart segment and no chart code |
 | RES-04 | Show the number of rows and how long the statement took, network time included | Result pane, status text | all | open, built |
 | RES-05 | One result tab per statement when several statements run | Editor settings button > "Result view mode > Split results into Tabs" | all | open, built |
-| RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open, partly: Result tabs are named Result 1 Result 2 and so on; a comment before the statement does not name the tab |
+| RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open, built |
 | RES-07 | Put all results into one tab when more than 100 statements run | Run more than 100 statements | all | open, not built: More than 100 statements still get one tab each |
 | RES-08 | Show all results one under the other in a single list, each under its statement | Editor settings button > "Result view mode > Append all results in one Tab" | all | open, not built: There is no Result view mode and no append mode that lists all results in one tab |
 | RES-09 | Keep a result tab when the next query runs | Pin button of the result tab | all | open, not built: Result tabs cannot be pinned; every run clears the results |
 | RES-10 | Load the next block of rows when the row limit cut the result | Button "Load more" | all | open, not built: There is no Load more button; a cut result only says it was cut at the row limit |
-| RES-11 | Search inside the result: any column or one column; contains, does not contain, has prefix, has suffix; match case | Magnifier button of the result pane > search bar | all | open, not built: The result pane has no search bar |
-| RES-12 | Replace inside the result: one by one or all | Result search bar: "Replace", "All" | all | open, not built: There is no replace inside a result |
-| RES-13 | Close the result search bar | Button "Done" | all | open, not built: There is no result search bar so no Done button |
+| RES-11 | Search inside the result: any column or one column; contains, does not contain, has prefix, has suffix; match case | Magnifier button of the result pane > search bar | all | open, built |
+| RES-12 | Replace inside the result: one by one or all | Result search bar: "Replace", "All" | all | open, not built: A result can be searched but its cells cannot be changed, so there is no Replace |
+| RES-13 | Close the result search bar | Button "Done" | all | open, built |
 | RES-14 | Export the current result | Result pane "Export..." > "Export Result"; right-click > "Export result..." | all | open, partly: A result can be exported only through the grid context menu item Export current page (CSV or JSON); there is no Export button in the result pane and no Export result item |
 | RES-15 | Export the results of all tabs at once | Result pane "Export..." > "Export Results from All Tabs"; in append mode "Export All..." | all | open, not built: There is no export of the results of all tabs at once |
 | RES-16 | Copy rows, as plain text, JSON, HTML, Markdown table, CSV, CSV with field names, or INSERT statements | Right-click > "Copy Rows" ⌘C, "Copy Rows As" | all | open, partly: Copy Rows and Copy Rows As work on a result except INSERT Statement which is refused for query results |
@@ -1218,8 +1226,8 @@ The pane under the editor.
 | RES-19 | Open Quick Look on a result cell | Right-click > "Quick Look Editor"; ⌘↩ | all | open, built |
 | RES-20 | Edit result rows: set value, paste, duplicate, delete (conditions ?) | Right-click > "Set Value", "Paste", "Paste to Selected Cells", "Duplicate", "Delete" | SQL; Redis ?; Mongo ? | open, not built: A query result is read only: Set Value Paste Duplicate and Delete are disabled on it |
 | RES-21 | Sort a result by clicking a column header ? | ? | all | open, built |
-| RES-22 | Show line numbers in results (setting) | Settings > Table > "Show line numbers in query results" | all | open, not built: There is no line number column in results and no such setting |
-| RES-23 | Show the selected result row in the row detail sidebar ? | Space ? | all | open, not built: The row detail sidebar reads only the grid of a table tab so it shows nothing for a result row |
+| RES-22 | Show line numbers in results (setting) | Settings > Table > "Show line numbers in query results" | all | open, built |
+| RES-23 | Show the selected result row in the row detail sidebar ? | Space ? | all | open, built |
 
 ## Import and export (IMEX)
 

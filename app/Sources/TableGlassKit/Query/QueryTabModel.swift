@@ -148,6 +148,17 @@ public final class QueryTabModel {
         limit.map { "Limit \($0.formatted()) rows" } ?? "No limit"
     }
 
+    /// The result in front, `nil` while the messages are.
+    public var shownGrid: TableGridModel? { entries.first { $0.id == shownEntry }?.grid }
+
+    /// The names of the result tabs: the comment written before the statement ("-- Orders of May"), else "Query 1" and so on.
+    public static func resultTitle(_ sql: String, position: Int) -> String {
+        let first = sql.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map(String.init) ?? ""
+        guard first.hasPrefix("--") else { return "Query \(position)" }
+        let name = first.drop { $0 == "-" }.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "Query \(position)" : name.count > 40 ? name.prefix(39) + "…" : name
+    }
+
     public var resultEntries: [Entry] { entries.filter { $0.grid != nil } }
 
     /// The statements a run would take: the selected text if any, else the statement at the caret or all of them.

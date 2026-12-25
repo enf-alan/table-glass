@@ -178,7 +178,7 @@ struct QueryTabView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(Array(sets.enumerated()), id: \.element.id) { position, entry in
-                                pane("Result \(position + 1)", selected: model.shownEntry == entry.id, id: "query.result.\(position + 1)") {
+                                pane(QueryTabModel.resultTitle(entry.sql, position: position + 1), selected: model.shownEntry == entry.id, id: "query.result.\(position + 1)") {
                                     model.shownEntry = entry.id
                                 }
                                 .help(entry.sql)

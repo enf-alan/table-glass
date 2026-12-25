@@ -208,6 +208,7 @@ fn structure(conn: &Connection, table: &TableRef) -> rusqlite::Result<TableStruc
                 is_auto_increment: false,
                 comment: None,
                 extra: None,
+                enum_values: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

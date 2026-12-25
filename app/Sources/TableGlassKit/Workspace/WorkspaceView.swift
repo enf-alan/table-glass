@@ -723,52 +723,6 @@ struct ConsoleLogView: View {
     }
 }
 
-// MARK: Row detail sidebar
-
-struct RowDetailSidebar: View {
-    let model: WorkspaceModel
-    let style: AppStyle
-
-    var body: some View {
-        Group {
-            if let row = model.currentGrid?.detailRow {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, field in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(field.column.name)
-                                        .font(.caption.weight(.semibold))
-                                    Text(field.column.typeName)
-                                        .font(.caption)
-                                        .foregroundStyle(style.secondary)
-                                }
-                                Text(field.value.display)
-                                    .font(.callout)
-                                    .foregroundStyle(field.value.isPlaceholder ? style.secondary : style.foreground.color)
-                                    .textSelection(.enabled)
-                                    .lineLimit(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(6)
-                                    .background(style.foreground.color.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                            }
-                        }
-                    }
-                    .padding(12)
-                }
-            } else {
-                Placeholder(
-                    symbol: "sidebar.right", title: "No row selected",
-                    text: "Select a row to see its values here.", style: style
-                )
-            }
-        }
-        // Below the toolbar, which the content runs under.
-        .padding(.top, 8)
-        .uiID("detail")
-    }
-}
-
 extension WorkspaceView {
     /// The statements Commit would run for the items marked in the list.
     var itemPreviewSheet: some View {

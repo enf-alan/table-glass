@@ -247,12 +247,12 @@ public enum MongoText {
                 case .isNotNull: condition = .object(["$ne": .null])
                 case .between: condition = .object(["$gte": try typed(0), "$lte": try typed(1)])
                 case .notBetween: condition = .object(["$not": .object(["$gte": try typed(0), "$lte": try typed(1)])])
-                case .like: condition = regex(like(text))
-                case .notLike: condition = .object(["$not": regex(like(text))])
-                case .contains: condition = regex(escaped(text))
-                case .notContains: condition = .object(["$not": regex(escaped(text))])
-                case .hasPrefix: condition = regex("^" + escaped(text))
-                case .hasSuffix: condition = regex(escaped(text) + "$")
+                case .like, .iLike: condition = regex(like(text))
+                case .notLike, .notILike: condition = .object(["$not": regex(like(text))])
+                case .contains, .iContains: condition = regex(escaped(text))
+                case .notContains, .notIContains: condition = .object(["$not": regex(escaped(text))])
+                case .hasPrefix, .hasIPrefix: condition = regex("^" + escaped(text))
+                case .hasSuffix, .hasISuffix: condition = regex(escaped(text) + "$")
                 }
                 parts.append(.object([JSONField(column, condition)]))
             }
@@ -260,7 +260,7 @@ public enum MongoText {
         switch parts.count {
         case 0: return nil
         case 1: return parts[0].text
-        default: return JSONValue.object(["$and": .array(parts)]).text
+        default: return JSONValue.object([filters.contains(where: \.orPrevious) ? "$or" : "$and": .array(parts)]).text
         }
     }
 

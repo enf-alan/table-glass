@@ -243,7 +243,7 @@ struct TableGridModelTests {
         #expect(model.copyText() == "1\trow 1\t\n2\trow 2\tNULL")
         model.hideColumn("label")
         #expect(model.copyText() == "1\t\n2\tNULL")
-        #expect(model.detailRow?.map(\.column.name) == ["id", "label", "note"])
+        #expect(model.detailFields.map(\.column.name) == ["id", "label", "note"])
     }
 
     @Test("A failed reload keeps the rows and reports the reason; a failed first load has no rows")

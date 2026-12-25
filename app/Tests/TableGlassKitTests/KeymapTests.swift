@@ -125,7 +125,7 @@ struct KeymapTests {
     @Test("Preferences has the Keymap pane, and a search for an action leads to it")
     func pane() {
         let model = SettingsModel()
-        #expect(SettingsPane.allCases.map(\.rawValue) == ["General", "Editor", "Fonts & Themes", "Security", "Keymap", "About"])
+        #expect(SettingsPane.allCases.map(\.rawValue) == ["General", "Table", "Editor", "Fonts & Themes", "Security", "Keymap", "About"])
         model.search = "block comment"
         #expect(model.items == [.shortcuts])
         model.search = "shortcut"

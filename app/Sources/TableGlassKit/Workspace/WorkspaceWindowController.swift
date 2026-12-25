@@ -649,6 +649,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             definition.discard()
         } else if let structure = model.currentStructure {
             structure.discard()
+        } else if let grid = model.currentGrid, grid.hasChanges, let window {
+            let alert = NSAlert()
+            alert.messageText = grid.changeCount == 1 ? "Discard the changes of 1 row?" : "Discard the changes of \(grid.changeCount) rows?"
+            alert.informativeText = "They are not in the database yet and cannot be brought back."
+            alert.addButton(withTitle: "Discard")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { answer in
+                guard answer == .alertFirstButtonReturn else { return }
+                Task {
+                    grid.discardChanges()
+                    await grid.reload()
+                }
+            }
         } else {
             model.currentGrid?.discardChanges()
         }
@@ -749,6 +762,24 @@ final class WorkspaceWindow: NSWindow {
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
         }
         let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // The keys of a filter line, while one of its fields has the keyboard.
+        if keys.contains(.command), firstResponder is NSTextView,
+           let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, grid.showsFilterBar, grid.keyboardLineID != nil {
+            let letter = event.charactersIgnoringModifiers?.lowercased()
+            let key: TableGridModel.FilterKey? = switch (keys, event.keyCode) {
+            case ([.command], 126): .previous
+            case ([.command], 125): .next
+            case ([.command, .shift], 36): .applyAny
+            case ([.command], _) where letter == "i": .clone
+            case ([.command, .shift], _) where letter == "i": .remove
+            case ([.command], _) where letter == "b": .toggle
+            default: nil
+            }
+            if let key {
+                Task { await grid.filterKey(key) }
+                return true
+            }
+        }
         if keys == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "i" {
             // ⇧⌘I: Uglify, in an editor.
             if NSApp.sendAction(#selector(AppCommands.uglifyQuery(_:)), to: nil, from: self) { return true }

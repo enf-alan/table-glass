@@ -99,7 +99,7 @@ struct FilterBarView: View {
                         .textSelection(.enabled)
                         .uiID("filter.problem", text: problem)
                 } else {
-                    Text("Return applies a line · ⌘Return applies all checked lines · Esc closes the bar")
+                    Text("Return applies a line · ⌘Return applies all checked lines, with ⇧ joined by OR · Esc closes the bar")
                         .font(.caption)
                         .foregroundStyle(style.secondary)
                 }
@@ -112,6 +112,17 @@ struct FilterBarView: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .help("Apply all checked filters (⌘↵)")
                     .uiID("filter.applyAll")
+                Menu {
+                    Button("Apply All Checked Filters with AND - Default") { Task { await model.applyAllFilters() } }
+                    Button("Apply All Checked Filters with OR") { Task { await model.applyAllFilters(matchingAny: true) } }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Apply all checked filters with AND, or with OR (⇧⌘↵)")
+                .accessibilityLabel("Apply all with AND or OR")
+                .uiID("filter.applyMenu")
             }
         }
         .controlSize(.small)
@@ -124,6 +135,7 @@ struct FilterBarView: View {
                 model.focusedLineID = nil
             }
         }
+        .onChange(of: focused) { _, id in model.keyboardLineID = id }
         .uiID("filter.bar")
     }
 
@@ -155,12 +167,12 @@ struct FilterBarView: View {
             .uiID("filter.column.\(number)")
             if value.column != nil {
                 Picker("Operator", selection: line.op) {
-                    ForEach(GridFilterOperator.allCases, id: \.self) { op in
+                    ForEach(GridFilterOperator.allCases.filter { model.offersAnyCase || !GridFilterOperator.anyCase.contains($0) || $0 == value.op }, id: \.self) { op in
                         Text(op.rawValue).tag(op)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 120)
+                .frame(width: 130)
                 .uiID("filter.operator.\(number)")
             }
             fields(line, number: number)

@@ -54,6 +54,7 @@ public final class TableGridModel {
         case fitToContent, resetPositions, jump(String)
         /// Select a row of the page and scroll to it.
         case row(Int)
+        case cell(row: Int, column: String)
     }
 
     public private(set) var columnRequest: ColumnRequest?
@@ -116,9 +117,45 @@ public final class TableGridModel {
         self.browser = browser
         self.readOnlyReason = readOnlyReason
         self.isQueryResult = isQueryResult
+        find.grid = self
     }
 
     public var isEditable: Bool { readOnlyReason == nil && !columns.isEmpty }
+
+    /// The search bar over the loaded rows.
+    public let find = GridSearch()
+
+    func info(of column: Int) -> GridColumnInfo? { columnInfo.first { $0.name == columns[column].name } }
+
+    // The columns' order and widths.
+    @ObservationIgnored public var layouts = ColumnLayouts.shared
+    @ObservationIgnored private var ownLayout: ColumnLayout?
+
+    /// Kept between runs for a table; for a query result as long as it is open.
+    public var columnLayout: ColumnLayout {
+        get {
+            if let ownLayout { return ownLayout }
+            let kept = filterPlace.map { layouts.layout(for: $0) } ?? ColumnLayout()
+            ownLayout = kept
+            return kept
+        }
+        set {
+            guard newValue != ownLayout else { return }
+            ownLayout = newValue
+            if let filterPlace { layouts.save(newValue, for: filterPlace) }
+        }
+    }
+
+    /// The match the search bar is on changed, or the matches did: the cells are drawn again.
+    func searchChanged() { editRevision += 1 }
+
+    /// Selects a row, makes the column the current one and scrolls there.
+    func showCell(row: Int, column: Int) {
+        guard row < displayRowCount, column < columns.count else { return }
+        selectedRows = [row]
+        focusedColumn = column
+        request(.cell(row: row, column: columns[column].name))
+    }
 
     /// Says why the rows cannot be changed, when they cannot.
     private func refusedAsReadOnly() -> Bool {
@@ -153,6 +190,7 @@ public final class TableGridModel {
             hiddenColumns.formIntersection(Set(page.columns.map(\.name)))
             selectedRows = IndexSet()
             revision += 1
+            find.find()
             isLoading = false
             if isFirstLoad { openFilterBarAsSet() }
             isFirstLoad = false
@@ -322,6 +360,75 @@ public final class TableGridModel {
                 changedCells[row, default: [:]][column] = value
             }
         }
+        edited()
+    }
+
+    // MARK: Undo
+
+    /// The three kinds of pending changes, as they were at one moment.
+    private struct Pending: Equatable {
+        var changed: [Int: [Int: GridValue]] = [:]
+        var deleted = IndexSet()
+        var inserted: [[GridValue?]] = []
+    }
+
+    @ObservationIgnored private var steps: [Pending] = []
+    @ObservationIgnored private var undone: [Pending] = []
+    /// The changes as the last step left them.
+    @ObservationIgnored private var latest = Pending()
+    @ObservationIgnored private var batchDepth = 0
+    /// What the last step was typing in; the next letter there belongs to the same step.
+    @ObservationIgnored private var typingIn: String?
+    static let mostSteps = 200
+
+    private var pending: Pending { Pending(changed: changedCells, deleted: deletedRows, inserted: insertedRows) }
+    public var canUndo: Bool { !steps.isEmpty }
+    public var canRedo: Bool { !undone.isEmpty }
+
+    /// Several changes that are undone in one step. With `joining`, a step that goes on from the last one of the same name.
+    func batch(joining name: String? = nil, _ changes: () -> Void) {
+        if batchDepth == 0 { editProblem = nil }
+        batchDepth += 1
+        changes()
+        batchDepth -= 1
+        guard batchDepth == 0 else { return }
+        let joins = name != nil && typingIn == name
+        if joins, pending != latest { latest = pending }
+        let problem = editProblem
+        if joins || pending != latest { edited() }
+        if let problem { editProblem = problem }
+        typingIn = name
+    }
+
+    private func rememberStep() {
+        let now = pending
+        guard now != latest else { return }
+        steps.append(latest)
+        if steps.count > Self.mostSteps { steps.removeFirst() }
+        undone = []
+        latest = now
+        typingIn = nil
+    }
+
+    public func undo() {
+        guard let step = steps.popLast() else { return }
+        undone.append(latest)
+        put(step)
+    }
+
+    public func redo() {
+        guard let step = undone.popLast() else { return }
+        steps.append(latest)
+        put(step)
+    }
+
+    private func put(_ step: Pending) {
+        changedCells = step.changed
+        deletedRows = step.deleted
+        insertedRows = step.inserted
+        latest = step
+        typingIn = nil
+        selectedRows = selectedRows.filteredIndexSet { $0 < displayRowCount }
         edited()
     }
 
@@ -518,6 +625,8 @@ public final class TableGridModel {
     }
 
     private func edited() {
+        guard batchDepth == 0 else { return }
+        rememberStep()
         editProblem = nil
         editRevision += 1
         onPendingChanged?(hasChanges)
@@ -528,6 +637,10 @@ public final class TableGridModel {
         changedCells = [:]
         deletedRows = IndexSet()
         insertedRows = []
+        steps = []
+        undone = []
+        latest = Pending()
+        typingIn = nil
         editProblem = nil
         preview = nil
         if had { onPendingChanged?(false) }
@@ -619,6 +732,9 @@ public final class TableGridModel {
         filterProblem = nil
         if let filterPlace { filterSettings.rememberBar(shown: showsFilterBar, place: filterPlace) }
     }
+
+    /// ILIKE and the like are offered where LIKE minds the case: on PostgreSQL.
+    public var offersAnyCase: Bool { (browser as? PageQueryPreviewing)?.likeMindsCase ?? false }
 
     /// "Any column" is offered where the database takes SQL conditions.
     public var offersAnyColumn: Bool { browser is PageQueryPreviewing }
@@ -736,14 +852,37 @@ public final class TableGridModel {
         await apply(lines: [line])
     }
 
-    /// "Apply All": every checked line, joined with AND.
-    public func applyAllFilters() async {
+    /// The line whose field has the keyboard, or had it last.
+    @ObservationIgnored public var keyboardLineID: UUID?
+
+    /// The keys of the filter bar, while one of its fields has the keyboard.
+    public enum FilterKey: Sendable { case clone, remove, previous, next, toggle, applyAny }
+
+    @discardableResult
+    public func filterKey(_ key: FilterKey) async -> Bool {
+        guard showsFilterBar, let index = filterLines.firstIndex(where: { $0.id == keyboardLineID }) else { return false }
+        switch key {
+        case .clone: addFilterLine(after: filterLines[index].id)
+        case .remove:
+            let next = filterLines.count > 1 ? filterLines[index == 0 ? 1 : index - 1].id : nil
+            await removeFilterLine(filterLines[index].id)
+            focusedLineID = next
+        case .previous: focusedLineID = filterLines[max(index - 1, 0)].id
+        case .next: focusedLineID = filterLines[min(index + 1, filterLines.count - 1)].id
+        case .toggle: filterLines[index].isOn.toggle()
+        case .applyAny: await applyAllFilters(matchingAny: true)
+        }
+        return true
+    }
+
+    /// "Apply All": every checked line, joined with AND, or with OR.
+    public func applyAllFilters(matchingAny: Bool = false) async {
         let lines = filterLines.filter(\.isOn)
         guard !lines.isEmpty else {
             filterProblem = "No filter line is checked."
             return
         }
-        await apply(lines: lines)
+        await apply(lines: lines, matchingAny: matchingAny)
     }
 
     /// Whether the database can say which queries the filter runs.
@@ -758,9 +897,16 @@ public final class TableGridModel {
     public func showFilterQueries() {
         guard let previewer = browser as? PageQueryPreviewing else { return }
         do {
-            let filters = try filterLines.filter(\.isOn).map { try $0.filter(columns: columns.map(\.name)) }
-            filterQueries = try previewer.previewPage(table: table, schema: schema, filters: filters, sorts: effectiveSorts, limit: limit, offset: 0)
-                .joined(separator: "\n\n")
+            func queries(_ lines: [FilterLine]) throws -> String {
+                let filters = try lines.map { try $0.filter(columns: columns.map(\.name)) }
+                return try previewer.previewPage(table: table, schema: schema, filters: filters, sorts: effectiveSorts, limit: limit, offset: 0)
+                    .joined(separator: "\n\n")
+            }
+            filterQueries = try queries(filterLines.filter(\.isOn))
+            // With several lines, first what "Apply" on the line with the keyboard runs.
+            if filterLines.count > 1, let line = filterLines.first(where: { $0.id == keyboardLineID }) {
+                filterQueries = "-- This line\n\(try queries([line]))\n\n-- All checked lines\n\(filterQueries)"
+            }
             filterProblem = nil
             showsFilterQueries = true
         } catch {
@@ -775,11 +921,13 @@ public final class TableGridModel {
         await apply(lines: [])
     }
 
-    private func apply(lines: [FilterLine]) async {
+    private func apply(lines: [FilterLine], matchingAny: Bool = false) async {
         guard !blockedByChanges() else { return }
         let filters: [GridFilter]
         do {
-            filters = try lines.map { try $0.filter(columns: columns.map(\.name)) }
+            filters = try lines.enumerated().map { index, line in
+                GridFilter(try line.filter(columns: columns.map(\.name)).condition, orPrevious: matchingAny && index > 0)
+            }
         } catch {
             filterProblem = error.localizedDescription
             return
@@ -927,6 +1075,7 @@ public final class TableGridModel {
             pasted += 1
         }
         var skipped: [String] = []
+        batchDepth += 1
         if lines.count == 1, lines[0].count == 1 {
             for row in targets { put(lines[0][0], row: row, column: focus) }
         } else {
@@ -951,6 +1100,7 @@ public final class TableGridModel {
                 skipped.append("\(widthOver) value\(widthOver == 1 ? "" : "s") in a line had no column to the right")
             }
         }
+        batchDepth -= 1
         if locked > 0 {
             skipped.append("\(locked) cell\(locked == 1 ? "" : "s") cannot be changed")
         }
@@ -1220,12 +1370,6 @@ public final class TableGridModel {
         appliedLines = [line.id: line]
         showsFilterBar = true
         offset = 0
-    }
-
-    /// The first selected row as pairs of column and value, for the row detail panel.
-    public var detailRow: [(column: GridColumn, value: GridValue)]? {
-        guard let first = selectedRows.first, first < displayRowCount else { return nil }
-        return columns.enumerated().map { (column: $1, value: displayValue(row: first, column: $0) ?? .text("DEFAULT")) }
     }
 }
 

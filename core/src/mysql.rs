@@ -93,6 +93,36 @@ fn connect_error(e: mysql_async::Error, config: &ConnectionConfig) -> CoreError 
     }
 }
 
+/// The values of "enum('a','b')", in their order; none for another type.
+fn enum_values(column_type: &str) -> Vec<String> {
+    let Some(mut rest) = column_type
+        .strip_prefix("enum(")
+        .and_then(|t| t.strip_suffix(')'))
+    else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    while let Some(quoted) = rest.strip_prefix('\'') {
+        let mut value = String::new();
+        let mut chars = quoted.char_indices().peekable();
+        let mut end = quoted.len();
+        while let Some((at, c)) = chars.next() {
+            if c != '\'' {
+                value.push(c);
+            } else if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                chars.next();
+                value.push('\'');
+            } else {
+                end = at + 1;
+                break;
+            }
+        }
+        values.push(value);
+        rest = quoted[end..].trim_start_matches(',');
+    }
+    values
+}
+
 /// The file a LOAD DATA LOCAL INFILE statement names.
 fn local_file(sql: &str) -> Option<String> {
     let mut words = sql.trim_start();
@@ -656,6 +686,7 @@ impl SqlDriver for MysqlDriver {
                 ColumnInfo {
                     name: some_text(&r[0]),
                     data_type: some_text(&r[1]),
+                    enum_values: enum_values(&some_text(&r[1])),
                     nullable,
                     // MariaDB writes "NULL" for "no default" on a nullable column.
                     default_value: text(&r[3]).filter(|d| !(is_mariadb && nullable && d == "NULL")),
@@ -890,7 +921,16 @@ mod tests {
 
 #[cfg(test)]
 mod local_file_tests {
-    use super::local_file;
+    use super::{enum_values, local_file};
+
+    #[test]
+    fn reads_the_values_of_an_enum() {
+        assert_eq!(
+            enum_values("enum('sad','it''s ok','a,b','')"),
+            ["sad", "it's ok", "a,b", ""]
+        );
+        assert!(enum_values("varchar(20)").is_empty());
+    }
 
     #[test]
     fn finds_the_file_of_the_statement() {

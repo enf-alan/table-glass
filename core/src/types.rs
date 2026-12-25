@@ -295,6 +295,8 @@ pub struct ColumnInfo {
     pub comment: Option<String>,
     /// What else MySQL says about the column ("on update CURRENT_TIMESTAMP"); `None` elsewhere.
     pub extra: Option<String>,
+    /// The values an enum column takes, in their order; empty for any other column.
+    pub enum_values: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -354,6 +356,15 @@ pub enum FilterOperator {
     /// `LIKE` with the pattern as given (`%` and `_` are wildcards).
     Like,
     NotLike,
+    /// The same as `Like`, `NotLike`, `Contains`, `NotContains`, `HasPrefix` and
+    /// `HasSuffix` without regard to case. PostgreSQL has ILIKE for it; the LIKE of
+    /// the other engines is that way already.
+    ILike,
+    NotILike,
+    IContains,
+    NotIContains,
+    HasIPrefix,
+    HasISuffix,
     /// `LIKE '%value%'`, with wildcards in the value taken literally.
     Contains,
     /// The opposite of `Contains`.
@@ -374,7 +385,8 @@ pub enum FilterOperator {
     RawSql,
 }
 
-/// One condition on a table page. Conditions are joined with AND.
+/// One condition on a table page. Conditions are joined with AND, or with OR where
+/// one says so.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Filter {
     /// Ignored for `RawSql`.
@@ -390,6 +402,8 @@ pub struct Filter {
     /// negative operators (not equal, not like, not contains, not in, not between)
     /// it passes when the positive comparison holds for none of them.
     pub any_of: Vec<String>,
+    /// Joined to the condition before it with OR instead of AND.
+    pub or_previous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

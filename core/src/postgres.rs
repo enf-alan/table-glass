@@ -649,7 +649,9 @@ impl SqlDriver for PostgresDriver {
                                 AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
                         (a.attidentity <> '' \
                          OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false)), \
-                        col_description(a.attrelid, a.attnum) \
+                        col_description(a.attrelid, a.attnum), \
+                        ARRAY(SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid = a.atttypid \
+                              ORDER BY e.enumsortorder) \
                  FROM pg_attribute a \
                  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
                  WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped \
@@ -669,6 +671,7 @@ impl SqlDriver for PostgresDriver {
                 is_auto_increment: r.get(5),
                 comment: r.get(6),
                 extra: None,
+                enum_values: r.get(7),
             })
             .collect();
 

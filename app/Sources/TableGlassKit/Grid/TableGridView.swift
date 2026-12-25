@@ -16,7 +16,7 @@ struct TableGridView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> GridWithNumbers {
         let table = GridTableView()
         table.coordinator = context.coordinator
         table.dataSource = context.coordinator
@@ -47,17 +47,28 @@ struct TableGridView: NSViewRepresentable {
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         context.coordinator.table = table
-        return scroll
+        return GridWithNumbers(scroll: scroll, table: table)
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ view: GridWithNumbers, context: Context) {
+        let scroll = view.scroll
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let table = coordinator.table else { return }
         table.gridColor = NSColor(style.foreground.color).withAlphaComponent(0.12)
+        let settings = GridSettings.shared
+        scroll.autohidesScrollers = settings.hidesScrollers
+        scroll.scrollerStyle = settings.hidesScrollers ? NSScroller.preferredScrollerStyle : .legacy
+        view.showNumbers(
+            model.isQueryResult ? settings.numbersResultRows : settings.numbersTableRows, from: model.offset + 1, rows: model.displayRowCount,
+            ink: NSColor(style.foreground.color).withAlphaComponent(0.5)
+        )
+        if coordinator.shadesRows != settings.shadesRows {
+            coordinator.shadesRows = settings.shadesRows
+            table.enumerateAvailableRowViews { view, row in (view as? GridRowView)?.isShaded = settings.shadesRows && row % 2 == 1 }
+        }
         if coordinator.shownRevision != revision {
             coordinator.shownRevision = revision
             coordinator.rebuildColumns()
@@ -94,6 +105,9 @@ struct TableGridView: NSViewRepresentable {
         /// The text the cell being edited started with.
         private var editStart: String?
         var isSyncingSelection = false
+        var shadesRows = false
+        /// True while the columns are put in place, so that this is not taken for the user moving them.
+        private var isArranging = false
         /// The width chosen for each column, to tell it from a width the user set.
         private var automaticWidths: [String: CGFloat] = [:]
 
@@ -107,7 +121,10 @@ struct TableGridView: NSViewRepresentable {
 
         func rebuildColumns() {
             guard let table else { return }
-            let wanted = model.visibleColumns
+            isArranging = true
+            defer { isArranging = false }
+            let layout = model.columnLayout
+            let wanted = layout.sorted(model.visibleColumns) { $0.column.name }
             let existing = table.tableColumns.map(\.identifier.rawValue)
             if existing == wanted.map({ "c\($0.index)|\($0.column.name)" }) {
                 // Columns still at the width chosen for them grow to fit the new rows; a width the user set stays.
@@ -130,8 +147,12 @@ struct TableGridView: NSViewRepresentable {
                 tableColumn.headerToolTip = column.typeName.isEmpty ? column.name : "\(column.name) · \(column.typeName)"
                 tableColumn.minWidth = 40
                 tableColumn.maxWidth = 2000
-                tableColumn.width = widths[id] ?? Self.width(for: column, index: index, rows: model.rows)
-                automaticWidths[id] = tableColumn.width
+                if let kept = layout.widths[column.name] {
+                    tableColumn.width = kept
+                } else {
+                    tableColumn.width = widths[id] ?? Self.width(for: column, index: index, rows: model.rows)
+                    automaticWidths[id] = tableColumn.width
+                }
                 table.addTableColumn(tableColumn)
             }
         }
@@ -139,17 +160,24 @@ struct TableGridView: NSViewRepresentable {
         /// What the header menu and the Columns button ask for.
         func perform(_ request: TableGridModel.ColumnRequest) {
             guard let table else { return }
+            isArranging = true
+            defer { isArranging = false }
             switch request {
             case .fitToContent:
                 // Every column as wide as its widest value on this page, also past the usual 320 points.
+                var layout = model.columnLayout
                 for tableColumn in table.tableColumns {
                     guard let index = columnIndex(tableColumn) else { continue }
                     let fitted = Self.width(for: model.columns[index], index: index, rows: model.rows, most: 900, sample: 300)
                     tableColumn.width = fitted
-                    automaticWidths[tableColumn.identifier.rawValue] = fitted
+                    // Asked for by the user, so it is remembered like a width they dragged.
+                    automaticWidths[tableColumn.identifier.rawValue] = nil
+                    layout.widths[tableColumn.title] = Double(tableColumn.width)
                 }
+                model.columnLayout = layout
             case .resetPositions:
                 // Back to the order of the table.
+                model.columnLayout.order = []
                 let wanted = model.visibleColumns.map { "c\($0.index)|\($0.column.name)" }
                 for (position, id) in wanted.enumerated() {
                     let current = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
@@ -159,6 +187,12 @@ struct TableGridView: NSViewRepresentable {
                 guard row >= 0, row < table.numberOfRows else { return }
                 table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                 table.scrollRowToVisible(row)
+            case .cell(let row, let name):
+                guard row >= 0, row < table.numberOfRows else { return }
+                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                table.scrollRowToVisible(row)
+                if let position = table.tableColumns.firstIndex(where: { $0.title == name }) { table.scrollColumnToVisible(position) }
+                refreshFocus()
             case .jump(let name):
                 guard let position = table.tableColumns.firstIndex(where: { $0.title == name }) else { return }
                 table.scrollColumnToVisible(position)
@@ -167,6 +201,18 @@ struct TableGridView: NSViewRepresentable {
                 table.highlightedTableColumn = table.tableColumns[position]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak table] in table?.highlightedTableColumn = nil }
             }
+        }
+
+        func tableViewColumnDidMove(_ notification: Notification) {
+            guard !isArranging, let table else { return }
+            // Hidden columns are not in the table; they go after the shown ones, in their own order.
+            let shown = table.tableColumns.map(\.title)
+            model.columnLayout.order = shown + model.columns.map(\.name).filter { !shown.contains($0) }
+        }
+
+        func tableViewColumnDidResize(_ notification: Notification) {
+            guard !isArranging, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
+            model.columnLayout.widths[column.title] = Double(column.width)
         }
 
         /// A width that fits the header and the first rows, between 60 and 320 points.
@@ -266,7 +312,8 @@ struct TableGridView: NSViewRepresentable {
                 ? NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: foreground.withAlphaComponent(0.6)])
                 : NSAttributedString(string: text, attributes: [.foregroundColor: cell.textField?.textColor ?? foreground])
             // A changed cell is tinted until Commit or Discard.
-            cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? NSColor.systemYellow.withAlphaComponent(0.30).cgColor : nil
+            cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? NSColor.systemYellow.withAlphaComponent(0.30).cgColor
+                : model.find.isShown && model.find.matchedCells.contains(GridSearch.Match(row: row, column: index)) ? NSColor.systemOrange.withAlphaComponent(0.25).cgColor : nil
             frame(cell, current: tableView.selectedRowIndexes.contains(row) && index == model.currentColumn)
             return cell
         }
@@ -410,6 +457,7 @@ struct TableGridView: NSViewRepresentable {
             view.identifier = id
             view.tint = NSColor(parent.style.accent.color)
             view.state = model.rowState(row)
+            view.isShaded = shadesRows && row % 2 == 1
             return view
         }
 
@@ -467,7 +515,8 @@ struct TableGridView: NSViewRepresentable {
             let row = table.row(for: field), tableColumn = table.column(for: field)
             let start = editStart
             editStart = nil
-            let cancelled = (notification.userInfo?["NSTextMovement"] as? Int) == NSTextMovement.cancel.rawValue
+            let movement = notification.userInfo?["NSTextMovement"] as? Int
+            let cancelled = movement == NSTextMovement.cancel.rawValue
             if row >= 0, tableColumn >= 0, let index = columnIndex(table.tableColumns[tableColumn]), !cancelled, field.stringValue != start {
                 model.setText(field.stringValue, row: row, column: index)
             } else if row >= 0, tableColumn >= 0 {
@@ -475,6 +524,26 @@ struct TableGridView: NSViewRepresentable {
                 table.reloadData(forRowIndexes: [row], columnIndexes: [tableColumn])
             }
             table.window?.makeFirstResponder(table)
+            // Tab goes on to the next cell of the row, ⇧Tab to the one before.
+            let step = movement == NSTextMovement.tab.rawValue ? 1 : movement == NSTextMovement.backtab.rawValue ? -1 : 0
+            guard step != 0, row >= 0, tableColumn >= 0 else { return }
+            // The changed cell is drawn here, so that the update after this one does not draw over the new edit.
+            shownEditRevision = model.editRevision
+            table.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(0..<table.numberOfColumns))
+            var next = tableColumn + step
+            while next >= 0, next < table.numberOfColumns {
+                if let index = columnIndex(table.tableColumns[next]), model.canEdit(row: row, column: index) {
+                    let target = next
+                    DispatchQueue.main.async { [weak self, weak table] in
+                        guard let self, let table, row < table.numberOfRows, target < table.numberOfColumns else { return }
+                        self.focus(tableColumn: target)
+                        table.scrollColumnToVisible(target)
+                        self.beginEdit(row: row, tableColumn: target)
+                    }
+                    return
+                }
+                next += step
+            }
         }
 
         /// Esc in a cell leaves it unchanged.
@@ -513,6 +582,54 @@ struct TableGridView: NSViewRepresentable {
             }
         }
 
+        /// "Set Value" of a cell.
+        private func valueMenu(row: Int, column index: Int) -> NSMenu {
+            let values = NSMenu()
+            values.autoenablesItems = false
+            func add(_ title: String, enabled: Bool, _ action: @escaping @MainActor () -> Void) {
+                let item = ClosureMenuItem(title: title, run: action)
+                item.isEnabled = enabled
+                values.addItem(item)
+            }
+            let canSet = model.canEdit(row: row, column: index)
+            add("EMPTY", enabled: canSet) { self.model.setValue(.text(""), row: row, column: index) }
+            values.addItem(.separator())
+            add("NULL", enabled: canSet) { self.model.setValue(.null, row: row, column: index) }
+            add("DEFAULT", enabled: canSet && model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
+            if let now = model.now(column: index) {
+                add("NOW()", enabled: canSet) { self.model.setValue(now, row: row, column: index) }
+            }
+            if let choices = model.valueChoices(column: index) {
+                values.addItem(.separator())
+                for choice in choices { add(choice.display, enabled: canSet) { self.model.setValue(choice, row: row, column: index) } }
+            }
+            values.addItem(.separator())
+            add("Add a file...", enabled: model.canSetFile(row: row, column: index)) { self.addFile(row: row, column: index) }
+            if case .binary(let data)? = model.displayValue(row: row, column: index), !data.isEmpty {
+                add("Save as...", enabled: true) {
+                    do {
+                        try BinaryKind.save(data, name: self.model.columns[index].name)
+                    } catch {
+                        self.model.editProblem = "The file could not be saved: \(error.localizedDescription)"
+                    }
+                }
+            }
+            return values
+        }
+
+        /// ⌥Return and ⌥-click: the "Set Value" menu under the cell.
+        func popUpValueMenu(row: Int, tableColumn: Int) {
+            guard let table, row >= 0, row < table.numberOfRows, tableColumn >= 0, tableColumn < table.numberOfColumns,
+                  let index = columnIndex(table.tableColumns[tableColumn])
+            else { return }
+            if let reason = model.readOnlyReason {
+                model.editProblem = reason
+                return
+            }
+            let frame = table.frameOfCell(atColumn: tableColumn, row: row)
+            valueMenu(row: row, column: index).popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.maxY), in: table)
+        }
+
         /// The menu of a cell, built for the cell under the pointer.
         private func buildRowMenu(_ menu: NSMenu) {
             guard let table else { return }
@@ -548,17 +665,7 @@ struct TableGridView: NSViewRepresentable {
             let editable = model.isEditable
             add("Quick Look Editor", enabled: onCell) { self.quickLook(row: row, tableColumn: table.clickedColumn) }
             shortcut("\r")
-            let values = NSMenu()
-            values.autoenablesItems = false
-            if onCell, let index {
-                let canSet = model.canEdit(row: row, column: index)
-                add("EMPTY", to: values, enabled: canSet) { self.model.setValue(.text(""), row: row, column: index) }
-                values.addItem(.separator())
-                add("NULL", to: values, enabled: canSet) { self.model.setValue(.null, row: row, column: index) }
-                add("DEFAULT", to: values, enabled: canSet && self.model.rowState(row) == .inserted) { self.model.setValue(nil, row: row, column: index) }
-                values.addItem(.separator())
-                add("Add a file...", to: values, enabled: self.model.canSetFile(row: row, column: index)) { self.addFile(row: row, column: index) }
-            }
+            let values = onCell ? index.map { valueMenu(row: row, column: $0) } ?? NSMenu() : NSMenu()
             submenu("Set Value", values, enabled: onCell)
             menu.addItem(.separator())
             add("Refresh") { self.parent.run { await $0.reload() } }
@@ -746,6 +853,9 @@ final class GridTableView: NSTableView {
         coordinator?.pasteToSelectedCells()
     }
 
+    @objc func undo(_ sender: Any?) { coordinator?.parent.model.undo() }
+    @objc func redo(_ sender: Any?) { coordinator?.parent.model.redo() }
+
     /// ⌘↩ while the grid has the keyboard: the Quick Look Editor of the current cell.
     /// Asked before the menus, where ⌘↩ is "Run Current Query" for the editor.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -773,7 +883,17 @@ final class GridTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let tableColumn = column(at: point)
-        if row(at: point) >= 0, tableColumn >= 0 { coordinator?.focus(tableColumn: tableColumn) }
+        if row(at: point) >= 0, tableColumn >= 0 {
+            coordinator?.focus(tableColumn: tableColumn)
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option {
+                coordinator?.popUpValueMenu(row: row(at: point), tableColumn: tableColumn)
+                return
+            }
+        } else if event.clickCount == 2, point.y > (numberOfRows > 0 ? rect(ofRow: numberOfRows - 1).maxY : 0), let model = coordinator?.parent.model, model.isEditable {
+            // A double-click in the empty space under the rows adds one.
+            model.addRow()
+            return
+        }
         super.mouseDown(with: event)
         coordinator?.refreshFocus()
     }
@@ -798,6 +918,15 @@ final class GridTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, event.keyCode == 49 {
+            // Space: the row detail sidebar.
+            NSApp.sendAction(#selector(AppCommands.toggleRightSidebar(_:)), to: nil, from: self)
+            return
+        }
+        if modifiers == .option, event.keyCode == 36, let coordinator, let row = selectedRowIndexes.first {
+            coordinator.popUpValueMenu(row: row, tableColumn: coordinator.focusedTableColumn ?? 0)
+            return
+        }
         if modifiers.isEmpty, let coordinator, !selectedRowIndexes.isEmpty {
             // Delete marks the selected rows; Return edits the first visible cell of the row.
             if event.keyCode == 51 || event.keyCode == 117 {
@@ -836,6 +965,8 @@ final class GridTableView: NSTableView {
         }
         if let model = coordinator?.parent.model {
             switch item.action {
+            case #selector(undo(_:)): return model.canUndo
+            case #selector(redo(_:)): return model.canRedo
             case #selector(copySelectedCells(_:)):
                 return !selectedRowIndexes.isEmpty && model.currentColumn != nil
             case #selector(paste(_:)):
@@ -861,8 +992,17 @@ final class GridRowView: NSTableRowView {
         didSet { if state != oldValue { needsDisplay = true } }
     }
 
+    /// Every second row, when Preferences > Table says so.
+    var isShaded = false {
+        didSet { if isShaded != oldValue { needsDisplay = true } }
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
+        if isShaded {
+            NSColor.gray.withAlphaComponent(0.13).setFill()
+            bounds.fill()
+        }
         let colour: NSColor? = switch state {
         case .normal: nil
         case .deleted: NSColor.systemRed.withAlphaComponent(0.22)
@@ -886,4 +1026,86 @@ final class GridRowView: NSTableRowView {
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// The scrolling grid, with room for the line numbers at its left.
+final class GridWithNumbers: NSView {
+    let scroll: NSScrollView
+    private let numbers: RowNumbers
+
+    init(scroll: NSScrollView, table: NSTableView) {
+        self.scroll = scroll
+        numbers = RowNumbers(table: table)
+        super.init(frame: .zero)
+        numbers.isHidden = true
+        addSubview(numbers)
+        addSubview(scroll)
+        // The numbers move with the rows.
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func scrolled(_ notification: Notification) { if !numbers.isHidden { numbers.needsDisplay = true } }
+
+    func showNumbers(_ shown: Bool, from first: Int, rows: Int, ink: NSColor) {
+        numbers.first = first
+        numbers.ink = ink
+        numbers.isHidden = !shown
+        numbers.needsDisplay = true
+        let wanted = shown ? RowNumbers.width(for: first + max(rows, 1) - 1) : 0
+        if wanted != numbers.frame.width {
+            numbers.frame.size.width = wanted
+            needsLayout = true
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let width = numbers.isHidden ? 0 : numbers.frame.width
+        numbers.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
+        scroll.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
+    }
+}
+
+/// The line numbers at the left of the rows. They count on from page to page.
+private final class RowNumbers: NSView {
+    var first = 1
+    var ink = NSColor.secondaryLabelColor
+    private weak var table: NSTableView?
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+
+    init(table: NSTableView) {
+        self.table = table
+        super.init(frame: .zero)
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    static func width(for last: Int) -> CGFloat {
+        ((String(last) as NSString).size(withAttributes: [.font: font]).width + 14).rounded(.up)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let table, let clip = table.enclosingScrollView?.contentView else { return }
+        // Not beside the header, which the rows scroll under.
+        let top = table.headerView.map { convert($0.bounds, from: $0).maxY } ?? 0
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)).clip()
+        let rows = table.rows(in: clip.documentVisibleRect)
+        for row in rows.location..<(rows.location + rows.length) {
+            let text = String(first + row) as NSString
+            let look: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: ink]
+            let size = text.size(withAttributes: look)
+            let frame = convert(table.rect(ofRow: row), from: table)
+            text.draw(at: NSPoint(x: bounds.width - size.width - 6, y: frame.midY - size.height / 2), withAttributes: look)
+        }
+    }
 }
