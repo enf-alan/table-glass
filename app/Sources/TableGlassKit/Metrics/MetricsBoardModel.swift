@@ -97,6 +97,17 @@ public final class MetricsBoardModel {
         show(store.boards.first?.id)
     }
 
+    /// The Assistant beside the board; each board has a chat of its own.
+    var showsAssistant = false
+    @ObservationIgnored private var chats: [UUID: ChatModel] = [:]
+    func assistant(_ id: UUID) -> ChatModel {
+        if let chat = chats[id] { return chat }
+        let made = ChatModel(.board(self, id))
+        chats[id] = made
+        return made
+    }
+    func stopAssistants() { chats.values.forEach { $0.stop() } }
+
     public var board: MetricsBoard? { store[selectedBoardID] }
     public var isLocked: Bool { board?.isLocked ?? true }
 

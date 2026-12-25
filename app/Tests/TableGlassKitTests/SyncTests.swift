@@ -98,7 +98,10 @@ struct SyncTests {
         #expect(model.plan?.items.first?.unit.creates == true)
         model.confirm()
         await finish(model)
-        #expect(servers.created == ["copy"] && model.to.databases.contains("copy"))
+        #expect(servers.created == ["copy"])
+        // The list is read again after the sync has ended.
+        for _ in 0..<400 where !model.to.databases.contains("copy") { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.to.databases.contains("copy"))
     }
 
     @Test("Itself, an older server and tables others are built on are refused; dependents can be added")

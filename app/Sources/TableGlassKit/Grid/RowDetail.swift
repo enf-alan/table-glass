@@ -227,6 +227,7 @@ private struct RowDetailFields: View {
                     .uiID("detail.search", text: search.search.text.isEmpty ? "" : matches.isEmpty ? "No match" : "\(min(search.current, matches.count - 1) + 1) of \(matches.count)")
                 Menu {
                     Toggle("Auto Pretty JSON", isOn: $settings.prettyJSON)
+                    Toggle("Enable LLM Chat", isOn: Bindable(ChatSettings.shared).isOn)
                 } label: {
                     Image(systemName: "gearshape")
                 }

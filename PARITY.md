@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1140 built, 16 partly, 25 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1141 built, 17 partly, 23 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -141,6 +141,7 @@ Compared so far:
 - 2026-12-25: connection sources (Extras item 8). Folders of shared connections show in the list next to those of this Mac: add, reload, rename, show in Finder, remove, read-only and missing folders, moving connections between them. A script that came with a shared connection is asked about before it runs, and so is a server that changed after its password was saved. Shared query folders were built before. Not yet compared with the running TablePlus.
 - 2026-12-25: Sync Database and scheduled tasks (Extras items 5 and 6). Copying structure and data between PostgreSQL databases and between MySQL and MariaDB, from and to folders of dump files, with a plan before and a way back after a failure. Backups and syncs that repeat, with scripts, kept files, approval, history and logs. Backup and Restore now also work through SSH. Tried on the test servers only; not yet compared with the running TablePlus.
 - 2026-12-25: MCP server built (Extras 2): Preferences > MCP, access tokens, approval, activity window, `tableglass-mcp`, client setup for Claude Code and Codex, and the Metrics Board tools. Not compared side by side with TablePlus.
+- 2026-12-25: Assistant built (Extras 1): the second tab of the right sidebar, on the Diagram and the Metrics Board too, and Preferences > AI Agent. GitHub Copilot is left out: it needs an app registered at GitHub. Tried with a stand-in provider only, not compared side by side with TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1008,7 +1009,7 @@ The right sidebar. Its first tab, "Details", shows the selected row as a form. T
 | DET-16 | Search options: match case, whole word, regular expression; loose (default) or contains matching | Magnifier menu of the search field | SQL; Redis ?; Mongo ? | open, built |
 | DET-17 | Edit several selected rows at once: a value typed in a field goes to all of them (how differing values are shown ?) | Select several rows, edit a field | SQL; Redis ?; Mongo ? | open, built |
 | DET-18 | Show the form of a column, index or other structure row when the structure view has focus | Space in the structure view | SQL | open, built |
-| DET-19 | Turn the AI chat tab on or off (see Extras) | Sidebar settings button > "Enable LLM Chat" | all | open, not built: There is no AI chat tab and no sidebar settings button |
+| DET-19 | Turn the AI chat tab on or off (see Extras) | Sidebar settings button > "Enable LLM Chat" | all | open, built |
 
 ## Quick Look and value editors (QL)
 
@@ -1732,7 +1733,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-54 | AI Agent pane (see Extras) | Settings > AI Agent | all | open, not built: No AI Agent pane |
+| PREF-54 | AI Agent pane (see Extras) | Settings > AI Agent | all | open, partly: No GitHub Copilot sign-in: it needs an app registered at GitHub for TableGlass |
 | PREF-55 | MCP pane (see Extras) | Settings > MCP | all | open, built |
 | PREF-56 | License pane | Settings > License | all | left out (licence screens) |
 | PREF-57 | About pane: version and build | Settings > About | all | open, built |
@@ -1965,7 +1966,7 @@ These parts of TablePlus are not built. Rows that belong to them are marked `lef
 
 Large functions of TablePlus 27.5.0 that go beyond a classic database client. Alan decided on 2026-12-22 to include them: items 1 to 8 and 11 are in scope and are built in their own phase, after the Redis and MongoDB screens. Items 9 and 10 are still open, with a default written on each. Where the menu bar, the toolbar or a settings pane has an entry for one of them, that entry has a row above with status `open` and a pointer to this section. Their inner screens have no rows yet: each item gets its own area of rows, written from the running app, before it is built.
 
-1. **AI chat ("Assistant")**. A second tab in the right sidebar where the user asks a language model to write or explain queries. It can take the structure of chosen tables as context, run read-only queries on its own and ask for approval before other queries. Providers: OpenAI, Anthropic, Google AI, OpenRouter, DeepSeek, Ollama, GitHub Copilot, the Codex and Claude command line tools, any OpenAI-compatible server, any agent that speaks the Agent Client Protocol. Screens: chat, context picker, chat history, approval popover, Settings > AI Agent. The Diagram and Metrics Board windows have the same Assistant button. About 30 functions.
+1. **AI chat ("Assistant")** (built 2026-12-25, without the GitHub Copilot sign-in). A second tab in the right sidebar where the user asks a language model to write or explain queries. It can take the structure of chosen tables as context, run read-only queries on its own and ask for approval before other queries. Providers: OpenAI, Anthropic, Google AI, OpenRouter, DeepSeek, Ollama, GitHub Copilot, the Codex and Claude command line tools, any OpenAI-compatible server, any agent that speaks the Agent Client Protocol. Screens: chat, context picker, chat history, approval popover, Settings > AI Agent. The Diagram and Metrics Board windows have the same Assistant button. About 30 functions.
 2. **MCP server and integrations**. A local server inside the app that lets outside AI tools list and open saved connections and run queries. Settings > MCP: enable, port, remote access over TLS with a certificate export, access tokens with permissions (read only, read and write, full, per connection) and connection limits, one-click setup for coding agents, approval before risky queries. An "Integrations Activity" window logs every request with search, time range and token filters, CSV export, and a list of connected clients that can be disconnected. A helper command line tool is bundled. About 40 functions.
 3. **Metrics Board**. A window (Tools > Show Metrics Board, toolbar "Metrics") with dashboards made of items placed on a canvas: data table, scoreboard, bar, line and pie chart, exporter, importer, input field, button, connection, dropdown. Items run queries, can refresh on a timer and can be connected to each other. Boards can be created, renamed, duplicated, deleted, imported, exported and locked. About 60 functions.
 4. **Diagram window**. Tools > Show Diagram, and "Show Diagram" on an item: tables drawn as cards with their columns and foreign key lines. Toolbar: workspace, schema, add table, undo, redo, zoom in, zoom out, reset zoom, sort (by name or column count), rearrange, search, Assistant. Tables and keys can be edited on the canvas and committed; a diagram file can be opened. About 30 functions.

@@ -46,6 +46,7 @@ public final class MCPCenter {
     @ObservationIgnored private let secrets: NamedSecrets
     @ObservationIgnored private var server: HTTPServer?
     @ObservationIgnored private var attempt = 0
+    @ObservationIgnored static weak var shared: MCPCenter?
     @ObservationIgnored private var helper: AccessToken?
     /// Requests that are being worked on, by client and number.
     @ObservationIgnored private var running: [String: Task<JSONValue, Never>] = [:]
@@ -62,6 +63,7 @@ public final class MCPCenter {
         allowsRemote = defaults.bool(forKey: "mcp.remote")
         asksBeforeChanges = defaults.object(forKey: "mcp.approval") as? Bool ?? true
         makesHelperToken = defaults.object(forKey: "mcp.helperToken") as? Bool ?? true
+        Self.shared = self
         let decoder = JSONDecoder()
         if let data = try? Data(contentsOf: tokenFile) {
             do { tokens = try decoder.decode([AccessToken].self, from: data) } catch { problem = "The access tokens could not be read. The file is still at \(tokenFile.path)." }

@@ -244,6 +244,19 @@ public final class WorkspaceModel {
     public var showsSidebar = true
     public var showsConsole = false
     public var showsDetail = false
+    /// The right sidebar shows the Assistant instead of the row.
+    public var showsAssistant = false
+    @ObservationIgnored private var chat: ChatModel?
+    var assistant: ChatModel {
+        if let chat { return chat }
+        let made = ChatModel(.workspace(self))
+        chat = made
+        return made
+    }
+    func showAssistant() {
+        showsAssistant = true
+        showsDetail = true
+    }
     public var sidebarMode: SidebarMode = .items
     public var sidebarSearch = ""
     /// How the search field matches: loosely, or as its menu says.
@@ -341,7 +354,10 @@ public final class WorkspaceModel {
                 guard let self, self.backend?.statementLog == nil, let grid, let sent = grid.readStatements else { return }
                 self.logStatement(page ? sent.page : sent.count, kind: .background)
             }
-            grid.documentView?.showSidebar = { [weak self] in self?.showsDetail = true }
+            grid.documentView?.showSidebar = { [weak self] in
+                self?.showsAssistant = false
+                self?.showsDetail = true
+            }
             grid.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             if let editor = backend as? StructureEditing {
                 let structure = StructureModel(
@@ -1247,6 +1263,7 @@ public final class WorkspaceModel {
 
     public func disconnect() async {
         attempt += 1
+        chat?.stop()
         MetricsWindowController.workspaceClosed(self)
         AgentDesk.shared?.workspaceClosed(self)
         schemaLoad?.cancel()

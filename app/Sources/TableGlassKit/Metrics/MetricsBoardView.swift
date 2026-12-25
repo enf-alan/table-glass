@@ -26,6 +26,10 @@ struct MetricsBoardView: View {
                 Rectangle().fill(style[.sectionSeparator]).frame(width: 1)
                 BoardSettings(model: model, style: style).frame(width: 300)
             }
+            if model.showsAssistant, ChatSettings.shared.isOn, let board = model.board {
+                Rectangle().fill(style[.sectionSeparator]).frame(width: 1)
+                ChatView(model: model.assistant(board.id), style: style).id(board.id).frame(width: 320)
+            }
         }
         .foregroundStyle(style.foreground.color)
         .tint(style.accent.color)
@@ -176,6 +180,9 @@ private struct BoardBar: View {
                 } label: { Image(systemName: "grid") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("Grid, connections and arranging").accessibilityLabel("Grid").uiID("board.grid")
+            }
+            if ChatSettings.shared.isOn, model.board != nil {
+                BoardIcon(model.showsAssistant ? "Hide the Assistant" : "Ask the Assistant", "sparkles", "board.assistant", isOn: model.showsAssistant) { model.showsAssistant.toggle() }
             }
             BoardIcon("Go back to the workspace", "cylinder.split.1x2", "board.database") { if let origin = model.origin { model.environment.show(origin) } }
         }

@@ -39,6 +39,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
     case security = "Security"
     case connections = "Connections"
     case keymap = "Keymap"
+    case ai = "AI Agent"
     case mcp = "MCP"
     case about = "About"
 
@@ -51,6 +52,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
         case .security: "lock.shield"
         case .connections: "externaldrive.connected.to.line.below"
         case .keymap: "keyboard"
+        case .ai: "sparkles"
         case .mcp: "point.3.connected.trianglepath.dotted"
         case .about: "info.circle"
         }
@@ -73,6 +75,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case passcode, changePasscode, passcodeTouchID, autoLock, safeModeTouchID
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
+    case aiAgent
     case mcpServer
     case version, acknowledgements
 
@@ -90,6 +93,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont: .themes
         case .passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
+        case .aiAgent: .ai
         case .mcpServer: .mcp
         case .version, .acknowledgements: .about
         }
@@ -160,6 +164,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .defaultSafeMode: "Default Safe Mode for new connection"
         case .warnsWithoutWhere: "Warn before UPDATE or DELETE without WHERE"
         case .shortcuts: "Keyboard shortcuts"
+        case .aiAgent: "Assistant"
         case .mcpServer: "MCP Server"
         case .version: "Version"
         }
@@ -213,6 +218,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .defaultSafeMode: "alert silent protection"
         case .warnsWithoutWhere: "all rows protection"
         case .shortcuts: "keymap keys hotkey " + KeyAction.allCases.map(\.title).joined(separator: " ")
+        case .aiAgent: "ai agent llm chat assistant openai anthropic claude google gemini openrouter deepseek ollama codex acp api key model provider"
         case .mcpServer: "ai agent claude codex cursor token port remote integrations activity approval"
         case .version: "build about"
         }
@@ -259,6 +265,7 @@ public final class SettingsModel {
 
     /// The MCP pane; `nil` in tests of the other panes.
     var mcp: MCPPaneModel?
+    var ai: AIPaneModel?
 
     /// Fonts & Themes.
     public let themes = ThemeSettingsModel()
@@ -341,6 +348,8 @@ struct SettingsView: View {
                     ThemesPane(model: model.themes, appearance: appearance, themes: appearance.themes)
                 } else if !model.isSearching, model.pane == .mcp, let mcp = model.mcp {
                     MCPPane(model: mcp)
+                } else if !model.isSearching, model.pane == .ai, let ai = model.ai {
+                    AIPane(model: ai)
                 } else if items.isEmpty {
                     Text("No settings match \"\(model.search.trimmingCharacters(in: .whitespaces))\".")
                         .foregroundStyle(.secondary)
@@ -372,7 +381,7 @@ struct SettingsView: View {
                     .scrollIndicators(.visible)
                 }
                 if !model.isSearching { footer }
-                if model.isSearching || (![.keymap, .themes, .mcp].contains(model.pane)) { Spacer(minLength: 0) }
+                if model.isSearching || (![.keymap, .themes, .ai, .mcp].contains(model.pane)) { Spacer(minLength: 0) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -558,6 +567,7 @@ struct SettingsView: View {
             .frame(width: 200, alignment: .leading)
             .uiID("settings.defaultSafeMode", text: settings.defaultSafeMode.label)
         case .warnsWithoutWhere: toggle($settings.warnsWithoutWhere, id: "settings.warnsWithoutWhere")
+        case .aiAgent: Button("Open AI Agent...") { model.search = ""; model.pane = .ai }.uiID("settings.aiAgent")
         case .mcpServer: Button("Open MCP...") { model.search = ""; model.pane = .mcp }.uiID("settings.mcpServer")
         case .shortcuts:
             Button("Show Keymap") {
@@ -597,7 +607,7 @@ struct SettingsView: View {
             note("These apply to every table and query result.")
         case .editor:
             note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-. The tabular indent types line the keywords up in a column of fixed width and ignore the indent settings.")
-        case .themes, .keymap, .mcp:
+        case .themes, .keymap, .ai, .mcp:
             EmptyView()
         case .connections:
             if model.folderChanges >= 0, DataFolders.Kind.allCases.contains(where: { DataFolders().folder($0) != DataFolders.running[$0] }) {

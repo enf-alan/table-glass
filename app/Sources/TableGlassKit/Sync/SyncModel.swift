@@ -468,7 +468,7 @@ public final class SyncModel {
         }
         running = nil
         // The databases that were made are on the server now.
-        if let connection = to.place?.connection, let names = try? await services.databases(connection) {
+        if let connection = to.place?.connection, let names = try? await services.databases(connection), to.place?.connection?.id == connection.id {
             to.databases = names.filter { !["information_schema", "performance_schema", "mysql", "sys"].contains($0) }
             newDatabases.removeAll(where: to.databases.contains)
         }
