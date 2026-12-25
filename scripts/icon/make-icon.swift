@@ -1,6 +1,6 @@
-// Draws the TableGlass icon: a glass table whose top is a data table with one lit cell.
+// Draws the TableGlass icon: a stained glass window that is a table, with a header row and three columns.
 //   swift scripts/icon/make-icon.swift <out.png> [small]      (1024 x 1024)
-// "small" is the same table with fewer, stronger parts, for sizes up to 64 pixels.
+// "small" is the same window, larger and with wider gaps, for sizes up to 64 pixels.
 // scripts/icon/make-icon.sh turns the two pictures into app/Resources/AppIcon.icns.
 import AppKit
 import SwiftUI
@@ -56,79 +56,52 @@ func shadow(down: CGFloat, blur: CGFloat, _ shade: CGColor, _ draw: () -> Void) 
 
 // The body: the rounded square macOS icons have, with a soft shadow under it.
 let body = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 186)
-shadow(down: 12, blur: 26, color(0, 0.32)) { fill(body, color(0x0B3B34)) }
-fill(body, from: color(0x1E7A60), to: color(0x0B3B34), CGPoint(x: 512, y: 100), CGPoint(x: 512, y: 924))
+shadow(down: 12, blur: 26, color(0, 0.32)) { fill(body, color(0x101117)) }
+fill(body, from: color(0x23252E), to: color(0x101117), CGPoint(x: 512, y: 100), CGPoint(x: 512, y: 924))
+
+// The panes: the header row in gold, the others each in a colour of its own.
+let panes: [[(UInt32, UInt32)]] = [
+    [(0xFFD84D, 0xF7A823), (0xFFD84D, 0xF7A823), (0xFFD84D, 0xF7A823)],
+    [(0x4FB4FF, 0x1B6FE0), (0xFF6B5C, 0xDE2F43), (0x5FE0B0, 0x159A78)],
+    [(0xB48CFF, 0x6A3FD8), (0x54D6E8, 0x128DB4), (0xFF9D5C, 0xEE5F22)],
+]
+let widths: [CGFloat] = [0.27, 0.43, 0.30], heights: [CGFloat] = [0.24, 0.38, 0.38]
+let gap: CGFloat = small ? 30 : 20
+let window = CGRect(x: 512, y: 512, width: 0, height: 0).insetBy(dx: small ? -338 : -298, dy: small ? -338 : -298)
+let frame = rounded(window, small ? 84 : 74)
 
 ctx.saveGState()
 ctx.addPath(body)
 ctx.clip()
-if small {
-    ctx.translateBy(x: 512, y: 512)
-    ctx.scaleBy(x: 1.13, y: 1.13)
-    ctx.translateBy(x: -512, y: -508)
-}
-
-/// A place on the table's top, seen from a corner: `u` runs to the right, `v` to the left, both 0...1.
-func place(_ u: CGFloat, _ v: CGFloat, down: CGFloat = 0) -> CGPoint {
-    CGPoint(x: 512 + (u - v) * 320, y: 236 + (u + v) * 176 + down)
-}
-
-func tile(_ u: ClosedRange<CGFloat>, _ v: ClosedRange<CGFloat>, radius: CGFloat, down: CGFloat = 0) -> CGPath {
-    let corners = [
-        place(u.lowerBound, v.lowerBound, down: down), place(u.upperBound, v.lowerBound, down: down),
-        place(u.upperBound, v.upperBound, down: down), place(u.lowerBound, v.upperBound, down: down),
-    ]
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: (corners[0].x + corners[3].x) / 2, y: (corners[0].y + corners[3].y) / 2))
-    for i in 0..<4 { path.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % 4], radius: radius) }
-    path.closeSubpath()
-    return path
-}
-
-// The floor's shadow and the legs.
-fill(CGPath(ellipseIn: CGRect(x: 212, y: 696, width: 600, height: 148), transform: nil), color(0x04211D, 0.4))
-let legWidth: CGFloat = small ? 56 : 34
-func leg(_ u: CGFloat, _ v: CGFloat, height: CGFloat, alpha: CGFloat) {
-    let top = place(u, v)
-    let path = rounded(CGRect(x: top.x - legWidth / 2, y: top.y, width: legWidth, height: height), legWidth * 0.45)
-    fill(path, from: color(0xEFFFF8, alpha), to: color(0x9FE3CC, alpha), CGPoint(x: top.x - legWidth / 2, y: 0), CGPoint(x: top.x + legWidth / 2, y: 0))
-}
-let side: CGFloat = small ? 0.10 : 0.08
-if !small { leg(0.09, 0.09, height: 250, alpha: 0.35) }
-leg(1 - side, side, height: 236, alpha: 0.95)
-leg(side, 1 - side, height: 236, alpha: 0.95)
-leg(0.91, 0.91, height: 224, alpha: 1)
-
-// The glass plate: its edge, then its top.
-let thickness = small ? 44 : 34
-for down in stride(from: thickness, through: 0, by: -1) {
-    fill(tile(0...1, 0...1, radius: 26, down: CGFloat(down)), color(down > thickness - 7 ? 0x4DB894 : 0x7FE3C3))
-}
-let top = tile(0...1, 0...1, radius: 26)
-fill(top, color(0x2E9C7D))
-fill(top, from: color(0xFFFFFF, 0.85), to: color(0xA8F0D6, small ? 0.8 : 0.55), CGPoint(x: 260, y: 240), CGPoint(x: 760, y: 590))
-
-// The data table on it: a header row, two more rows, and one lit cell.
-let lines: [CGFloat] = [0.07, 0.355, 0.645, 0.93]
-let gap: CGFloat = small ? 0.026 : 0.018
-for u in 0..<3 {
-    for v in 0..<3 {
-        let cell = tile(lines[u] + gap...lines[u + 1] - gap, lines[v] + gap...lines[v + 1] - gap, radius: 13)
-        if u == 1, v == 1 {
-            shadow(down: 0, blur: small ? 0 : 40, color(0xFFC542, small ? 0 : 0.9)) { fill(cell, color(small ? 0xFF9F0A : 0xFFB31F)) }
-        } else {
-            fill(cell, color(0x12604D, v == 0 ? (small ? 0.85 : 0.62) : (small ? 0.5 : 0.26)))
-        }
+// The light that falls through it.
+shadow(down: 0, blur: small ? 0 : 70, color(0xFF8A5C, small ? 0 : 0.35)) { fill(frame, color(0x15161C)) }
+ctx.addPath(frame)
+ctx.clip()
+var y = window.minY
+for (row, height) in heights.enumerated() {
+    let h = (window.height - 2 * gap) * height
+    var x = window.minX
+    for (column, width) in widths.enumerated() {
+        let w = (window.width - 2 * gap) * width
+        let (light, deep) = panes[row][column]
+        fill(rounded(CGRect(x: x, y: y, width: w, height: h), 16), from: color(light), to: color(deep), CGPoint(x: x, y: y), CGPoint(x: x + w * 0.6, y: y + h))
+        x += w + gap
     }
+    y += h + gap
 }
-stroke(top, color(0xFFFFFF, 0.8), 6)
+// A reflection across the glass.
+let shine = CGMutablePath()
+shine.addLines(between: [CGPoint(x: window.minX, y: window.minY + 286), CGPoint(x: window.minX, y: window.minY), CGPoint(x: window.minX + 426, y: window.minY)])
+shine.closeSubpath()
+ctx.setBlendMode(.softLight)
+fill(shine, color(0xFFFFFF, 0.55))
 ctx.restoreGState()
 
-// The light on the body's edge.
+// The light on the body's edge, which also sets the icon off from a dark Dock.
 ctx.saveGState()
 ctx.addPath(body)
 ctx.clip()
-stroke(body, color(0xFFFFFF, 0.28), 5)
+stroke(body, color(0xFFFFFF, 0.28), small ? 14 : 5)
 ctx.restoreGState()
 
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))

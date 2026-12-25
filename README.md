@@ -1,5 +1,5 @@
 <p align="center">
-  <img width="160" alt="TableGlass icon" src="https://github.com/user-attachments/assets/a41ee843-d883-4fff-b72f-6f7eaa9ff890" />
+  <img width="160" alt="TableGlass icon" src="https://github.com/user-attachments/assets/8f2a0278-f910-4e30-b15b-f650c19a01ff" />
 </p>
 
 # TableGlass
