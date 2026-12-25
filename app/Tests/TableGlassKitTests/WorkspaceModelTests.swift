@@ -1144,3 +1144,142 @@ struct DiagramTests {
         #expect(WorkspaceTab(kind: .diagram).title == "Diagram")
     }
 }
+
+/// A database of three tables that answers a count slowly enough to be paused.
+private final class SearchTable: TableBrowsing, @unchecked Sendable {
+    var counts: [String: Int] = ["orders": 250, "customers": 0, "broken": 0]
+    private(set) var conditions: [String: String] = [:]
+    var delay: Duration = .zero
+
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
+        if table == "broken" { throw ConnectionFailure("permission denied") }
+        return ["id", "note"].map { GridColumnInfo(name: $0, isPrimaryKey: $0 == "id", isNullable: true) }
+    }
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] { [] }
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {}
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage { GridPage(columns: [], rows: []) }
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int {
+        if case .rawSQL(let sql)? = filters.first?.condition { conditions[table] = sql }
+        try await Task.sleep(for: delay)
+        return counts[table] ?? 0
+    }
+}
+
+@MainActor
+@Suite("Search in Database, the task list, the SQL viewer")
+struct SearchAndTaskTests {
+    private let items = ["orders", "customers", "broken"].map { SidebarItem(name: $0, kind: .table, group: "Tables", schema: "public") }
+        + [SidebarItem(name: "f", kind: .function, group: "Functions")]
+
+    private func settle(_ search: DatabaseSearchModel) async throws {
+        for _ in 0..<400 where search.phase == .running { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test("The condition per engine, with the typed %, _ and quote as plain characters")
+    func conditions() {
+        func condition(_ driver: Driver, _ match: DatabaseSearchModel.Match, _ text: String) -> String {
+            let search = DatabaseSearchModel(items: [], browser: SearchTable(), driver: driver)
+            search.text = text
+            search.match = match
+            return search.condition(columns: ["id", "a\"b"])
+        }
+        #expect(condition(.postgres, .contains, "50%_o'k") == "(COALESCE(CAST(\"id\" AS TEXT), '') ILIKE '%50!%!_o''k%' ESCAPE '!' OR COALESCE(CAST(\"a\"\"b\" AS TEXT), '') ILIKE '%50!%!_o''k%' ESCAPE '!')")
+        #expect(condition(.mysql, .hasPrefix, "a\\b").hasPrefix("(COALESCE(CAST(`id` AS CHAR), '') LIKE 'a\\\\b%' ESCAPE '!'"))
+        #expect(condition(.sqlite, .hasSuffix, "x!").contains("LIKE '%x!!' ESCAPE '!'"))
+        #expect(condition(.postgres, .notContains, "x").hasPrefix("NOT (COALESCE("))
+        #expect(condition(.postgres, .equals, "Ab%") == "(LOWER(COALESCE(CAST(\"id\" AS TEXT), '')) = LOWER('Ab%') OR LOWER(COALESCE(CAST(\"a\"\"b\" AS TEXT), '')) = LOWER('Ab%'))")
+        #expect(condition(.mysql, .equals, "x") == "(COALESCE(CAST(`id` AS CHAR), '') = 'x' OR COALESCE(CAST(`a\"b` AS CHAR), '') = 'x')")
+    }
+
+    @Test("A search counts the rows of each table, lists the ones with rows, and says which it could not read")
+    func runs() async throws {
+        let table = SearchTable()
+        let search = DatabaseSearchModel(items: items, browser: table, driver: .postgres)
+        #expect(search.items.count == 3 && search.buttonTitle == "Start Search")
+        search.toggle()
+        #expect(search.problem == "Type the text to search for." && search.phase == .idle)
+        search.text = "ship"
+        #expect(search.problem == nil)
+        search.toggle()
+        try await settle(search)
+        #expect(search.phase == .finished && search.searched == 3 && search.total == 3)
+        #expect(search.hits.map(\.item.name) == ["orders"] && search.hits[0].rows == 250)
+        #expect(search.hits[0].condition == table.conditions["orders"])
+        #expect(search.failures.map(\.name) == ["broken"])
+        #expect(search.progressText == "250 rows in 1 of 3 tables")
+        #expect(search.groups.count == 1 && search.groups[0].schema == "public")
+
+        search.scope = .chosen
+        #expect(search.phase == .idle)
+        search.toggle()
+        #expect(search.problem?.contains("Add the items to search") == true)
+        search.chosen = ["customers", "nope"]
+        search.toggle()
+        #expect(search.problem == "No item is named \"nope\".")
+        search.chosen = ["customers"]
+        search.toggle()
+        try await settle(search)
+        #expect(search.total == 1 && search.hits.isEmpty && search.progressText == "No row matches in 1 table.")
+    }
+
+    @Test("Pause keeps what was found and Resume goes on with the next table")
+    func pauses() async throws {
+        let table = SearchTable()
+        table.delay = .milliseconds(60)
+        let search = DatabaseSearchModel(items: items, browser: table, driver: .postgres)
+        search.text = "x"
+        search.toggle()
+        #expect(search.phase == .running && search.buttonTitle == "Pause")
+        try await Task.sleep(for: .milliseconds(20))
+        search.toggle()
+        #expect(search.phase == .paused && search.buttonTitle == "Resume")
+        try await Task.sleep(for: .milliseconds(200))
+        // The table that was being read still counts; no other table was started.
+        #expect(search.searched == 1 && search.hits.count == 1)
+        search.toggle()
+        try await settle(search)
+        #expect(search.phase == .finished && search.searched == 3)
+        // Leaving in the middle of a run stops it.
+        search.toggle()
+        search.close()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(search.phase == .idle && search.searched <= 1)
+    }
+
+    @Test("The task list: running, completed, failed, stopped, Open Folder only for what completed, clear")
+    func tasks() {
+        let tasks = BackgroundTasks()
+        var stopped = 0
+        let a = tasks.begin(.export, "Export a", progress: { "5 rows" }, stop: { stopped += 1 })
+        let b = tasks.begin(.import, "Import b")
+        let c = tasks.begin(.export, "Export c")
+        #expect(tasks.entries.map(\.title) == ["Export c", "Import b", "Export a"] && tasks.runningCount == 3 && !tasks.hasFinished)
+        #expect(tasks.progress(of: tasks.entries[2]) == "5 rows")
+        tasks.stop(a)
+        #expect(stopped == 1)
+        let folder = URL(fileURLWithPath: "/tmp/x")
+        tasks.end(a, result: nil, problem: "The export was stopped. No file was kept.", stopped: true, folder: folder)
+        tasks.end(b, result: nil, problem: "duplicate key", stopped: false)
+        tasks.end(c, result: "Exported 3 rows.", problem: nil, stopped: false, folder: folder)
+        #expect(tasks.entries.map(\.state) == [.completed, .failed, .stopped])
+        #expect(tasks.entries.map(\.folder) == [folder, nil, nil])
+        #expect(tasks.entries[1].detail == "duplicate key" && tasks.entries[0].ended != nil)
+        tasks.stop(a)
+        #expect(stopped == 1)
+        let d = tasks.begin(.import, "Import d")
+        tasks.clearFinished()
+        #expect(tasks.entries.map(\.id) == [d])
+    }
+
+    @Test("The viewer reads a file, counts its lines, and says so when it cannot")
+    func viewer() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tg-\(UUID().uuidString).sql")
+        try "select 1;\nselect 2;\n".write(to: url, atomically: true, encoding: .utf8)
+        let model = SQLViewerModel(file: url)
+        #expect(model.problem == nil && model.text == "select 1;\nselect 2;\n" && model.summary.hasPrefix("2 lines · "))
+        try "select 1".write(to: url, atomically: true, encoding: .utf8)
+        #expect(SQLViewerModel(file: url).summary.hasPrefix("1 line · "))
+        let missing = SQLViewerModel(file: URL(fileURLWithPath: "/nonexistent/tg.sql"))
+        #expect(missing.problem == "The file cannot be read." && missing.summary.hasPrefix("0 lines"))
+    }
+}

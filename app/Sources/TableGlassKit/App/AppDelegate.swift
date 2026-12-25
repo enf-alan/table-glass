@@ -301,6 +301,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func backupDatabase(_ sender: Any?) { showBackup(.backup) }
     @objc func restoreDatabase(_ sender: Any?) { showBackup(.restore) }
 
+    /// "File > New SQL Viewer", with no workspace window in front: in the app's own style.
+    @objc func newSQLViewer(_ sender: Any?) {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        SQLViewerWindows.choose(style: dark ? appearanceStore.darkStyle : appearanceStore.lightStyle)
+    }
+
     @objc func showPreferences(_ sender: Any?) {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(appearanceStore: appearanceStore)

@@ -21,6 +21,8 @@ struct SQLTextView: NSViewRepresentable {
     var spaceAfterSuggestion = false
     /// The name the click driver finds the text view by.
     var identifier = "query.editor"
+    /// A text to read: it can be selected and searched, not changed.
+    var readOnly = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -40,6 +42,7 @@ struct SQLTextView: NSViewRepresentable {
         view.coordinator = context.coordinator
         view.delegate = context.coordinator
         view.isRichText = false
+        view.isEditable = !readOnly
         view.allowsUndo = true
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true

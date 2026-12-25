@@ -91,6 +91,11 @@ public final class RowExportModel: Identifiable {
         written = 0
         result = nil
         defer { isRunning = false }
+        let task = BackgroundTasks.shared.begin(
+            .export, "\(title) to \(url.lastPathComponent)",
+            progress: { [weak self] in self.map { "\($0.written.formatted()) rows" } ?? "" }, stop: { [weak self] in self?.cancel() }
+        )
+        defer { BackgroundTasks.shared.end(task, result: result, problem: problem, stopped: cancelled, folder: url.deletingLastPathComponent()) }
         let names = fields.filter(\.isOn).map(\.name)
         do {
             FileManager.default.createFile(atPath: url.path, contents: nil)

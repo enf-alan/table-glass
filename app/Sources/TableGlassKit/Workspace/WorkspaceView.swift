@@ -257,6 +257,14 @@ struct WorkspaceSidebar: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        if let search = model.rowSearch {
+            DatabaseSearchPanel(search: search, workspace: model, style: style)
+        } else {
+            lists
+        }
+    }
+
+    private var lists: some View {
         VStack(spacing: 8) {
             Picker("", selection: $model.sidebarMode) {
                 ForEach(SidebarMode.allCases, id: \.self) { mode in

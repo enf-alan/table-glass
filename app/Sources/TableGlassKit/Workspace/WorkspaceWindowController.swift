@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation {
     let model: WorkspaceModel
     private let appearanceStore: AppearanceStore
+    private var tasksPopover: NSPopover?
     private var appearanceObservation: NSKeyValueObservation?
     private var infoPopover: NSPopover?
 
@@ -316,6 +317,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.listsProcesses
         case #selector(AppCommands.showDiagram(_:)):
             return model.hasDiagram
+        case #selector(AppCommands.searchInDatabase(_:)):
+            return model.searchesDatabase
         case #selector(AppCommands.goBack(_:)):
             return model.canGoBackInTab
         case #selector(AppCommands.goForward(_:)):
@@ -383,6 +386,29 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
     @objc func showDiagram(_ sender: Any?) { model.openDiagram() }
+    @objc func searchInDatabase(_ sender: Any?) { model.openDatabaseSearch() }
+    @objc func newSQLViewer(_ sender: Any?) { SQLViewerWindows.choose(style: style) }
+
+    /// The bell: the exports and imports of this run of the app, in a popover under the button.
+    @objc func showNotifications(_ sender: Any?) {
+        if let open = tasksPopover, open.isShown {
+            open.close()
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: BackgroundTasksView(tasks: .shared))
+        if let item = sender as? NSToolbarItem ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == Item.notifications }), item.isVisible {
+            popover.show(relativeTo: item)
+        } else if let content = window?.contentView {
+            popover.show(relativeTo: NSRect(x: content.bounds.maxX - 60, y: content.bounds.maxY - 4, width: 1, height: 1), of: content, preferredEdge: .minY)
+        }
+        #if DEBUG
+        if DebugDriver.keepsWindowsHidden { popover.contentViewController?.view.window?.level = DebugDriver.hiddenLevel }
+        #endif
+        tasksPopover = popover
+    }
+
     @objc func goBack(_ sender: Any?) { model.goBackInTab() }
     @objc func goForward(_ sender: Any?) { model.goForwardInTab() }
     @objc func jump(_ sender: Any?) { model.currentGrid?.openJumpBar() }

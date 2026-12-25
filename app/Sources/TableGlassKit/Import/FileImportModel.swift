@@ -476,6 +476,11 @@ public final class FileImportModel {
         result = nil
         problem = nil
         defer { isRunning = false }
+        let task = BackgroundTasks.shared.begin(
+            .import, "Import \(file.lastPathComponent) into \(createsTable ? newTableName : table)",
+            progress: { [weak self] in self.map { "\($0.imported.formatted()) rows" } ?? "" }, stop: { [weak self] in self?.cancel() }
+        )
+        defer { BackgroundTasks.shared.end(task, result: result, problem: problem, stopped: cancelled && problem == nil) }
         let creating = createsTable
         let name = creating ? newTableName.trimmingCharacters(in: .whitespaces) : table
         let schema = creating ? nil : schemas[name] ?? nil

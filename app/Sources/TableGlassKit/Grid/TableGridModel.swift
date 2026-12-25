@@ -1125,6 +1125,19 @@ public final class TableGridModel {
         offset = 0
     }
 
+    /// Starts the grid with one condition written as SQL, shown as a "Raw SQL" line of the filter bar.
+    public func presetRawFilter(_ condition: String) {
+        var line = FilterLine(column: nil)
+        line.value = condition
+        guard let filter = try? line.filter() else { return }
+        filterLines = [line]
+        appliedFilters = [filter]
+        appliedLineIDs = [line.id]
+        appliedLines = [line.id: line]
+        showsFilterBar = true
+        offset = 0
+    }
+
     /// The first selected row as pairs of column and value, for the row detail panel.
     public var detailRow: [(column: GridColumn, value: GridValue)]? {
         guard let first = selectedRows.first, first < displayRowCount else { return nil }
