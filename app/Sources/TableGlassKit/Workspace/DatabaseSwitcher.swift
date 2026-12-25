@@ -308,6 +308,65 @@ struct DatabaseSwitcherView: View {
         }
     }
 
+    /// One database of the list. In small pieces, which slow compilers need.
+    private func row(_ database: DatabaseEntry) -> some View {
+        let picked: Bool = database.name == model.selectedDatabase
+        let fill: Color = picked ? Color.accentColor : Color.clear
+        let ink: Color = picked ? Color.white : Color.primary
+        let state: String = picked ? "picked" : (database.isCurrent ? "current" : "")
+        let text: String = [state, database.detail ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        return rowLine(database, picked: picked)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(fill, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { Task { await model.switchDatabase(to: database.name) } }
+            .simultaneousGesture(TapGesture().onEnded { model.selectedDatabase = database.name })
+            .contextMenu { rowMenu(database) }
+            .id(database.name)
+            .uiID("database.\(database.name)", text: text)
+    }
+
+    private func rowLine(_ database: DatabaseEntry, picked: Bool) -> some View {
+        let faint: Color = picked ? Color.white.opacity(0.85) : Color.secondary
+        let icon: Color = picked ? Color.white : Color.secondary
+        return HStack(spacing: 8) {
+            Image(systemName: "cylinder")
+                .foregroundStyle(icon)
+            Text(database.name)
+                .lineLimit(1)
+            if let detail = database.detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(faint)
+            }
+            Spacer()
+            if database.isCurrent {
+                Text("open now")
+                    .font(.caption)
+                    .foregroundStyle(faint)
+            }
+        }
+    }
+
+    @ViewBuilder private func rowMenu(_ database: DatabaseEntry) -> some View {
+        Button("Open in current Tab") { Task { await model.switchDatabase(to: database.name) } }
+        Button("Open in new Tab") { Task { await model.openDatabaseInNewTab(database.name) } }
+            .disabled(model.openBeside == nil)
+        Divider()
+        Button("Copy name") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(database.name, forType: .string)
+        }
+        if model.managesDatabases {
+            Divider()
+            Button("New...") { model.askNewDatabase() }
+            if model.renamesDatabases { Button("Rename...") { model.askRename(database.name) } }
+            Button("Drop...") { model.askDrop(database.name) }
+        }
+    }
+
     @ViewBuilder private var list: some View {
         Text("Open a database")
             .font(.headline)
@@ -324,49 +383,7 @@ struct DatabaseSwitcherView: View {
             ScrollView {
                 LazyVStack(spacing: 1) {
                     ForEach(shown) { database in
-                        let picked = database.name == model.selectedDatabase
-                        HStack(spacing: 8) {
-                            Image(systemName: "cylinder")
-                                .foregroundStyle(picked ? Color.white : Color.secondary)
-                            Text(database.name)
-                                .lineLimit(1)
-                            if let detail = database.detail {
-                                Text(detail)
-                                    .font(.caption)
-                                    .foregroundStyle(picked ? .white.opacity(0.85) : .secondary)
-                            }
-                            Spacer()
-                            if database.isCurrent {
-                                Text("open now")
-                                    .font(.caption)
-                                    .foregroundStyle(picked ? .white.opacity(0.85) : .secondary)
-                            }
-                        }
-                        .foregroundStyle(picked ? .white : .primary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(picked ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { Task { await model.switchDatabase(to: database.name) } }
-                        .simultaneousGesture(TapGesture().onEnded { model.selectedDatabase = database.name })
-                        .contextMenu {
-                            Button("Open in current Tab") { Task { await model.switchDatabase(to: database.name) } }
-                            Button("Open in new Tab") { Task { await model.openDatabaseInNewTab(database.name) } }
-                                .disabled(model.openBeside == nil)
-                            Divider()
-                            Button("Copy name") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(database.name, forType: .string)
-                            }
-                            if model.managesDatabases {
-                                Divider()
-                                Button("New...") { model.askNewDatabase() }
-                                if model.renamesDatabases { Button("Rename...") { model.askRename(database.name) } }
-                                Button("Drop...") { model.askDrop(database.name) }
-                            }
-                        }
-                        .id(database.name)
-                        .uiID("database.\(database.name)", text: [picked ? "picked" : database.isCurrent ? "current" : "", database.detail ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+                        row(database)
                     }
                 }
                 .padding(4)
