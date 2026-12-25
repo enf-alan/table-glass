@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 797 built, 110 partly, 273 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 818 built, 103 partly, 259 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -87,6 +87,11 @@ Compared so far:
   (also when more than 100 come back) and exported all at once. Own choices: a value is put in as typed;
   "Load more" runs a statement again and is offered only when it reads and writes nothing; an export never
   replaces a file that is there. Built from the documentation, not compared with the running TablePlus.
+- 2026-12-24, the structure view: check constraints, the "DDL" popover with the CREATE statement and the size, a "DDL"
+  segment for views, a primary key that can be changed, a menu and a window for defaults (text, expression,
+  sequence), copy and paste of rows, ⌘F to the search field. PostgreSQL has no command that writes out a table, so
+  its statement is put together from the catalog; a test runs it and reads the same statement back. It names
+  the types it needs but does not make them, and leaves out triggers, rights and the owner.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -989,22 +994,22 @@ The Structure and Index views of a table, and the definition views of other obje
 | STRUC-01 | Open the structure of the current table | Bottom bar "Structure"; ⌃⌘]; item list context menu "Open structure" | SQL | open, built |
 | STRUC-02 | List the columns, one row per column, with their attributes in cells (exact attribute columns per engine ?) | Structure view | SQL | open, built |
 | STRUC-03 | Rename the table by editing its name | Field "Table name" at the top of the structure view | SQL | open, built |
-| STRUC-04 | Set the primary key by listing its columns as tokens | Field "Primary" at the top of the structure view | SQL | open, partly: The Primary field only shows the key columns; the key of an existing table cannot be changed and there are no tokens |
-| STRUC-05 | Find a column by name | Field "Search for column..."; ⌘F | SQL | open, partly: The search field is there but Command-F does not go to it |
+| STRUC-04 | Set the primary key by listing its columns as tokens | Field "Primary" at the top of the structure view | SQL | open, partly: The key is changed by typing the column names with commas between them, not as tokens |
+| STRUC-05 | Find a column by name | Field "Search for column..."; ⌘F | SQL | open, built |
 | STRUC-06 | Add a column | Button "+ Column"; ⌘I; right-click > "New Column" | SQL | open, built |
 | STRUC-07 | Rename a column | Edit its name cell | SQL | open, built |
 | STRUC-08 | Change the data type from a list of types (list per engine ?) | Data type cell; ⌥↩ | SQL | open, partly: The type cell has a list of types and takes typed text but Option-Return does not open the list |
 | STRUC-09 | Allow or forbid NULL | Nullable cell of the column | SQL | open, built |
-| STRUC-10 | Set the default value from a menu (entries ?) | Default cell menu | SQL | open, partly: The default is one plain text field; there is no menu of defaults |
-| STRUC-11 | Set the default as a text constant | Default cell menu > advanced entry > popover tab "String" | SQL | open, partly: The default is typed in one plain field; there is no popover with a String tab |
-| STRUC-12 | Set the default as an expression | Default cell menu > advanced entry > popover tab "Expression" | SQL | open, partly: The default is typed in one plain field; there is no popover with an Expression tab |
-| STRUC-13 | Set the default from a sequence, creating the sequence when it does not exist | Default cell menu > advanced entry > popover tab "Sequence", checkbox "Create sequence if not exists" | PG | open, not built: There is no Sequence tab and no Create sequence if not exists |
+| STRUC-10 | Set the default value from a menu (entries ?) | Default cell menu | SQL | open, built |
+| STRUC-11 | Set the default as a text constant | Default cell menu > advanced entry > popover tab "String" | SQL | open, built |
+| STRUC-12 | Set the default as an expression | Default cell menu > advanced entry > popover tab "Expression" | SQL | open, built |
+| STRUC-13 | Set the default from a sequence, creating the sequence when it does not exist | Default cell menu > advanced entry > popover tab "Sequence", checkbox "Create sequence if not exists" | PG | open, built |
 | STRUC-14 | Duplicate a column | Right-click > "Duplicate" | SQL | open, built |
 | STRUC-15 | Delete a column | Right-click > "Delete" | SQL | open, built |
 | STRUC-16 | Move a column to another position by dragging its row | Drag the row in the structure view | MySQL | open, not built: Column rows cannot be dragged to another position |
-| STRUC-17 | Copy structure rows, as plain text, JSON, HTML, Markdown table, CSV or CSV with header | Right-click > "Copy Rows", "Copy Rows As" | SQL | open, not built: The structure row menu has only Copy name; no Copy Rows or Copy Rows As |
+| STRUC-17 | Copy structure rows, as plain text, JSON, HTML, Markdown table, CSV or CSV with header | Right-click > "Copy Rows", "Copy Rows As" | SQL | open, built |
 | STRUC-18 | Copy selected structure cells, in the same formats | Right-click > "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, not built: The structure grid has no cell selection and no Copy Selected Cells |
-| STRUC-19 | Paste rows or paste into selected cells of the structure grid | Right-click > "Paste", "Paste to Selected Cells" ⇧⌘V | SQL | open, not built: The structure grid has no Paste or Paste to Selected Cells |
+| STRUC-19 | Paste rows or paste into selected cells of the structure grid | Right-click > "Paste", "Paste to Selected Cells" ⇧⌘V | SQL | open, partly: Copied rows are pasted as new lines; single cells are not |
 | STRUC-20 | Edit a column as a form in the right sidebar | Space with a structure row selected | SQL | open, not built: There is no column form in the right sidebar |
 | STRUC-21 | Preview the ALTER statements before commit, and commit or discard them | ⇧⌘P, ⌘S, ⇧⌘⌫ | SQL | open, built |
 | STRUC-22 | Reset the auto increment counter of a table to a given value (where it is offered ?) | ? | ? | open, not built: There is no Reset auto increment command |
@@ -1026,23 +1031,23 @@ The Structure and Index views of a table, and the definition views of other obje
 | --- | --- | --- | --- | --- |
 | STRUC-29 | Open the index list of the table | Structure view, segment "Index" | SQL | open, built |
 | STRUC-30 | List the indexes with name, unique flag and columns (other attributes per engine ?) | Index view | SQL | open, built |
-| STRUC-31 | Find an index by name | Field "Search for index..."; ⌘F | SQL | open, partly: The search field is there but Command-F does not go to it |
+| STRUC-31 | Find an index by name | Field "Search for index..."; ⌘F | SQL | open, built |
 | STRUC-32 | Add an index | Button "+ Index"; ⌘I; right-click > "New Index" | SQL | open, built |
 | STRUC-33 | Change the name, the columns or the unique flag of an index | Edit its cells | SQL | open, built |
 | STRUC-34 | Duplicate an index | Right-click > "Duplicate" | SQL | open, built |
 | STRUC-35 | Delete an index | Right-click > "Delete" | SQL | open, built |
-| STRUC-36 | Copy and paste index rows and cells like in the structure grid | Right-click menu of the index grid | SQL | open, not built: The index row menu has only Copy name; no copy or paste of rows and cells |
+| STRUC-36 | Copy and paste index rows and cells like in the structure grid | Right-click menu of the index grid | SQL | open, partly: Index rows are copied and pasted; single cells are not |
 
 ### Checks
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| STRUC-37 | Open the list of check constraints of the table | Index view, button "Checks" | PG, MySQL (8.0.16 and later), MariaDB (10.2.1 and later) | open, not built: Check constraints are not read or shown or changed anywhere |
-| STRUC-38 | Add a check | Checks popover, button "+ Check"; right-click > "New Check" | PG, MySQL | open, not built: Check constraints are not read or shown or changed anywhere |
-| STRUC-39 | Edit the name and the expression of a check | Edit its cells | PG, MySQL | open, not built: Check constraints are not read or shown or changed anywhere |
-| STRUC-40 | Duplicate or delete a check | Right-click > "Duplicate", "Delete" | PG, MySQL | open, not built: Check constraints are not read or shown or changed anywhere |
-| STRUC-41 | Find a check by name | Field "Search for check..."; ⌘F | PG, MySQL | open, not built: Check constraints are not read or shown or changed anywhere |
-| STRUC-42 | Say that a check cannot be added to or dropped from an existing table on this engine | Message on commit | SQLite | open, not built: Check constraints are not handled so there is no such message |
+| STRUC-37 | Open the list of check constraints of the table | Index view, button "Checks" | PG, MySQL (8.0.16 and later), MariaDB (10.2.1 and later) | open, built |
+| STRUC-38 | Add a check | Checks popover, button "+ Check"; right-click > "New Check" | PG, MySQL | open, built |
+| STRUC-39 | Edit the name and the expression of a check | Edit its cells | PG, MySQL | open, built |
+| STRUC-40 | Duplicate or delete a check | Right-click > "Duplicate", "Delete" | PG, MySQL | open, built |
+| STRUC-41 | Find a check by name | Field "Search for check..."; ⌘F | PG, MySQL | open, built |
+| STRUC-42 | Say that a check cannot be added to or dropped from an existing table on this engine | Message on commit | SQLite | open, built |
 
 ### Triggers
 
@@ -1057,21 +1062,21 @@ The Structure and Index views of a table, and the definition views of other obje
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| STRUC-47 | Show the CREATE statement of the table | Structure view, button "DDL" > popover | SQL | open, not built: The structure view has no DDL button; the CREATE statement is only copied by Copy Script As > Creation |
-| STRUC-48 | Show row count, size and creation date of the table under the statement | DDL popover, info line | SQL | open, not built: There is no DDL popover and so no info line |
-| STRUC-49 | Change the look of the statement text (editor settings) | DDL popover, settings button | SQL | open, not built: There is no DDL popover and so no settings button |
+| STRUC-47 | Show the CREATE statement of the table | Structure view, button "DDL" > popover | SQL | open, built |
+| STRUC-48 | Show row count, size and creation date of the table under the statement | DDL popover, info line | SQL | open, built |
+| STRUC-49 | Change the look of the statement text (editor settings) | DDL popover, settings button | SQL | open, built |
 
 ### Views
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | STRUC-50 | Show the data of a view like a table, read only | Open the view; segment "Data" | SQL | open, built |
-| STRUC-51 | Show the columns of a view with a search field | Segment "Structure"; field "Search for column..."; ⌘F | SQL | open, partly: The columns of a view are shown read only with the search field but Command-F does not go to it |
-| STRUC-52 | Copy rows and cells of the column list of a view | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, not built: The structure row menu has only Copy name |
-| STRUC-53 | Show the definition of a view in an editor | Segment "DDL" | SQL | open, partly: The definition opens in its own tab from the item menu Edit Definition; a view tab has no DDL segment |
-| STRUC-54 | Change the definition of a view and commit it (on every engine ?) | Edit in the "DDL" segment; ⌘S | PG; MySQL ?; SQLite ? | open, partly: The definition is changed and saved with Command-S on all three engines but in the Edit Definition tab; there is no DDL segment |
+| STRUC-51 | Show the columns of a view with a search field | Segment "Structure"; field "Search for column..."; ⌘F | SQL | open, built |
+| STRUC-52 | Copy rows and cells of the column list of a view | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As" | SQL | open, partly: Rows are copied in every form; single cells are not |
+| STRUC-53 | Show the definition of a view in an editor | Segment "DDL" | SQL | open, built |
+| STRUC-54 | Change the definition of a view and commit it (on every engine ?) | Edit in the "DDL" segment; ⌘S | PG; MySQL ?; SQLite ? | open, built |
 | STRUC-55 | Rename a view by editing its name ? | Field "View name" | ? | open, not built: The name field of a view is disabled because the structure of a view is read only |
-| STRUC-56 | Show the definition of a materialized view read only | Segment "DDL" of a materialized view | PG | open, partly: A materialized view's definition is shown in the Edit Definition tab but it can be edited and saved there and there is no DDL segment |
+| STRUC-56 | Show the definition of a materialized view read only | Segment "DDL" of a materialized view | PG | open, built |
 
 ## Object management (OBJ)
 
@@ -1091,7 +1096,7 @@ Creating, copying and removing tables and other objects.
 | OBJ-10 | Delete one or more tables, with options (which option on which engine ?) | Right-click > "Delete..."; ⌘⌫; Delete key; window with "Cascade" and "Ignore foreign key checks" | SQL | open, partly: One table at a time and Command Delete does not reach the item list |
 | OBJ-11 | Delete a view, function or procedure | Right-click > "Delete..."; ⌘⌫; Delete key | SQL | open, partly: A view can be deleted but a function or procedure cannot |
 | OBJ-12 | Keep a deletion pending until commit, so it can still be discarded (also a truncation ?) | After the window: ⌘S commits, ⇧⌘⌫ discards | SQL | open, built |
-| OBJ-13 | Copy the create, drop or truncate statement of an item, or a select of its first 100 rows | Right-click > "Copy Script As" | SQL | open, partly: Drop and Truncate and Select top 100 and Creation work but Creation is greyed out for a PostgreSQL table |
+| OBJ-13 | Copy the create, drop or truncate statement of an item, or a select of its first 100 rows | Right-click > "Copy Script As" | SQL | open, built |
 | OBJ-14 | Open a sequence: name, owner, comment, current value, minimum, maximum, start, increment, cache size, and a field labelled "Tables" | Click the sequence in the item list | PG | open, not built: Sequences are not listed and have no tab |
 | OBJ-15 | Show the definition of a sequence | Sequence tab, segment "DDL" | PG | open, not built: Sequences have no tab |
 | OBJ-16 | Change, create or delete a sequence ? | ? | PG | open, not built: Nothing changes or creates or deletes a sequence |

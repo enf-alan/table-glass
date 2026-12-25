@@ -192,7 +192,8 @@ extension WorkspaceModel {
 
     /// The definition of the tab in front, when that tab shows a function or procedure.
     public var currentDefinition: DefinitionModel? {
-        selectedTabID.flatMap { definitions[$0] }
+        if let grid = currentGrid, grid.showsDefinition { return grid.viewDefinition }
+        return selectedTabID.flatMap { definitions[$0] }
     }
 
     /// Puts the item's CREATE statement on the clipboard.
@@ -254,7 +255,8 @@ extension WorkspaceModel {
     }
 
     /// Ties a definition to its tab: the dot for waiting changes, the safe mode question, what follows a save.
-    func wire(_ definition: DefinitionModel, tab: UUID) {
+    /// `onReplaced` takes over when the definition sits under a view's own tab and now names another view.
+    func wire(_ definition: DefinitionModel, tab: UUID, onReplaced: ((SidebarItem) -> Void)? = nil, onSame: (() -> Void)? = nil) {
         definition.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
         definition.onPendingChanged = { [weak self] pending in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
@@ -272,6 +274,7 @@ extension WorkspaceModel {
             if !wasNew {
                 guard let made else {
                     self.log("-- Saved the definition of \(old.name)")
+                    onSame?()
                     return
                 }
                 // The text named another item than the one in the tab.
@@ -287,6 +290,10 @@ extension WorkspaceModel {
                 return
             }
             if wasNew { self.log("-- Created \(made.name)") }
+            if let onReplaced {
+                onReplaced(made)
+                return
+            }
             definition.became(made)
             if let index = self.tabs.firstIndex(where: { $0.id == tab }) {
                 self.tabs[index].kind = .definition(title: made.name)
@@ -299,7 +306,8 @@ extension WorkspaceModel {
 /// The tab of a view, function or procedure: its name and its definition, to read, change and save.
 struct DefinitionView: View {
     @Bindable var model: DefinitionModel
-    let workspace: WorkspaceModel
+    /// `nil` where the definition is shown under the tab of its view.
+    let workspace: WorkspaceModel?
     let style: AppStyle
 
     var body: some View {
@@ -331,10 +339,12 @@ struct DefinitionView: View {
                     .disabled(!model.canSave)
                     .help(model.isNew ? "Create it (⌘S)" : "Save the changed definition (⌘S)")
                     .uiID("definition.save")
-                Button("Open in SQL Editor") { workspace.editDefinition(model) }
-                    .disabled(model.text.isEmpty)
-                    .help("Open the definition in an editor tab, to run it as a query")
-                    .uiID("definition.edit")
+                if let workspace {
+                    Button("Open in SQL Editor") { workspace.editDefinition(model) }
+                        .disabled(model.text.isEmpty)
+                        .help("Open the definition in an editor tab, to run it as a query")
+                        .uiID("definition.edit")
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.text, forType: .string)
@@ -392,7 +402,7 @@ struct DefinitionView: View {
             ZStack(alignment: .bottom) {
                 SQLTextView(
                     text: $model.text, selection: $model.selection, style: style, backslashEscapes: false, revision: model.textRevision,
-                    fontSize: EditorSettings.shared.fontSize, wrapLines: false, catalog: { workspace.completionCatalog },
+                    fontSize: EditorSettings.shared.fontSize, wrapLines: false, catalog: { workspace?.completionCatalog ?? CompletionCatalog() },
                     identifier: "definition.editor"
                 )
                 .uiID("definition.text", text: model.text)

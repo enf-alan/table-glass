@@ -2,7 +2,7 @@
 
 use crate::error::{CoreError, Result};
 use crate::sqlgen::{Dialect, quote_ident, quote_table};
-use crate::types::{ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef, TriggerInfo};
+use crate::types::{CheckInfo, ColumnInfo, ForeignKeyInfo, ObjectKind, TableRef, TriggerInfo};
 
 /// A column as the structure view edits it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -75,6 +75,28 @@ pub enum StructureChange {
     DropForeignKey {
         name: String,
     },
+    /// A check with no name is named by the database.
+    AddCheck {
+        check: CheckInfo,
+    },
+    /// `from` is the check as it is now.
+    ChangeCheck {
+        from: CheckInfo,
+        to: CheckInfo,
+    },
+    DropCheck {
+        name: String,
+    },
+    /// Makes a sequence in the schema of the table, unless it is there (PostgreSQL).
+    CreateSequence {
+        name: String,
+    },
+    /// Puts a primary key on these columns in place of the present one.
+    /// `old_name` is the constraint to remove; `None` when the table has no key.
+    ChangePrimaryKey {
+        old_name: Option<String>,
+        columns: Vec<String>,
+    },
     /// Makes the table itself; the table of the call is the new one.
     /// `primary_key` names the columns of the key, in order.
     CreateTable {
@@ -82,6 +104,7 @@ pub enum StructureChange {
         primary_key: Vec<String>,
         indexes: Vec<IndexSpec>,
         foreign_keys: Vec<ForeignKeyInfo>,
+        checks: Vec<CheckInfo>,
     },
 }
 
@@ -183,6 +206,36 @@ fn foreign_key_clause(dialect: Dialect, table: &TableRef, key: &ForeignKeyInfo) 
     }
     if let Some(a) = action(&key.on_delete, "on delete")? {
         out.push_str(&format!(" ON DELETE {a}"));
+    }
+    Ok(out)
+}
+
+const SQLITE_NO_CHECK_CHANGE: &str = "SQLite cannot add or remove a check on a table that exists. Make a new table with the check and copy the rows.";
+
+/// `[CONSTRAINT name] CHECK (condition) [options]`.
+fn check_clause(dialect: Dialect, check: &CheckInfo) -> Result<String> {
+    let expression = check.expression.trim();
+    if expression.is_empty() {
+        return Err(CoreError::invalid(if check.name.trim().is_empty() {
+            "Write the condition of the check.".to_string()
+        } else {
+            format!(
+                "Write the condition of the check \"{}\".",
+                check.name.trim()
+            )
+        }));
+    }
+    let mut out = String::new();
+    if !check.name.trim().is_empty() {
+        out.push_str(&format!(
+            "CONSTRAINT {} ",
+            quote_ident(dialect, check.name.trim())
+        ));
+    }
+    out.push_str(&format!("CHECK ({expression})"));
+    if !check.options.trim().is_empty() {
+        out.push(' ');
+        out.push_str(check.options.trim());
     }
     Ok(out)
 }
@@ -373,6 +426,7 @@ pub fn structure_statements(
                 primary_key,
                 indexes,
                 foreign_keys,
+                checks,
             } => {
                 if table.name.trim().is_empty() {
                     return Err(CoreError::invalid("The table needs a name."));
@@ -403,6 +457,9 @@ pub fn structure_statements(
                 }
                 for key in foreign_keys {
                     lines.push(format!("  {}", foreign_key_clause(dialect, table, key)?));
+                }
+                for check in checks {
+                    lines.push(format!("  {}", check_clause(dialect, check)?));
                 }
                 out.push(format!("CREATE TABLE {t} (\n{}\n)", lines.join(",\n")));
                 if dialect == Dialect::Postgres {
@@ -450,6 +507,84 @@ pub fn structure_statements(
                     quote_ident(dialect, name.trim())
                 ));
             }
+            StructureChange::AddCheck { .. }
+            | StructureChange::ChangeCheck { .. }
+            | StructureChange::DropCheck { .. }
+                if dialect == Dialect::Sqlite =>
+            {
+                return Err(CoreError::invalid(SQLITE_NO_CHECK_CHANGE));
+            }
+            StructureChange::CreateSequence { name } => {
+                if dialect != Dialect::Postgres {
+                    return Err(CoreError::invalid("Only PostgreSQL has sequences here."));
+                }
+                if name.trim().is_empty() {
+                    return Err(CoreError::invalid("The sequence needs a name."));
+                }
+                out.push(format!(
+                    "CREATE SEQUENCE IF NOT EXISTS {}",
+                    quote_table(
+                        dialect,
+                        &TableRef {
+                            schema: table.schema.clone(),
+                            name: name.trim().to_string(),
+                        }
+                    )
+                ));
+            }
+            StructureChange::ChangePrimaryKey { old_name, columns } => {
+                if dialect == Dialect::Sqlite {
+                    return Err(CoreError::invalid(
+                        "SQLite cannot change the primary key of a table that exists. Make a new table with the key and copy the rows.",
+                    ));
+                }
+                let mut parts = Vec::new();
+                if let Some(old) = old_name {
+                    parts.push(if dialect == Dialect::Mysql {
+                        "DROP PRIMARY KEY".to_string()
+                    } else {
+                        format!("DROP CONSTRAINT {}", quote_ident(dialect, old))
+                    });
+                }
+                if !columns.is_empty() {
+                    let key: Vec<String> = columns
+                        .iter()
+                        .map(|c| quote_ident(dialect, c.trim()))
+                        .collect();
+                    parts.push(format!("ADD PRIMARY KEY ({})", key.join(", ")));
+                }
+                if !parts.is_empty() {
+                    out.push(format!("ALTER TABLE {t} {}", parts.join(", ")));
+                }
+            }
+            StructureChange::AddCheck { check } => out.push(format!(
+                "ALTER TABLE {t} ADD {}",
+                check_clause(dialect, check)?
+            )),
+            StructureChange::ChangeCheck { from, to } => {
+                let clause = check_clause(dialect, to)?;
+                let old = quote_ident(dialect, &from.name);
+                let same_rest = from.expression == to.expression && from.options == to.options;
+                if same_rest && from.name == to.name.trim() {
+                    continue;
+                }
+                if same_rest && dialect == Dialect::Postgres && !to.name.trim().is_empty() {
+                    // The rows are not checked again for a new name.
+                    out.push(format!(
+                        "ALTER TABLE {t} RENAME CONSTRAINT {old} TO {}",
+                        quote_ident(dialect, to.name.trim())
+                    ));
+                } else {
+                    // One statement, so a condition the rows do not meet leaves the old check.
+                    out.push(format!(
+                        "ALTER TABLE {t} DROP CONSTRAINT {old}, ADD {clause}"
+                    ));
+                }
+            }
+            StructureChange::DropCheck { name } => out.push(format!(
+                "ALTER TABLE {t} DROP CONSTRAINT {}",
+                quote_ident(dialect, name.trim())
+            )),
             StructureChange::AddColumn { column } => {
                 check_column(dialect, column)?;
                 out.push(format!(
@@ -752,11 +887,7 @@ pub fn definition_query(
                     ),
                     0,
                 ),
-                ObjectKind::Table => {
-                    return Err(CoreError::invalid(
-                        "PostgreSQL does not write out the definition of a table. Its columns and indexes are in the structure view.",
-                    ));
-                }
+                ObjectKind::Table => (postgres_table_script(&name, &schema), 0),
             }
         }
         Dialect::Mysql => match kind {
@@ -772,12 +903,139 @@ pub fn definition_query(
             };
             (
                 format!(
-                    "SELECT sql FROM {master} WHERE name = {name} AND type IN ('table', 'view')"
+                    "SELECT sql FROM {master} WHERE sql IS NOT NULL \
+                     AND ((name = {name} AND type IN ('table', 'view')) \
+                     OR (tbl_name = {name} AND type = 'index')) ORDER BY type = 'index', name"
                 ),
                 0,
             )
         }
     })
+}
+
+/// The statements that make a table again, one per row, put together from the catalog:
+/// PostgreSQL has no command for it. `name` is a quoted text and `schema` a condition on `n`.
+/// The newer catalog columns are read through `to_jsonb`, so older servers simply have none.
+fn postgres_table_script(name: &str, schema: &str) -> String {
+    format!(
+        "WITH t AS ( \
+           SELECT c.oid, c.relkind, c.relpersistence, c.relispartition, c.relpartbound, \
+                  format('%I.%I', n.nspname, c.relname) AS full_name \
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+           WHERE c.relname = {name} AND {schema} AND c.relkind IN ('r', 'p') \
+         ), parents AS ( \
+           SELECT string_agg(format('%I.%I', n.nspname, p.relname), ', ' ORDER BY i.inhseqno) AS names \
+           FROM t JOIN pg_inherits i ON i.inhrelid = t.oid \
+           JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace \
+         ), lines AS ( \
+           SELECT 0 AS part, a.attnum::int AS place, ''::text AS label, \
+                  '  ' || quote_ident(a.attname) || ' ' || format_type(a.atttypid, a.atttypmod) \
+                  || CASE WHEN a.attcollation <> 0 AND a.attcollation <> ty.typcollation \
+                          THEN (SELECT format(' COLLATE %I.%I', cn.nspname, co.collname) \
+                                FROM pg_collation co JOIN pg_namespace cn ON cn.oid = co.collnamespace \
+                                WHERE co.oid = a.attcollation) ELSE '' END \
+                  || CASE WHEN COALESCE(to_jsonb(a)->>'attgenerated', '') <> '' \
+                          THEN ' GENERATED ALWAYS AS (' || pg_get_expr(d.adbin, d.adrelid) || ')' \
+                               || CASE to_jsonb(a)->>'attgenerated' WHEN 's' THEN ' STORED' ELSE ' VIRTUAL' END \
+                          WHEN a.attidentity = 'a' THEN ' GENERATED ALWAYS AS IDENTITY' \
+                          WHEN a.attidentity = 'd' THEN ' GENERATED BY DEFAULT AS IDENTITY' \
+                          WHEN d.adbin IS NOT NULL THEN ' DEFAULT ' || pg_get_expr(d.adbin, d.adrelid) \
+                          ELSE '' END \
+                  || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END AS line \
+           FROM t JOIN pg_attribute a ON a.attrelid = t.oid \
+           JOIN pg_type ty ON ty.oid = a.atttypid \
+           LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+           WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attislocal \
+           UNION ALL \
+           SELECT 1, position(con.contype::text IN 'pucxf'), con.conname::text, \
+                  '  CONSTRAINT ' || quote_ident(con.conname) || ' ' || pg_get_constraintdef(con.oid) \
+           FROM t JOIN pg_constraint con ON con.conrelid = t.oid \
+           WHERE con.contype IN ('p', 'u', 'c', 'x', 'f') AND con.conislocal \
+         ), script AS ( \
+           SELECT 0 AS step, sc.relname::text AS label, \
+                  format('CREATE SEQUENCE IF NOT EXISTS %I.%I', sn.nspname, sc.relname) \
+                  || CASE WHEN s.seqtypid <> 'bigint'::regtype \
+                          THEN ' AS ' || format_type(s.seqtypid, NULL) ELSE '' END AS line \
+           FROM t JOIN pg_depend dep ON dep.refobjid = t.oid AND dep.refclassid = 'pg_class'::regclass \
+                AND dep.classid = 'pg_class'::regclass AND dep.deptype = 'a' \
+           JOIN pg_class sc ON sc.oid = dep.objid AND sc.relkind = 'S' \
+           JOIN pg_namespace sn ON sn.oid = sc.relnamespace \
+           JOIN pg_sequence s ON s.seqrelid = sc.oid \
+           UNION ALL \
+           SELECT 1, '', 'CREATE ' || CASE t.relpersistence WHEN 'u' THEN 'UNLOGGED ' WHEN 't' THEN 'TEMPORARY ' ELSE '' END \
+                  || 'TABLE ' || t.full_name \
+                  || CASE WHEN t.relispartition \
+                          THEN ' PARTITION OF ' || (SELECT names FROM parents) || E'\\n' || pg_get_expr(t.relpartbound, t.oid) \
+                          ELSE E' (\\n' || COALESCE((SELECT string_agg(line, E',\\n' ORDER BY part, place, label) FROM lines) || E'\\n', '') || ')' \
+                               || COALESCE(E'\\nINHERITS (' || (SELECT names FROM parents) || ')', '') END \
+                  || CASE WHEN t.relkind = 'p' THEN E'\\nPARTITION BY ' || pg_get_partkeydef(t.oid) ELSE '' END \
+           FROM t \
+           UNION ALL \
+           SELECT 2, sc.relname::text, format('ALTER SEQUENCE %I.%I OWNED BY %s.%I', sn.nspname, sc.relname, t.full_name, a.attname) \
+           FROM t JOIN pg_depend dep ON dep.refobjid = t.oid AND dep.refclassid = 'pg_class'::regclass \
+                AND dep.classid = 'pg_class'::regclass AND dep.deptype = 'a' \
+           JOIN pg_class sc ON sc.oid = dep.objid AND sc.relkind = 'S' \
+           JOIN pg_namespace sn ON sn.oid = sc.relnamespace \
+           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = dep.refobjsubid \
+           UNION ALL \
+           SELECT 3, ic.relname::text, pg_get_indexdef(i.indexrelid) \
+           FROM t JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class ic ON ic.oid = i.indexrelid \
+           WHERE NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u', 'x')) \
+             AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = i.indexrelid) \
+           UNION ALL \
+           SELECT 4, '', 'COMMENT ON TABLE ' || t.full_name || ' IS ' || quote_literal(obj_description(t.oid, 'pg_class')) \
+           FROM t WHERE obj_description(t.oid, 'pg_class') IS NOT NULL \
+           UNION ALL \
+           SELECT 5, lpad(a.attnum::text, 5, '0'), 'COMMENT ON COLUMN ' || t.full_name || '.' || quote_ident(a.attname) \
+                  || ' IS ' || quote_literal(col_description(t.oid, a.attnum)) \
+           FROM t JOIN pg_attribute a ON a.attrelid = t.oid \
+           WHERE a.attnum > 0 AND NOT a.attisdropped AND col_description(t.oid, a.attnum) IS NOT NULL \
+         ) SELECT line FROM script ORDER BY step, label"
+    )
+}
+
+/// The query that reads the facts of a table: rows, size in bytes, day it was made.
+pub fn facts_query(dialect: Dialect, table: &TableRef) -> String {
+    let name = quote_text(dialect, &table.name);
+    match dialect {
+        // Partitions hold the rows of a partitioned table, so they are added up.
+        Dialect::Postgres => format!(
+            "WITH RECURSIVE parts AS ( \
+               SELECT c.oid, c.reltuples, c.relkind FROM pg_class c \
+               JOIN pg_namespace n ON n.oid = c.relnamespace \
+               WHERE c.relname = {name} AND n.nspname = {} AND c.relkind IN ('r', 'p', 'm', 'f') \
+               UNION ALL \
+               SELECT c.oid, c.reltuples, c.relkind FROM parts JOIN pg_inherits i ON i.inhparent = parts.oid \
+               JOIN pg_class c ON c.oid = i.inhrelid WHERE parts.relkind = 'p' \
+             ) SELECT (CASE WHEN min(reltuples) FILTER (WHERE relkind <> 'p') < 0 THEN NULL \
+                            ELSE sum(reltuples) FILTER (WHERE relkind <> 'p') END)::bigint, \
+                      sum(pg_total_relation_size(oid))::bigint, NULL::text FROM parts",
+            match &table.schema {
+                Some(schema) => quote_text(dialect, schema),
+                None => "current_schema()".to_string(),
+            }
+        ),
+        Dialect::Mysql => format!(
+            "SELECT CAST(TABLE_ROWS AS SIGNED), CAST(DATA_LENGTH + INDEX_LENGTH AS SIGNED), \
+                    DATE_FORMAT(CREATE_TIME, '%Y-%m-%d %H:%i:%s') \
+             FROM information_schema.TABLES WHERE TABLE_NAME = {name} AND TABLE_SCHEMA = {}",
+            match &table.schema {
+                Some(schema) => quote_text(dialect, schema),
+                None => "DATABASE()".to_string(),
+            }
+        ),
+        Dialect::Sqlite => {
+            let schema = table.schema.as_deref().unwrap_or("main");
+            format!(
+                "SELECT (SELECT count(*) FROM {}), \
+                        (SELECT sum(pgsize) FROM dbstat({}) WHERE aggregate = 1 AND name IN \
+                          (SELECT name FROM {}.sqlite_master WHERE tbl_name = {name})), NULL",
+                quote_table(dialect, table),
+                quote_text(dialect, schema),
+                quote_ident(dialect, schema)
+            )
+        }
+    }
 }
 
 /// The definition as it is shown: what the database answered, made into a
@@ -1453,6 +1711,7 @@ mod tests {
             primary_key: vec![],
             indexes: vec![],
             foreign_keys: vec![key("", "", "CASCADE")],
+            checks: vec![],
         };
         assert_eq!(
             one(Dialect::Sqlite, create),
@@ -1482,6 +1741,7 @@ mod tests {
                 primary_key: key.into_iter().map(String::from).collect(),
                 indexes,
                 foreign_keys: Vec::new(),
+                checks: vec![],
             }
         };
         let index = IndexSpec {
@@ -1558,6 +1818,83 @@ mod tests {
     }
 
     #[test]
+    fn primary_keys_and_sequences() {
+        let t = TableRef::in_schema("s", "t");
+        let change = |old: Option<&str>, columns: &[&str]| StructureChange::ChangePrimaryKey {
+            old_name: old.map(String::from),
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+        };
+        let changes = [change(Some("t_pkey"), &["a", "b"]), change(None, &["a"])];
+        assert_eq!(
+            structure_statements(Dialect::Postgres, &t, &changes).unwrap(),
+            vec![
+                "ALTER TABLE \"s\".\"t\" DROP CONSTRAINT \"t_pkey\", ADD PRIMARY KEY (\"a\", \"b\")",
+                "ALTER TABLE \"s\".\"t\" ADD PRIMARY KEY (\"a\")",
+            ]
+        );
+        assert_eq!(
+            structure_statements(Dialect::Mysql, &t, &[change(Some("PRIMARY"), &[])]).unwrap(),
+            vec!["ALTER TABLE `s`.`t` DROP PRIMARY KEY"]
+        );
+        assert!(structure_statements(Dialect::Sqlite, &t, &changes).is_err());
+        let sequence = [StructureChange::CreateSequence { name: "n".into() }];
+        assert_eq!(
+            structure_statements(Dialect::Postgres, &t, &sequence).unwrap(),
+            vec!["CREATE SEQUENCE IF NOT EXISTS \"s\".\"n\""]
+        );
+        assert!(structure_statements(Dialect::Mysql, &t, &sequence).is_err());
+    }
+
+    #[test]
+    fn checks() {
+        let t = TableRef::new("t");
+        let check = |name: &str, expression: &str| CheckInfo {
+            name: name.into(),
+            expression: expression.into(),
+            options: String::new(),
+        };
+        let change = |to| StructureChange::ChangeCheck {
+            from: check("c", "a > 0"),
+            to,
+        };
+        let changes = [
+            StructureChange::AddCheck {
+                check: check("", "a > 0"),
+            },
+            change(check("d", "a > 0")),
+            change(check("c", "a > 1")),
+            change(check("c", "a > 0")),
+            StructureChange::DropCheck { name: "c".into() },
+        ];
+        assert_eq!(
+            structure_statements(Dialect::Postgres, &t, &changes).unwrap(),
+            vec![
+                "ALTER TABLE \"t\" ADD CHECK (a > 0)",
+                "ALTER TABLE \"t\" RENAME CONSTRAINT \"c\" TO \"d\"",
+                "ALTER TABLE \"t\" DROP CONSTRAINT \"c\", ADD CONSTRAINT \"c\" CHECK (a > 1)",
+                "ALTER TABLE \"t\" DROP CONSTRAINT \"c\"",
+            ]
+        );
+        assert_eq!(
+            structure_statements(Dialect::Mysql, &t, &changes[1..2]).unwrap(),
+            vec!["ALTER TABLE `t` DROP CONSTRAINT `c`, ADD CONSTRAINT `d` CHECK (a > 0)"]
+        );
+        for change in &changes {
+            let error = structure_statements(Dialect::Sqlite, &t, std::slice::from_ref(change));
+            assert!(error.unwrap_err().message().contains("SQLite cannot add"));
+        }
+        let empty = StructureChange::AddCheck {
+            check: check("c", " "),
+        };
+        assert_eq!(
+            structure_statements(Dialect::Postgres, &t, &[empty])
+                .unwrap_err()
+                .message(),
+            "Write the condition of the check \"c\"."
+        );
+    }
+
+    #[test]
     fn definitions() {
         let t = TableRef {
             schema: Some("s".into()),
@@ -1572,7 +1909,12 @@ mod tests {
                 .0
                 .contains("n.nspname = current_schema()")
         );
-        assert!(definition_query(Dialect::Postgres, &t, ObjectKind::Table).is_err());
+        assert!(
+            definition_query(Dialect::Postgres, &t, ObjectKind::Table)
+                .unwrap()
+                .0
+                .contains("c.relname = 'it''s' AND n.nspname = 's'")
+        );
         assert_eq!(
             definition_query(Dialect::Mysql, &TableRef::new("f"), ObjectKind::Procedure).unwrap(),
             ("SHOW CREATE PROCEDURE `f`".to_string(), 2)
@@ -1585,7 +1927,9 @@ mod tests {
             definition_query(Dialect::Sqlite, &t, ObjectKind::View)
                 .unwrap()
                 .0,
-            "SELECT sql FROM \"s\".sqlite_master WHERE name = 'it''s' AND type IN ('table', 'view')"
+            "SELECT sql FROM \"s\".sqlite_master WHERE sql IS NOT NULL \
+             AND ((name = 'it''s' AND type IN ('table', 'view')) \
+             OR (tbl_name = 'it''s' AND type = 'index')) ORDER BY type = 'index', name"
         );
         let v = TableRef::new("v");
         assert_eq!(

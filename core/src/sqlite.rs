@@ -300,6 +300,7 @@ fn structure(conn: &Connection, table: &TableRef) -> rusqlite::Result<TableStruc
         .collect::<rusqlite::Result<_>>()?;
 
     Ok(TableStructure {
+        checks: Vec::new(),
         columns,
         indexes,
         foreign_keys: foreign_keys.into_iter().map(|(_, key)| key).collect(),

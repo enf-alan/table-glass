@@ -791,3 +791,66 @@ async fn definitions() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn checks() {
+    let Some(f) = ready().await else { return };
+    check_checks(&f).await;
+}
+
+/// The script of a table makes the same table again: it is run and read back.
+#[tokio::test]
+async fn table_scripts_make_the_same_table() {
+    let Some(f) = ready().await else { return };
+    let conn = f.connect().await;
+    run_ok(
+        &conn,
+        "DROP SCHEMA IF EXISTS \"tg Script\" CASCADE; CREATE SCHEMA \"tg Script\"; \
+         CREATE TYPE \"tg Script\".mood AS ENUM ('ok', 'it''s'); \
+         CREATE TABLE \"tg Script\".parent (a int, b int, PRIMARY KEY (a, b)); \
+         CREATE UNLOGGED TABLE \"tg Script\".\"Odd one\" ( \
+           id serial PRIMARY KEY, always_id bigint GENERATED ALWAYS AS IDENTITY, \
+           \"Sel ect\" varchar(10) COLLATE \"C\" NOT NULL DEFAULT 'it''s', \
+           feel \"tg Script\".mood DEFAULT 'ok', x int, y int, \
+           total int GENERATED ALWAYS AS (x + y) STORED, tags text[], \
+           CONSTRAINT pair UNIQUE (x, y), CONSTRAINT small CHECK (x < 100) NO INHERIT, \
+           CONSTRAINT up FOREIGN KEY (x, y) REFERENCES \"tg Script\".parent (a, b) ON DELETE SET NULL); \
+         CREATE INDEX part_of ON \"tg Script\".\"Odd one\" (lower(\"Sel ect\") DESC) WHERE x > 3; \
+         COMMENT ON TABLE \"tg Script\".\"Odd one\" IS 'the table''s'; \
+         COMMENT ON COLUMN \"tg Script\".\"Odd one\".x IS 'an x'; \
+         CREATE TABLE \"tg Script\".days (day date NOT NULL, n int) PARTITION BY RANGE (day); \
+         CREATE TABLE \"tg Script\".days_a PARTITION OF \"tg Script\".days \
+           FOR VALUES FROM ('2026-01-01') TO ('2027-01-01'); \
+         CREATE TABLE \"tg Script\".child (extra int) INHERITS (\"tg Script\".parent); \
+         CREATE TABLE \"tg Script\".nothing ()",
+    )
+    .await;
+    for name in ["Odd one", "days_a", "days", "child", "nothing"] {
+        let table = TableRef::in_schema("tg Script", name);
+        let read = || conn.object_definition(table.clone(), ObjectKind::Table);
+        let script = read().await.unwrap();
+        run_ok(
+            &conn,
+            &format!("DROP TABLE \"tg Script\".\"{name}\" CASCADE"),
+        )
+        .await;
+        run_ok(&conn, &script).await;
+        assert_eq!(read().await.unwrap(), script);
+        if name == "Odd one" {
+            for part in [
+                "CREATE SEQUENCE IF NOT EXISTS \"tg Script\".\"Odd one_id_seq\" AS integer;",
+                "CREATE UNLOGGED TABLE \"tg Script\".\"Odd one\" (\n  id integer DEFAULT nextval(",
+                "  \"Sel ect\" character varying(10) COLLATE pg_catalog.\"C\" DEFAULT 'it''s'::character varying NOT NULL,",
+                "  total integer GENERATED ALWAYS AS ((x + y)) STORED",
+                "CONSTRAINT small CHECK ((x < 100)) NO INHERIT",
+                "ON DELETE SET NULL",
+                "WHERE (x > 3);",
+                "IS 'the table''s';",
+            ] {
+                assert!(script.contains(part), "{part}\n---\n{script}");
+            }
+        }
+    }
+    run_ok(&conn, "DROP SCHEMA \"tg Script\" CASCADE").await;
+    conn.disconnect().await;
+}
