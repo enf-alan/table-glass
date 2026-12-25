@@ -2100,7 +2100,8 @@ pub async fn check_checks(f: &Flavor) {
     run_ok(&conn, &format!("DROP TABLE {name}")).await;
 
     let facts = conn.table_facts(f.table("big_table")).await.unwrap();
-    assert!(facts.rows.unwrap_or(0) > 500_000, "{facts:?}");
+    // The table has 1,000,000 rows, but a server that only samples it can be off by more than half.
+    assert!(facts.rows.unwrap_or(0) > 100_000, "{facts:?}");
     assert!(facts.size_bytes.unwrap_or(0) > 1_000_000, "{facts:?}");
     assert_eq!(facts.created.is_some(), f.name != "PostgreSQL");
     conn.disconnect().await;
