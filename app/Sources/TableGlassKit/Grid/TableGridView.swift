@@ -155,6 +155,10 @@ struct TableGridView: NSViewRepresentable {
                     let current = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
                     if current >= 0, current != position { table.moveColumn(current, toColumn: position) }
                 }
+            case .row(let row):
+                guard row >= 0, row < table.numberOfRows else { return }
+                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                table.scrollRowToVisible(row)
             case .jump(let name):
                 guard let position = table.tableColumns.firstIndex(where: { $0.title == name }) else { return }
                 table.scrollColumnToVisible(position)

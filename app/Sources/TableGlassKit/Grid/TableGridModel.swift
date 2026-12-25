@@ -52,6 +52,8 @@ public final class TableGridModel {
     /// Something the table view is asked to do with its columns.
     public enum ColumnRequest: Equatable, Sendable {
         case fitToContent, resetPositions, jump(String)
+        /// Select a row of the page and scroll to it.
+        case row(Int)
     }
 
     public private(set) var columnRequest: ColumnRequest?
@@ -976,6 +978,105 @@ public final class TableGridModel {
         }
         showsColumnJump = false
         request(.jump(column))
+    }
+
+    // MARK: Jump bar (⌘L)
+
+    /// Where the jump bar can take the grid.
+    public enum JumpTarget: Equatable, Sendable {
+        case column(String)
+        /// A row of the page on screen, counted from 1.
+        case pageRow(Int)
+        /// A row of the whole table in its present order and filter, counted from 1.
+        case tableRow(Int)
+
+        public var title: String {
+            switch self {
+            case .column(let name): "Column \(name)"
+            case .pageRow(let row): "Row \(row) of this page"
+            case .tableRow(let row): "Row \(row) of the table"
+            }
+        }
+    }
+
+    public var showsJumpBar = false
+    public var jumpText = "" { didSet { if jumpText != oldValue { jumpChoice = 0 } } }
+    public private(set) var jumpChoice = 0
+    public static let jumpLimit = 12
+
+    /// What the typed text can mean: a number is a row, any text is part of a column's name.
+    public var jumpTargets: [JumpTarget] {
+        let typed = jumpText.trimmingCharacters(in: .whitespaces)
+        var targets: [JumpTarget] = []
+        if let row = Int(typed), row >= 1 {
+            if row <= displayRowCount { targets.append(.pageRow(row)) }
+            let known = total ?? Int.max
+            if !isQueryResult, row <= known, !(offset == 0 && row <= displayRowCount) { targets.append(.tableRow(row)) }
+        }
+        let names = columns.map(\.name)
+        let found: [String]
+        if typed.isEmpty {
+            found = names
+        } else {
+            let lower = typed.lowercased()
+            found = names.filter { $0.lowercased().hasPrefix(lower) } + names.filter { !$0.lowercased().hasPrefix(lower) && $0.lowercased().contains(lower) }
+        }
+        targets += found.prefix(Self.jumpLimit - targets.count).map { .column($0) }
+        return targets
+    }
+
+    /// "Navigate > Jump...".
+    public func openJumpBar() {
+        guard !columns.isEmpty else { return }
+        jumpText = ""
+        jumpChoice = 0
+        showsJumpBar = true
+    }
+
+    public func closeJumpBar() {
+        showsJumpBar = false
+    }
+
+    /// ⌃N and ⌃P, ↓ and ↑: the next or the previous suggestion, round and round.
+    public func moveJumpChoice(by step: Int) {
+        let count = jumpTargets.count
+        guard count > 0 else { return }
+        jumpChoice = ((jumpChoice + step) % count + count) % count
+    }
+
+    /// Return: goes where the chosen suggestion says. With no suggestion the bar stays open.
+    public func acceptJump() async {
+        let targets = jumpTargets
+        guard targets.indices.contains(jumpChoice) else { return }
+        await jump(to: targets[jumpChoice])
+    }
+
+    public func jump(to target: JumpTarget) async {
+        switch target {
+        case .column(let name):
+            jump(to: name)
+        case .pageRow(let row):
+            guard row >= 1, row <= displayRowCount else { return }
+            selectedRows = IndexSet(integer: row - 1)
+            request(.row(row - 1))
+        case .tableRow(let row):
+            guard row >= 1 else { return }
+            let wanted = (row - 1) / max(limit, 1) * max(limit, 1)
+            if wanted != offset {
+                guard !blockedByChanges() else { return }
+                offset = wanted
+                await load()
+            }
+            let index = row - 1 - offset
+            guard index >= 0, index < displayRowCount else {
+                editProblem = "The table has no row \(row)."
+                showsJumpBar = false
+                return
+            }
+            selectedRows = IndexSet(integer: index)
+            request(.row(index))
+        }
+        showsJumpBar = false
     }
 
     private func request(_ wanted: ColumnRequest) {

@@ -316,6 +316,17 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.listsProcesses
         case #selector(AppCommands.showDiagram(_:)):
             return model.hasDiagram
+        case #selector(AppCommands.goBack(_:)):
+            return model.canGoBackInTab
+        case #selector(AppCommands.goForward(_:)):
+            return model.canGoForwardInTab
+        case #selector(AppCommands.jump(_:)):
+            return model.currentGrid?.columns.isEmpty == false
+        case #selector(AppCommands.toggleQueryResultsPane(_:)):
+            return model.currentQuery != nil
+        case #selector(AppCommands.deleteSelection(_:)):
+            if window?.firstResponder is NSText { return true }
+            return model.currentGrid.map { $0.isEditable && !$0.selectedRows.isEmpty } ?? false
         case #selector(AppCommands.showUserManagement(_:)):
             return model.managesUsers
         case #selector(AppCommands.runCurrentQuery(_:)) where model.showsAnything:
@@ -372,6 +383,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func openDatabase(_ sender: Any?) { model.openDatabasePicker() }
     @objc func showProcessList(_ sender: Any?) { model.openProcessList() }
     @objc func showDiagram(_ sender: Any?) { model.openDiagram() }
+    @objc func goBack(_ sender: Any?) { model.goBackInTab() }
+    @objc func goForward(_ sender: Any?) { model.goForwardInTab() }
+    @objc func jump(_ sender: Any?) { model.currentGrid?.openJumpBar() }
+    @objc func toggleQueryResultsPane(_ sender: Any?) { model.currentQuery?.showsResults.toggle() }
+
+    /// "Edit > Delete" (⌘⌫): the selected text of a field, or the selected rows of the grid.
+    @objc func deleteSelection(_ sender: Any?) {
+        if let text = window?.firstResponder as? NSText {
+            text.delete(sender)
+        } else if let grid = model.currentGrid, grid.isEditable, !grid.selectedRows.isEmpty {
+            grid.deleteSelectedRows()
+        }
+    }
     @objc func showUserManagement(_ sender: Any?) { model.openUserManagement() }
 
     /// The commands Open Anything offers: those that something in this window answers now.

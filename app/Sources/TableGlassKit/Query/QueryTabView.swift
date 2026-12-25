@@ -30,12 +30,14 @@ struct QueryTabView: View {
                             .uiID("query.hint")
                     }
                 }
+            if model.showsResults {
             VStack(spacing: 0) {
                 bar
                 Divider()
                 results
             }
             .frame(minHeight: 120, idealHeight: 320)
+            }
         }
     }
 

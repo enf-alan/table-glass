@@ -254,6 +254,35 @@ struct WorkspaceLinkTests {
         #expect(none.link == .failed("This build cannot open connections."))
     }
 
+    @Test("Go Back and Go Forward step through the items a tab showed")
+    func history() async {
+        let model = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: FakeConnector(sections: sections))
+        await model.connect()
+        let orders = sections[0].items[0], items = sections[0].items[1], customers = sections[0].items[2]
+        #expect(!model.canGoBackInTab && !model.canGoForwardInTab)
+        model.openItem(orders)
+        #expect(!model.canGoBackInTab)
+        model.openItem(items)
+        model.openItem(customers)
+        #expect(model.tabs.count == 1 && model.canGoBackInTab && !model.canGoForwardInTab)
+        model.goBackInTab()
+        #expect(model.selectedTab?.kind == .item(name: "order_items") && model.selectedItemID == items.id)
+        model.goBackInTab()
+        #expect(model.selectedTab?.kind == .item(name: "orders") && !model.canGoBackInTab && model.canGoForwardInTab)
+        model.goBackInTab()
+        #expect(model.selectedTab?.kind == .item(name: "orders"))
+        model.goForwardInTab()
+        #expect(model.selectedTab?.kind == .item(name: "order_items"))
+        // Opening another item from here drops what was ahead.
+        model.openItem(sections[1].items[0])
+        #expect(!model.canGoForwardInTab)
+        model.goBackInTab()
+        #expect(model.selectedTab?.kind == .item(name: "order_items"))
+        // A query tab has no items to step through; a new tab starts its own history.
+        model.newTab(.query)
+        #expect(!model.canGoBackInTab && !model.canGoForwardInTab)
+    }
+
     @Test("Pinned items come first in their section and are remembered per connection")
     func pins() async throws {
         let suite = "tableglass.tests.pins.\(UUID().uuidString)"
