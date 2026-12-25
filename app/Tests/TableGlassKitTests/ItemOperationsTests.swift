@@ -37,6 +37,7 @@ private final class ItemBackend: WorkspaceBackend, ItemManaging, StructureEditin
         for operation in operations {
             switch operation.action {
             case .delete: tables.removeAll { $0 == operation.item.name }
+            case .resetCounter: break
             case .clone(let name, _): tables.append(name)
             case .truncate: break
             }

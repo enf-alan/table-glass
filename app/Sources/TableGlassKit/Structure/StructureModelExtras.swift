@@ -37,6 +37,12 @@ extension StructureModel {
         }
     }
 
+    /// The same as tokens.
+    public var primaryKeyTokens: [String] {
+        get { primaryColumns }
+        set { if newValue != primaryColumns { primaryKeyText = newValue.joined(separator: ",") } }
+    }
+
     var primaryColumns: [String] {
         primaryKeyText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
@@ -54,6 +60,8 @@ extension StructureModel {
         primaryDraft = nil
         defaultColumn = nil
         pickedRows = []
+        currentCell = nil
+        hasMoved = false
     }
 }
 
@@ -146,7 +154,7 @@ extension StructureModel {
 // MARK: Picking, copying and pasting rows
 
 extension StructureModel {
-    private var visibleIDs: [UUID] { section == .columns ? visibleColumns.map(\.id) : visibleIndexes.map(\.id) }
+    var visibleIDs: [UUID] { section == .columns ? visibleColumns.map(\.id) : visibleIndexes.map(\.id) }
 
     /// A click on a row's number: that row alone, one more with ⌘, or up to it with ⇧.
     public func pick(_ id: UUID, adding: Bool = false, extending: Bool = false) {

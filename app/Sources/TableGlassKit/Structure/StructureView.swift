@@ -97,19 +97,19 @@ struct StructureView: View {
             TextField("\(model.tableWord.capitalized) name", text: $model.tableName)
                 .textFieldStyle(.roundedBorder)
                 .frame(minWidth: 70, idealWidth: 220, maxWidth: 220)
-                .disabled(!model.isEditable)
+                .disabled(!model.canRename)
                 .uiID("structure.tableName")
             if model.section == .columns, !model.columnsAreFields {
                 // The columns of the primary key, as the reference app shows them next to the name.
                 let key = model.primaryKeyText
                 Text("Primary")
                     .foregroundStyle(style.secondary)
-                TextField("None", text: $model.primaryKeyText)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 60, maxWidth: 220)
+                ItemTokenField(tokens: $model.primaryKeyTokens, names: model.columns.filter { !$0.isDeleted }.map(\.name), identifier: "structure.primary", prompt: "None", isOneLine: true)
+                    .frame(minWidth: 60, maxWidth: 240)
+                    .frame(height: 22)
                     .disabled(!model.isEditable)
-                    .help(key.isEmpty ? "This table has no primary key. Name its columns, with commas between them" : "The columns of the primary key, with commas between them")
-                    .uiID("structure.primary")
+                    .help(key.isEmpty ? "This table has no primary key. Type its columns, each with a comma after it" : "The columns of the primary key; type a comma after each")
+                    .uiID("structure.primary", text: key)
             }
             Spacer()
             TextField(model.section == .columns ? "Search for \(model.columnWord)..." : "Search for index...", text: $model.search)
@@ -405,6 +405,8 @@ struct StructureView: View {
         var body: some View {
             let isPicked = model.pickedRows.contains(id)
             Button {
+                // The keyboard leaves the field it was in: Space and the arrow keys now work on the row.
+                (NSApp.currentEvent?.window ?? NSApp.keyWindow)?.makeFirstResponder(nil)
                 let keys = NSApp.currentEvent?.modifierFlags ?? []
                 model.pick(id, adding: keys.contains(.command), extending: keys.contains(.shift))
             } label: {
@@ -418,8 +420,21 @@ struct StructureView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Click to pick the row; ⌘ or ⇧ picks several")
+            .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global).onChanged { drag in
+                guard model.canMoveColumns else { return }
+                model.dragged = StructureModel.Dragged(row: id, to: target(drag))
+            }.onEnded { drag in
+                guard model.canMoveColumns else { return }
+                model.dragged = nil
+                model.move(id, to: target(drag))
+            })
+            .help("Click to pick the row; ⌘ or ⇧ picks several. Space shows its form" + (model.canMoveColumns ? ". Drag to move the column" : ""))
             .accessibilityLabel("Row \(index + 1)")
+        }
+
+        /// The line a drag is over; a line is 26 points with 1 between.
+        private func target(_ drag: DragGesture.Value) -> Int {
+            min(max(index + Int((drag.translation.height / 27).rounded()), 0), model.columns.count - 1)
         }
     }
 
@@ -428,8 +443,24 @@ struct StructureView: View {
         let model: StructureModel
         let id: UUID
         let name: String
+        var field: StructureField?
 
         var body: some View {
+            if let field {
+                let cell = StructureCell(row: id, field: field)
+                Button("Copy Selected Cells") { copy(model.copyText(cellsFor: cell)) }
+                Menu("Copy Selected Cells As") {
+                    ForEach(GridCopyFormat.allCases.filter { $0 != .insert }, id: \.self) { format in
+                        Button(format.rawValue) { copy(model.copyText(cellsFor: cell, as: format)) }
+                    }
+                }
+                Button("Paste to Selected Cells") {
+                    model.currentCell = cell
+                    model.paste(NSPasteboard.general.string(forType: .string) ?? "", into: cell)
+                }
+                .disabled(!model.isEditable)
+                Divider()
+            }
             Button("Copy name") { copy(name) }
             Button("Copy Rows") { copy(model.copyText(rowsFor: id)) }
             Menu("Copy Rows As") {
@@ -452,19 +483,28 @@ struct StructureView: View {
         @Bindable var row: StructureModel.ColumnRow
         let index: Int
         let style: AppStyle
+        @FocusState private var typing: StructureField?
 
         var body: some View {
-            let locked = !model.isEditable || row.isDeleted
+            let state = model.state(of: row)
             // The type of a field is what its documents hold: it is chosen only for the value of a new field.
             let fixed = model.columnsAreFields && row.original != nil
             HStack(spacing: 0) {
                 RowNumber(model: model, id: row.id, index: index, style: style)
-                    .uiID("structure.row.\(index)", text: row.state.rawValue)
+                    .uiID("structure.row.\(index)", text: state.rawValue)
                 field("Name", $row.name, Width.name, "structure.name.\(index)")
+                    .focused($typing, equals: .name)
                     .disabled(fixed && row.isPrimaryKey)
+                    .modifier(cell(.name))
                 HStack(spacing: 2) {
                     TextField("Type", text: $row.dataType)
                         .textFieldStyle(.plain)
+                        .focused($typing, equals: .type)
+                        .onKeyPress(keys: [.return]) { press in
+                            guard press.modifiers.contains(.option) else { return .ignored }
+                            model.typeList = row.id
+                            return .handled
+                        }
                         .uiID("structure.type.\(index)")
                     Menu {
                         ForEach(model.dataTypes, id: \.self) { type in
@@ -477,13 +517,26 @@ struct StructureView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .opacity(fixed ? 0 : 1)
-                    .help("Choose a data type")
+                    .help("Choose a data type (⌥↩)")
                     .accessibilityLabel("Data types")
                     .uiID("structure.typeMenu.\(index)")
                 }
                 .disabled(fixed)
                 .padding(.horizontal, 8)
                 .frame(width: Width.type, alignment: .leading)
+                .modifier(cell(.type))
+                .popover(
+                    isPresented: Binding(
+                        get: { model.typeList == row.id },
+                        set: { shown in if !shown, model.typeList == row.id { model.typeList = nil } }
+                    ),
+                    arrowEdge: .bottom
+                ) {
+                    TypeList(types: model.dataTypes, chosen: row.dataType, state: model.typeSearch) { type in
+                        if let type { row.dataType = type }
+                        model.typeList = nil
+                    }
+                }
                 Menu {
                     Button("YES") { row.isNullable = true }
                     Button("NO") { row.isNullable = false }
@@ -501,10 +554,11 @@ struct StructureView: View {
                 .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
                 .padding(.horizontal, 8)
                 .frame(width: Width.nullable, alignment: .leading)
+                .modifier(cell(.nullable))
                 if fixed {
                     Color.clear.frame(width: Width.value)
                 } else {
-                    defaultCell
+                    defaultCell.modifier(cell(.value))
                 }
                 if model.columnsAreFields {
                     Text(row.original?.extra ?? "new")
@@ -545,21 +599,46 @@ struct StructureView: View {
                         .frame(width: Width.key, alignment: .leading)
                         .uiID("structure.key.\(index)", text: extraText)
                 }
-                if !model.columnsAreFields { foreignKeyCell }
+                if !model.columnsAreFields { foreignKeyCell.modifier(cell(.reference)) }
                 if model.columnsAreFields {
                     EmptyView()
                 } else if model.hasColumnComments {
                     field("", $row.comment, nil, "structure.comment.\(index)")
+                        .focused($typing, equals: .comment)
+                        .modifier(cell(.comment))
                 } else {
                     Spacer(minLength: 0)
                 }
             }
             .strikethrough(row.isDeleted)
-            .disabled(locked)
             .frame(height: 26)
-            .background(StructureView.tint(row.state, style))
+            .background(StructureView.tint(state, style))
+            .overlay(alignment: isBelow ? .bottom : .top) {
+                // Where a dragged column lands.
+                if model.dragged?.to == index, model.dragged?.row != row.id {
+                    Rectangle().fill(style.accent.color).frame(height: 2)
+                }
+            }
             .contentShape(Rectangle())
-            .contextMenu {
+            .contextMenu { menu(nil) }
+            .onChange(of: typing) { _, field in
+                if let field { model.currentCell = StructureCell(row: row.id, field: field) }
+            }
+        }
+
+        private var isBelow: Bool {
+            guard let from = model.dragged.flatMap({ dragged in model.columns.firstIndex { $0.id == dragged.row } }) else { return false }
+            return from < index
+        }
+
+        private var isLocked: Bool { !model.isEditable || row.isDeleted }
+
+        private func cell(_ field: StructureField) -> CellMark<AnyView> {
+            CellMark(model: model, cell: StructureCell(row: row.id, field: field), style: style, isLocked: isLocked, menu: AnyView(menu(field)))
+        }
+
+        /// The menu of the line, with the commands of one cell in front when it was opened on one.
+        @ViewBuilder private func menu(_ field: StructureField?) -> some View {
                 Button("New \(model.columnWord.capitalized)") { model.add() }
                     .disabled(!model.canAdd)
                 Button("Duplicate") { model.duplicate(rowsFor: row.id) }
@@ -572,8 +651,7 @@ struct StructureView: View {
                         .disabled(!model.isEditable)
                 }
                 Divider()
-                CopyRowsMenu(model: model, id: row.id, name: row.name)
-            }
+                CopyRowsMenu(model: model, id: row.id, name: row.name, field: field)
         }
 
         /// The default: typed, picked from the menu, or made in the window behind "Advanced...".
@@ -581,6 +659,7 @@ struct StructureView: View {
             HStack(spacing: 2) {
                 TextField(model.columnsAreFields ? "NULL" : "No default", text: $row.defaultText)
                     .textFieldStyle(.plain)
+                    .focused($typing, equals: .value)
                     .uiID("structure.default.\(index)")
                 Menu {
                     Button("No default") { row.defaultText = "" }
@@ -677,17 +756,19 @@ struct StructureView: View {
         @Bindable var row: StructureModel.IndexRow
         let index: Int
         let style: AppStyle
+        @FocusState private var typing: StructureField?
 
         var body: some View {
-            let locked = !model.isEditable || row.isDeleted || row.isPrimary
             HStack(spacing: 0) {
                 RowNumber(model: model, id: row.id, index: index, style: style)
                     .uiID("index.number.\(index)")
                 TextField("Name", text: $row.name)
                     .textFieldStyle(.plain)
+                    .focused($typing, equals: .indexName)
                     .padding(.horizontal, 8)
                     .frame(width: Width.name + 60, alignment: .leading)
                     .uiID("index.name.\(index)")
+                    .modifier(cell(.indexName))
                 Text((row.original?.method ?? "").uppercased())
                     .font(.callout)
                     .foregroundStyle(style.secondary)
@@ -695,6 +776,7 @@ struct StructureView: View {
                     .frame(width: 120, height: 26, alignment: .leading)
                     .contentShape(Rectangle())
                     .uiID("index.row.\(index)", text: row.state.rawValue)
+                    .modifier(cell(.method))
                 Menu {
                     Button("TRUE") { row.isUnique = true }
                     Button("FALSE") { row.isUnique = false }
@@ -710,19 +792,33 @@ struct StructureView: View {
                 .uiID("index.unique.\(index)", text: row.isUnique ? "YES" : "NO")
                 .padding(.horizontal, 8)
                 .frame(width: Width.nullable, alignment: .leading)
+                .modifier(cell(.unique))
                 TextField(model.columnsAreFields ? "Fields, such as email, created DESC, body text" : "Columns, with commas between them", text: $row.columnsText)
                     .textFieldStyle(.plain)
+                    .focused($typing, equals: .indexColumns)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .uiID("index.columns.\(index)")
+                    .modifier(cell(.indexColumns))
             }
             .strikethrough(row.isDeleted)
-            .disabled(locked)
             .help(row.isPrimary ? "The index of the primary key is changed with the key" : "")
             .frame(height: 26)
             .background(StructureView.tint(row.state, style))
             .contentShape(Rectangle())
-            .contextMenu {
+            .contextMenu { menu(nil) }
+            .onChange(of: typing) { _, field in
+                if let field { model.currentCell = StructureCell(row: row.id, field: field) }
+            }
+        }
+
+        private var isLocked: Bool { !model.isEditable || row.isDeleted || row.isPrimary }
+
+        private func cell(_ field: StructureField) -> CellMark<AnyView> {
+            CellMark(model: model, cell: StructureCell(row: row.id, field: field), style: style, isLocked: isLocked, menu: AnyView(menu(field)))
+        }
+
+        @ViewBuilder private func menu(_ field: StructureField?) -> some View {
                 Button("New Index") { model.add() }
                     .disabled(!model.isEditable)
                 Button("Duplicate") { model.duplicate(rowsFor: row.id) }
@@ -735,8 +831,45 @@ struct StructureView: View {
                         .disabled(!model.isEditable || row.isPrimary)
                 }
                 Divider()
-                CopyRowsMenu(model: model, id: row.id, name: row.name)
-            }
+                CopyRowsMenu(model: model, id: row.id, name: row.name, field: field)
         }
     }
+
+    /// The frame of the cell used last, and the menu of a cell.
+    private struct CellMark<MenuContent: View>: ViewModifier {
+        let model: StructureModel
+        let cell: StructureCell
+        let style: AppStyle
+        let isLocked: Bool
+        let menu: MenuContent
+
+        func body(content: Content) -> some View {
+            content
+                .disabled(isLocked)
+                .frame(height: 26)
+                .overlay { MenuCatcher() }
+                .contentShape(Rectangle())
+                .overlay {
+                    if model.isSelected(cell) {
+                        RoundedRectangle(cornerRadius: 3).stroke(style.accent.color, lineWidth: 1.5).allowsHitTesting(false)
+                    }
+                }
+                .simultaneousGesture(TapGesture().onEnded { model.currentCell = cell })
+                .contextMenu { menu }
+        }
+    }
+}
+
+/// Lies over a cell and takes only the click for a menu, so that a text field under it does not open its own.
+private struct MenuCatcher: NSViewRepresentable {
+    final class Catcher: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let opens = event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return opens ? super.hitTest(point) : nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) {}
 }

@@ -1974,6 +1974,44 @@ pub async fn check_definitions(f: &Flavor, wanted: &[(&str, ObjectKind, &str)]) 
 }
 
 /// Adds, changes, renames and removes a check, and reads the facts of the table.
+/// The value the next row gets, on each engine. `create` makes a table with a counted column `id`.
+pub async fn check_counter(f: &Flavor, id_type: &str) {
+    let conn = f.connect().await;
+    let name = format!("tg_counter_{}", std::process::id());
+    run_ok(&conn, &format!("DROP TABLE IF EXISTS {name}")).await;
+    run_ok(
+        &conn,
+        &format!("CREATE TABLE {name} (id {id_type}, word varchar(20))"),
+    )
+    .await;
+    let reset = |next| ItemOperation {
+        item: f.table(&name),
+        arguments: None,
+        change: ItemChange::ResetAutoIncrement {
+            column: "id".into(),
+            next,
+        },
+    };
+    for next in [50, 70] {
+        conn.apply_item_operations(vec![reset(next)]).await.unwrap();
+        run_ok(&conn, &format!("INSERT INTO {name} (word) VALUES ('a')")).await;
+    }
+    let run = conn
+        .run_query(format!("SELECT id FROM {name} ORDER BY id"), None)
+        .await;
+    let ids: Vec<String> = run.results[0]
+        .rows
+        .iter()
+        .map(|r| format!("{:?}", r[0]))
+        .collect();
+    assert!(
+        ids.len() == 2 && ids[0].contains("50") && ids[1].contains("70"),
+        "{ids:?}"
+    );
+    run_ok(&conn, &format!("DROP TABLE {name}")).await;
+    conn.disconnect().await;
+}
+
 pub async fn check_checks(f: &Flavor) {
     let conn = f.connect().await;
     let name = format!("tg_check_{}", std::process::id());

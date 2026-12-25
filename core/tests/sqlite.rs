@@ -656,3 +656,9 @@ async fn table_script_and_facts() {
     assert!(facts.size_bytes.unwrap() > 1_000_000);
     conn.disconnect().await;
 }
+
+#[tokio::test]
+async fn counter() {
+    let Some(f) = ready() else { return };
+    check_counter(&f, "INTEGER PRIMARY KEY AUTOINCREMENT").await;
+}

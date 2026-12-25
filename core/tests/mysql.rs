@@ -296,6 +296,15 @@ macro_rules! engine_tests {
             }
 
             #[tokio::test]
+            async fn counter_and_column_order() {
+                let Some(f) = ready($engine).await else {
+                    return;
+                };
+                check_counter(&f, "int AUTO_INCREMENT PRIMARY KEY").await;
+                check_column_order(&f).await;
+            }
+
+            #[tokio::test]
             async fn checks() {
                 let Some(f) = ready($engine).await else {
                     return;
@@ -752,4 +761,42 @@ async fn procedures_and_switching_database(f: &Flavor) {
         number(&scalar(&conn, "SELECT COUNT(*) FROM notes").await),
         1.0
     );
+}
+
+/// Columns are moved, and a collation of their own stays with them.
+async fn check_column_order(f: &Flavor) {
+    let conn = f.connect().await;
+    let name = format!("tg_order_{}", std::process::id());
+    run_ok(&conn, &format!("DROP TABLE IF EXISTS {name}")).await;
+    run_ok(
+        &conn,
+        &format!(
+            "CREATE TABLE {name} (a int, b varchar(20) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'x', \
+             c int, d int GENERATED ALWAYS AS (a + c) VIRTUAL)"
+        ),
+    )
+    .await;
+    let read = || async { conn.table_structure(f.table(&name)).await.unwrap().columns };
+    let before = read().await;
+    assert_eq!(before[1].extra.as_deref(), Some("COLLATE latin1_bin"));
+    let shift = |column: &ColumnInfo, after: Option<&str>| StructureChange::MoveColumn {
+        column: ColumnSpec::from(column),
+        after: after.map(String::from),
+    };
+    conn.apply_structure(
+        f.table(&name),
+        vec![shift(&before[1], None), shift(&before[0], Some("c"))],
+    )
+    .await
+    .unwrap();
+    let after = read().await;
+    let names: Vec<&str> = after.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["b", "c", "a", "d"]);
+    assert_eq!(after[0], before[1]);
+    let refused = conn
+        .apply_structure(f.table(&name), vec![shift(&after[3], None)])
+        .await;
+    assert!(refused.unwrap_err().to_string().contains("computed"));
+    run_ok(&conn, &format!("DROP TABLE {name}")).await;
+    conn.disconnect().await;
 }

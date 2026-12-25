@@ -430,6 +430,7 @@ extension StructureChange {
         case .addColumn(let column): self = .addColumn(column: ColumnSpec(column))
         case .changeColumn(let from, let to): self = .changeColumn(from: ColumnSpec(from), to: ColumnSpec(to))
         case .dropColumn(let name): self = .dropColumn(name: name)
+        case .moveColumn(let column, let after): self = .moveColumn(column: ColumnSpec(column), after: after)
         case .addIndex(let index): self = .addIndex(index: IndexSpec(index))
         case .changeIndex(let from, let to): self = .changeIndex(from: IndexSpec(from), to: IndexSpec(to))
         case .dropIndex(let name): self = .dropIndex(name: name)
@@ -470,6 +471,8 @@ extension ItemOperation {
             change = .truncate(cascade: cascade, restartIdentity: restartIdentity)
         case .clone(let name, let withRows):
             change = .clone(name: name, withRows: withRows)
+        case .resetCounter(let column, let next):
+            change = .resetAutoIncrement(column: column, next: next)
         }
         self.init(item: TableRef(schema: request.item.schema, name: request.item.name), arguments: request.item.arguments, change: change)
     }
@@ -988,6 +991,7 @@ extension SQLBackend: ItemManaging {
         switch link.engine() {
         case .postgres: ItemOptions(cascade: true, restartIdentity: true)
         case .mysql, .mariadb: ItemOptions(ignoreForeignKeys: true)
+        case .sqlite: ItemOptions(countsOnRequest: true)
         default: ItemOptions()
         }
     }
@@ -1140,6 +1144,8 @@ extension SQLBackend: StructureEditing {
     }
     var hasColumnComments: Bool { link.engine() != .sqlite }
     var hasAutoIncrement: Bool { link.engine() == .mysql || link.engine() == .mariadb }
+    var movesColumns: Bool { hasAutoIncrement }
+    var renamesViews: Bool { link.engine() != .sqlite }
     var changesForeignKeys: Bool { link.engine() != .sqlite }
     var foreignKeyActions: [String] {
         // InnoDB has no SET DEFAULT.

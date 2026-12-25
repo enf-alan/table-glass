@@ -111,7 +111,7 @@ public final class StructureModel {
     @ObservationIgnored private var backend: StructureEditing
 
     /// Each of the two lists has its own search: changing the list empties the field.
-    public var section = Section.columns { didSet { if section != oldValue { search = ""; pickedRows = [] } } }
+    public var section = Section.columns { didSet { if section != oldValue { search = ""; pickedRows = []; currentCell = nil } } }
     public internal(set) var columns: [ColumnRow] = []
     public internal(set) var indexes: [IndexRow] = []
     public internal(set) var foreignKeys: [ForeignKeyRow] = []
@@ -126,6 +126,18 @@ public final class StructureModel {
     public var defaultDraft = DefaultDraft()
     /// The rows picked by their numbers; Copy, Duplicate and Delete take all of them.
     public internal(set) var pickedRows: Set<UUID> = []
+    /// The cell used last: Copy and Paste of cells work on it, in every picked row (see StructureCells.swift).
+    public var currentCell: StructureCell?
+    /// The columns whose place changes with Commit, and the names in the order the database has them.
+    public internal(set) var movedRows: Set<UUID> = []
+    @ObservationIgnored var hasMoved = false
+    @ObservationIgnored private(set) var loadedNames: [String] = []
+    /// The column whose list of types is open.
+    public var typeList: UUID? { didSet { if typeList != nil { typeSearch = TypeListState() } } }
+    @ObservationIgnored var typeSearch = TypeListState()
+    /// A column being dragged, and the line it is over.
+    public struct Dragged: Equatable, Sendable { public let row: UUID, to: Int }
+    public var dragged: Dragged?
     /// Counts up when ⌘F asks for the search field.
     public private(set) var searchRequest = 0
     public func focusSearch() { searchRequest += 1 }
@@ -210,6 +222,8 @@ public final class StructureModel {
     public func use(_ backend: StructureEditing) { self.backend = backend }
 
     public var isEditable: Bool { readOnlyReason == nil && !isFirstLoad && error == nil }
+    /// The name can be changed on its own where the rest cannot: that of a view.
+    public var canRename: Bool { isEditable || (readOnlyReason != nil && backend.renamesViews && !isFirstLoad && error == nil) }
     public var dataTypes: [String] { backend.dataTypes }
     public var hasColumnComments: Bool { backend.hasColumnComments }
     public var hasAutoIncrement: Bool { backend.hasAutoIncrement }
@@ -249,6 +263,7 @@ public final class StructureModel {
         do {
             let definition = try await backend.definition(table: table, schema: schema)
             guard mine == attempt else { return }
+            loadedNames = definition.columns.map(\.name)
             columns = definition.columns.map { row(for: $0, original: $0) }
             indexes = definition.indexes.map { row(for: $0, original: $0) }
             foreignKeys = definition.foreignKeys.map { row(for: $0) }
@@ -299,6 +314,8 @@ public final class StructureModel {
     func keysChanged() { rowChanged() }
 
     func rowChanged() {
+        let moved = Set(findMoved())
+        if moved != movedRows { movedRows = moved }
         let pending = hasChanges
         if pending != wasPending {
             wasPending = pending
@@ -312,6 +329,7 @@ public final class StructureModel {
         }
         return columns.filter { $0.state != .same }.count + indexes.filter { $0.state != .same }.count
             + foreignKeys.filter { $0.state != .same }.count + checks.filter { $0.state != .same }.count
+            + movedRows.count { id in columns.contains { $0.id == id && $0.state == .same } }
             + (isRenamed ? 1 : 0) + (changesPrimaryKey ? 1 : 0)
     }
 
@@ -394,7 +412,9 @@ public final class StructureModel {
 
     public func discard() {
         problem = nil
-        columns = columns.compactMap { $0.original.map { row(for: $0, original: $0) } }
+        columns = columns.compactMap(\.original)
+            .sorted { (loadedNames.firstIndex(of: $0.name) ?? 0) < (loadedNames.firstIndex(of: $1.name) ?? 0) }
+            .map { row(for: $0, original: $0) }
         indexes = indexes.compactMap { $0.original.map { row(for: $0, original: $0) } }
         foreignKeys = foreignKeys.compactMap { $0.original.map { row(for: $0) } }
         checks = checks.compactMap { $0.original.map { checkRow($0, original: $0) } }
@@ -429,6 +449,7 @@ public final class StructureModel {
         for row in columns where row.state == .new {
             out.append(.addColumn(row.current))
         }
+        out += moveEdits
         if changesPrimaryKey {
             out.append(.changePrimaryKey(oldName: primaryIndex?.name, columns: primaryColumns))
         }

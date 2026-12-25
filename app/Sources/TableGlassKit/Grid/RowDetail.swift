@@ -180,7 +180,9 @@ struct RowDetailSidebar: View {
 
     var body: some View {
         Group {
-            if let documents = model.detailGrid?.documentView, documents.shown == .tree {
+            if let structure = model.currentStructure {
+                StructureForm(model: structure, style: style)
+            } else if let documents = model.detailGrid?.documentView, documents.shown == .tree {
                 TreeValueSidebar(model: documents, style: style)
             } else if let grid = model.detailGrid, !grid.detailRows.isEmpty {
                 RowDetailFields(grid: grid, search: model.detailSearch, settings: .shared, style: style)

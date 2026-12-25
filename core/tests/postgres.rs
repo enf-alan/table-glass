@@ -1094,3 +1094,9 @@ async fn ping_estimate_and_cipher() {
     // This server is reached without TLS.
     assert_eq!(f.connect().await.tls_cipher().await.unwrap(), "");
 }
+
+#[tokio::test]
+async fn counter() {
+    let Some(f) = ready().await else { return };
+    check_counter(&f, "serial PRIMARY KEY").await;
+}

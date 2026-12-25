@@ -281,6 +281,12 @@ public final class ServerObjectModel {
         }
     }
 
+    /// The names, or what stands behind them, of the picked lines.
+    public func copyCells(_ entry: TypeFields.Entry? = nil, details: Bool) -> String {
+        let ids = lines(for: entry)
+        return type.entries.filter { ids.contains($0.id) }.map { GridCopy.oneLine(details ? $0.detail : $0.name) }.joined(separator: "\n")
+    }
+
     public func copyText(_ entry: TypeFields.Entry? = nil, as format: GridCopyFormat = .plainText) -> String {
         let ids = lines(for: entry)
         let heads: [String]
@@ -641,6 +647,14 @@ private struct TypeForm: View {
                 : value.original == nil ? Color.green.opacity(0.25) : before == value ? .clear : Color.yellow.opacity(0.25)
         )
         .contextMenu {
+            if model.type.kind == .composite || model.type.kind == .domain {
+                Menu("Copy Selected Cells") {
+                    Button("Name") { copyToClipboard(model.copyCells(value, details: false)) }
+                    Button(model.type.kind == .composite ? "Type" : "Condition") { copyToClipboard(model.copyCells(value, details: true)) }
+                }
+            } else {
+                Button("Copy Selected Cells") { copyToClipboard(model.copyCells(value, details: false)) }
+            }
             Button("Copy Rows") { copyToClipboard(model.copyText(value)) }
             Menu("Copy Rows As") {
                 ForEach(GridCopyFormat.allCases.filter { $0 != .insert }, id: \.self) { format in
