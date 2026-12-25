@@ -346,10 +346,10 @@ struct WorkspaceLinkTests {
         model.openItem(customers)
         #expect(model.tabs.count == 2)
         #expect(model.selectedTab?.title == "customers")
-        // From a SQL editor tab: the editor stays, the item gets its own tab.
+        // From a SQL editor tab: the editor stays, and a table tab that nothing waits in takes the item.
         model.newTab(.query)
         model.openItem(view)
-        #expect(model.tabs.map(\.title) == ["customers", "SQL Query", "active_customers", "orders"])
+        #expect(model.tabs.map(\.title) == ["customers", "SQL Query", "active_customers"])
         #expect(model.selectedTab?.title == "active_customers")
     }
 }

@@ -28,6 +28,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
     public var hasPendingChanges = false
     /// Opened with a double-click: later clicks on other items leave it alone.
     public var isKept = false
+    /// The pane it is in: 0, or 1 for the right one of a split window (see Panes.swift).
+    public var pane = 0
     /// For a SQL editor that shows a file: the file's name.
     public var fileName: String?
 
@@ -216,9 +218,15 @@ public final class WorkspaceModel {
         didSet {
             if tabs.map(\.id) != oldValue.map(\.id) { pruneGrids() }
             syncQueries()
+            settlePanes()
         }
     }
-    public internal(set) var selectedTabID: UUID?
+    public internal(set) var selectedTabID: UUID? {
+        didSet { followSelection(from: oldValue) }
+    }
+    /// The pane whose tab is `selectedTabID`, and the tab the other pane shows (see Panes.swift).
+    public internal(set) var activePane = 0
+    var restingTabID: UUID?
 
     /// The tab under the pointer, which shows its close button.
     public var hoveredTabID: UUID?
@@ -1328,6 +1336,14 @@ public final class WorkspaceModel {
         if let index = selectedIndex { tabs[index].isKept = true }
     }
 
+    /// Space in the item list: opens what is selected, each in a tab that stays.
+    func openSelectedItems() -> Bool {
+        let items = sections.flatMap(\.items).filter { selectedItemIDs.contains($0.id) }
+        guard !items.isEmpty else { return false }
+        items.forEach(keepItemOpen)
+        return true
+    }
+
     /// Whether that tab shows this item: a sequence and a table can have the same name.
     func shows(_ tab: WorkspaceTab, _ item: SidebarItem) -> Bool {
         tab.kind == .item(name: item.name) && tabItems[tab.id].map { $0.id == item.id && $0.schema == item.schema } ?? true
@@ -1347,7 +1363,8 @@ public final class WorkspaceModel {
     public func openItem(_ item: SidebarItem, inNewTab: Bool = false) {
         selectedItemID = item.id
         noteOpened(item)
-        if let existing = tabs.first(where: { shows($0, item) }), !inNewTab {
+        // With two panes the item opens in the active one, also when the other shows it: that is how two tables are compared.
+        if let existing = activeTabs.first(where: { shows($0, item) }), !inNewTab {
             selectedTabID = existing.id
             return
         }
@@ -1365,13 +1382,26 @@ public final class WorkspaceModel {
                 break
             }
         }
-        if !inNewTab, let reusable = tabs.first(where: { $0.kind == .empty }) {
+        if !inNewTab, let reusable = activeTabs.first(where: { $0.kind == .empty }) {
             if let index = tabs.firstIndex(where: { $0.id == reusable.id }) {
                 tabs[index].kind = .item(name: item.name)
                 selectedTabID = reusable.id
                 attachGrid(to: reusable.id, item)
                 return
             }
+        }
+        // An editor or a tab with changes is in front: a table tab that nothing waits in takes the item.
+        if !inNewTab, let free = activeTabs.last(where: { tab in
+            guard case .item = tab.kind else { return false }
+            return !tab.hasPendingChanges && !tab.isKept
+        }), let index = tabs.firstIndex(where: { $0.id == free.id }) {
+            if let shown = tabItems[free.id] {
+                tabHistory[free.id, default: ([], [])].back.append(shown)
+                tabHistory[free.id]?.forward = []
+            }
+            selectedTabID = free.id
+            show(item, inTabAt: index)
+            return
         }
         newTab(.item(name: item.name))
         if let id = selectedTabID {
@@ -1392,7 +1422,8 @@ public final class WorkspaceModel {
     /// Opens a new tab after the current one and shows it.
     @discardableResult
     public func newTab(_ kind: WorkspaceTab.Kind = .query) -> UUID {
-        let tab = WorkspaceTab(kind: kind)
+        var tab = WorkspaceTab(kind: kind)
+        tab.pane = activePane
         if let index = selectedIndex {
             tabs.insert(tab, at: index + 1)
         } else {
@@ -1410,8 +1441,9 @@ public final class WorkspaceModel {
 
     /// Shows tab number `number`, counted from 1. Does nothing when there is no such tab.
     public func selectTab(number: Int) {
-        guard tabs.indices.contains(number - 1) else { return }
-        selectedTabID = tabs[number - 1].id
+        let shown = activeTabs
+        guard shown.indices.contains(number - 1) else { return }
+        selectedTabID = shown[number - 1].id
     }
 
     /// Shows the next tab; after the last one comes the first.
@@ -1424,8 +1456,9 @@ public final class WorkspaceModel {
     }
 
     private func step(by offset: Int) {
-        guard let index = selectedIndex, tabs.count > 1 else { return }
-        selectedTabID = tabs[(index + offset + tabs.count) % tabs.count].id
+        let shown = activeTabs
+        guard let index = shown.firstIndex(where: { $0.id == selectedTabID }), shown.count > 1 else { return }
+        selectedTabID = shown[(index + offset + shown.count) % shown.count].id
     }
 
     /// Closes a tab. The tab to its right is shown next, or the one to its left when it was the last.
@@ -1442,11 +1475,11 @@ public final class WorkspaceModel {
             return
         }
         closeToConfirm = nil
+        // The last tab of a pane takes the pane with it, and the other pane's tab is in front.
+        let next = neighbour(of: id) ?? shownTab(in: 1 - tabs[index].pane)?.id
         let wasSelected = selectedTabID == id
         tabs.remove(at: index)
-        if wasSelected {
-            selectedTabID = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id
-        }
+        if wasSelected { selectedTabID = next }
     }
 
     public func closeCurrentTab() {
@@ -1457,13 +1490,15 @@ public final class WorkspaceModel {
 
     public func closeOtherTabs(than id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
-        closeTabs(tabs.filter { $0.id != id }, keeping: id)
+        closeTabs(tabs.filter { $0.id != id && $0.pane == pane(of: id) }, keeping: id)
     }
 
     public func closeTabs(rightOf id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        closeTabs(Array(tabs[(index + 1)...]), keeping: id)
+        closeTabs(tabs[(index + 1)...].filter { $0.pane == tabs[index].pane }, keeping: id)
     }
+
+    private func pane(of id: UUID) -> Int? { tabs.first { $0.id == id }?.pane }
 
     public func closeAllTabs() {
         closeTabs(tabs, keeping: nil)
@@ -1488,6 +1523,7 @@ public final class WorkspaceModel {
         guard id != target,
               let from = tabs.firstIndex(where: { $0.id == id }),
               let to = tabs.firstIndex(where: { $0.id == target }) else { return }
+        if tabs[from].pane != tabs[to].pane { return move(id, toPane: tabs[to].pane, before: target) }
         let tab = tabs.remove(at: from)
         tabs.insert(tab, at: to)
     }

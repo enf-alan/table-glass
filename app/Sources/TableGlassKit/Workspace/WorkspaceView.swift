@@ -20,11 +20,9 @@ struct WorkspaceView: View {
                     .frame(minWidth: 230, idealWidth: 250, maxWidth: 420)
             }
             VSplitView {
-                VStack(spacing: 0) {
-                    WorkspaceTabBar(model: model, style: style)
-                    ThemeSeparator(style: style)
-                    tabContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HSplitView {
+                    pane(0)
+                    if model.isSplit { pane(1) }
                 }
                 .frame(minWidth: 320, minHeight: 160)
                 .background(style[.contentBackground])
@@ -168,8 +166,20 @@ struct WorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var tabContent: some View {
-        if let tab = model.selectedTab {
+    /// Tabs with their content; two of them side by side in a split window.
+    private func pane(_ number: Int) -> some View {
+        VStack(spacing: 0) {
+            WorkspaceTabBar(model: model, style: style, pane: number)
+            ThemeSeparator(style: style)
+            content(of: model.shownTab(in: number))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: model.isSplit ? 240 : 320, maxWidth: .infinity, maxHeight: .infinity)
+        .background(PaneArea(pane: number))
+    }
+
+    @ViewBuilder private func content(of shown: WorkspaceTab?) -> some View {
+        if let tab = shown {
             switch tab.kind {
             case .empty:
                 Placeholder(
@@ -649,13 +659,14 @@ struct WorkspaceSidebar: View {
 struct WorkspaceTabBar: View {
     @Bindable var model: WorkspaceModel
     let style: AppStyle
+    var pane = 0
 
     var body: some View {
         HStack(spacing: 4) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        ForEach(model.tabs) { tab in
+                        ForEach(model.tabs(in: pane)) { tab in
                             TabButton(model: model, tab: tab, style: style)
                                 .id(tab.id)
                         }
@@ -663,13 +674,14 @@ struct WorkspaceTabBar: View {
                     .padding(.horizontal, 6)
                 }
                 // With many tabs, the one that is shown is always in view.
-                .onChange(of: model.selectedTabID) { _, selected in
+                .onChange(of: model.shownTab(in: pane)?.id) { _, selected in
                     if let selected {
                         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(selected) }
                     }
                 }
             }
             Button {
+                model.activate(pane: pane)
                 model.newTab()
             } label: {
                 Image(systemName: "plus")
@@ -679,12 +691,38 @@ struct WorkspaceTabBar: View {
             .buttonStyle(.plain)
             .help("New Tab (⌘T)")
             .accessibilityLabel("New Tab")
-            .uiID("tabs.new")
-            .padding(.trailing, 8)
+            .uiID(pane == 0 ? "tabs.new" : "tabs.new.1")
+            .padding(.trailing, model.isSplit ? 0 : 8)
+            if model.isSplit {
+                Button {
+                    model.closePane(pane)
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close Pane (its tabs move to the other one)")
+                .accessibilityLabel("Close Pane")
+                .uiID("pane.close.\(pane)")
+                .padding(.trailing, 8)
+            }
         }
         .frame(height: 32)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first.flatMap(UUID.init), model.tabs.contains(where: { $0.id == id }) else { return false }
+            model.move(id, toPane: pane, before: nil)
+            return true
+        }
         .contextMenu {
-            Button("New Tab") { model.newTab() }
+            Button("New Tab") {
+                model.activate(pane: pane)
+                model.newTab()
+            }
+            Divider()
+            Button("Split Pane Right") { model.splitPaneRight() }.disabled(model.isSplit)
+            Button("Close Pane") { model.closePane(pane) }.disabled(!model.isSplit)
         }
     }
 }
@@ -696,9 +734,16 @@ private struct TabButton: View {
 
     @Environment(\.controlActiveState) private var activity
 
-    private var isSelected: Bool { model.selectedTabID == tab.id }
+    /// Shown in its pane.
+    private var isSelected: Bool { model.shownTab(in: tab.pane)?.id == tab.id }
+    /// Shown in the pane that commands go to.
+    private var isInFront: Bool { model.selectedTabID == tab.id }
+    private var textColor: ThemeColor {
+        guard isSelected else { return .unselectedTabText }
+        return activity == .inactive ? .selectedTextWindowInactive : isInFront ? .mainText : .selectedTextBarInactive
+    }
     private var background: ThemeColor {
-        if isSelected { return activity == .inactive ? .selectedInactive : .selectedTab }
+        if isSelected { return activity == .inactive || !isInFront ? .selectedInactive : .selectedTab }
         return hovering ? .tabHover : .tabBackground
     }
     private var hovering: Bool { model.hoveredTabID == tab.id }
@@ -710,7 +755,7 @@ private struct TabButton: View {
                 .foregroundStyle(style.secondary)
             Text(tab.title)
                 .lineLimit(1)
-                .foregroundStyle(style[isSelected ? (activity == .inactive ? .selectedTextWindowInactive : .mainText) : .unselectedTabText])
+                .foregroundStyle(style[textColor])
             if tab.hasPendingChanges {
                 Circle()
                     .fill(style.accent.color)
@@ -763,12 +808,14 @@ private struct TabButton: View {
         .contextMenu {
             Button("New Tab") { model.newTab() }
             Button("Rename Tab") { model.beginRename(tab.id) }
+            Button(model.isSplit ? "Move to Other Pane" : "Move to New Pane") { model.moveToOtherPane(tab.id) }
+                .disabled(!model.canMoveToOtherPane(tab.id))
             Divider()
             Button("Close Tab") { model.closeTab(tab.id) }
             Button("Close other Tabs") { model.closeOtherTabs(than: tab.id) }
-                .disabled(model.tabs.count < 2)
+                .disabled(model.tabs(in: tab.pane).count < 2)
             Button("Close Tabs to the Right") { model.closeTabs(rightOf: tab.id) }
-                .disabled(model.tabs.last?.id == tab.id)
+                .disabled(model.tabs(in: tab.pane).last?.id == tab.id)
             Button("Close All Tabs") { model.closeAllTabs() }
         }
         .accessibilityElement(children: .combine)

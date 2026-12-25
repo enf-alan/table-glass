@@ -138,16 +138,19 @@ struct TableContentView: View {
     /// With both sidebars open there is no room for the words; then the buttons are icons alone.
     private var bottomBar: some View {
         ViewThatFits(in: .horizontal) {
-            bar.labelStyle(.titleAndIcon)
-            bar.labelStyle(.iconOnly)
+            bar().labelStyle(.titleAndIcon)
+            bar().labelStyle(.iconOnly)
             // Narrower still: the count gives way.
-            bar.labelStyle(.iconOnly).environment(\.isTight, true)
+            bar().labelStyle(.iconOnly).environment(\.isTight, true)
+            // A narrow pane: the views become a menu, and then the bar is scrolled.
+            bar(spacing: 4).labelStyle(.iconOnly).environment(\.isTight, true).environment(\.isNarrow, true)
+            ScrollView(.horizontal, showsIndicators: false) { bar(spacing: 4).labelStyle(.iconOnly).environment(\.isTight, true).environment(\.isNarrow, true) }
         }
         .frame(height: 30)
     }
 
-    private var bar: some View {
-        HStack(spacing: 10) {
+    private func bar(spacing: CGFloat = 10) -> some View {
+        HStack(spacing: spacing) {
             if !model.isQueryResult {
                 TableModePicker(grid: model)
             }
@@ -365,7 +368,7 @@ struct TableContentView: View {
 private struct TightKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    fileprivate var isTight: Bool {
+    var isTight: Bool {
         get { self[TightKey.self] }
         set { self[TightKey.self] = newValue }
     }
@@ -405,9 +408,12 @@ struct RowCountPopover: View {
 
 private struct CountRoom: ViewModifier {
     @Environment(\.isTight) private var isTight
+    @Environment(\.isNarrow) private var isNarrow
 
     func body(content: Content) -> some View {
-        if isTight {
+        if isNarrow {
+            content.lineLimit(1).truncationMode(.tail).frame(idealWidth: 60)
+        } else if isTight {
             content.lineLimit(1).truncationMode(.tail)
         } else {
             content.fixedSize()

@@ -56,8 +56,17 @@ struct QueryTabView: View {
     // MARK: The bar under the editor
 
     private var bar: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(tight: false)
+            // A narrow pane: the caret's place and the words of Beautify give way, Run stays in sight.
+            bar(tight: true)
+            ScrollView(.horizontal, showsIndicators: false) { bar(tight: true) }
+        }
+    }
+
+    private func bar(tight: Bool) -> some View {
         // In the reference app's order: settings and the caret on the left; row limit, Beautify and Run on the right.
-        HStack(spacing: 10) {
+        HStack(spacing: tight ? 5 : 10) {
             Menu {
                 Toggle("Return on Error", isOn: $model.returnOnError)
                 Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
@@ -103,6 +112,7 @@ struct QueryTabView: View {
             .help("Editor settings")
             .accessibilityLabel("Editor settings")
             .uiID("query.settings")
+            if !tight {
             Text(model.caretText)
                 .font(.caption)
                 .monospacedDigit()
@@ -110,6 +120,7 @@ struct QueryTabView: View {
                 .fixedSize()
                 .help("Line, column and offset of the caret")
                 .uiID("query.caret", text: model.caretText)
+            }
             if !model.vimState.isEmpty {
                 Text(model.vimState)
                     .font(.caption.weight(.semibold))
@@ -124,6 +135,8 @@ struct QueryTabView: View {
                 .foregroundStyle(model.statusIsError ? style[.failure] : style[.queryMessage])
                 .lineLimit(1)
                 .truncationMode(.tail)
+                // In a narrow pane it does not push the buttons out.
+                .frame(idealWidth: 90, alignment: .leading)
                 .help(model.status)
                 .uiID("query.status", text: model.status)
             Spacer()
@@ -154,10 +167,12 @@ struct QueryTabView: View {
             .fixedSize()
             .help("How many rows of each statement to keep")
             .uiID("query.limit", text: QueryTabModel.label(for: model.rowLimit))
+            if !tight {
             Button("Beautify ⌘I") { model.perform(.beautify) }
                 .disabled(!model.isSQL)
                 .help(model.isSQL ? "Lay the SQL out over lines (⌘I). With a selection, only the selection." : "Beautify lays out SQL. This connection has no SQL.")
                 .uiID("query.beautify")
+            }
             Menu {
                 Button("Beautify  ⌘I") { model.perform(.beautify) }
                 Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
@@ -174,7 +189,7 @@ struct QueryTabView: View {
                 }
                 .disabled(settings.indentsWithTabs || settings.layout != .standard)
             } label: {
-                Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
+                Label("Beautify options", systemImage: tight ? "text.alignleft" : "chevron.down").labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -196,7 +211,7 @@ struct QueryTabView: View {
                 Button {
                     Task { await model.run(model.defaultScope) }
                 } label: {
-                    Label("\(model.defaultScope.rawValue) \(model.defaultScope.keys)", systemImage: "play.fill")
+                    Label(tight ? model.defaultScope.rawValue : "\(model.defaultScope.rawValue) \(model.defaultScope.keys)", systemImage: "play.fill")
                 }
                 .disabled(!canRun)
                 .help(model.defaultScope == .current ? "Run the selected text, or the statement at the caret" : "Run every statement")
