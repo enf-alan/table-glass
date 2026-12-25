@@ -34,7 +34,7 @@ TableGlass is an independent project. It is not affiliated with TablePlus or its
 
 ## Status
 
-Version 0.1.0. The functions above are built and tested against real servers in containers. The app is used on the Mac that builds it; there is no signed download.
+Version 0.2.0. The functions above are built and tested against real servers in containers.
 
 [PARITY.md](PARITY.md) lists every function of TablePlus the app has to match, row by row. A row counts as done only after the same operation was done in both apps, so most rows are still open there even where the function is built; the section "Compared with the running app" at its top says what was compared and what is not built yet.
 
@@ -49,6 +49,12 @@ Not planned: licence and account screens, iCloud sync, team sharing, JavaScript 
 | App | `app/` | Swift | The windows: AppKit for the data grid and SQL editor, SwiftUI around them |
 
 The core has no user interface, so it is tested on its own against real databases.
+
+## Download
+
+You need macOS 26 or later on Apple silicon. Get `TableGlass-<version>.zip` from the [releases](https://github.com/enf-alan/table-glass/releases), unpack it and move TableGlass to the Applications folder.
+
+The app is not signed by a registered Apple developer, so macOS refuses to open it the first time. Allow it once in System Settings > Privacy & Security > Open Anyway. Later versions come through `TableGlass > Check for Updates...`.
 
 ## Build
 
