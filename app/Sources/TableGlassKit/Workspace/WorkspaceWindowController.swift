@@ -628,6 +628,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
         AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),
         AnythingCommand("Preferences…", "⌘,", #selector(AppCommands.showPreferences(_:))),
+        AnythingCommand("Check for Updates...", "", #selector(AppCommands.checkForUpdates(_:))),
     ]
 
     @objc func openAnything(_ sender: Any?) {

@@ -72,6 +72,16 @@ ditto build/TableGlass.app /Applications/TableGlass.app
 
 The icon is drawn by a script; `scripts/icon/make-icon.sh` makes `app/Resources/AppIcon.icns` again after a change to it.
 
+### Releases
+
+`TableGlass > Check for Updates...` looks for the newest release on GitHub. To publish one, raise `version` in `Cargo.toml`, merge that, and run this on the newest `main`:
+
+```bash
+scripts/release.sh notes.md
+```
+
+It runs the tests, builds and packs the app, and asks before anything is published. With `--dry-run` it only builds and packs.
+
 ## Test databases
 
 The tests use throwaway databases in containers ([podman](https://podman.io), or docker with `CONTAINER=docker`). They listen on `127.0.0.1` only, on unusual ports so they do not collide with databases you already run.
