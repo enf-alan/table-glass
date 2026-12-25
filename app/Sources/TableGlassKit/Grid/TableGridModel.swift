@@ -125,6 +125,8 @@ public final class TableGridModel {
     @ObservationIgnored var rowActions: [(title: String, run: @MainActor () -> Void)] = []
     /// Closes Quick Look under a cell; false when it is not open.
     @ObservationIgnored var closePopover: () -> Bool = { false }
+    /// What is being typed in a field of the sidebar (see RowDetail.swift).
+    @ObservationIgnored var detailDraft: DetailDraft?
     /// Goes on over a new connection; the rows and the changes that wait stay.
     func use(_ browser: TableBrowsing) { self.browser = browser }
     @ObservationIgnored private var attempt = 0

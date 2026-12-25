@@ -35,11 +35,35 @@ extension TableGridModel {
     /// The text a field starts with: nothing for NULL, the default and differing values.
     public func detailText(_ field: DetailField) -> String {
         guard !field.isMixed, let value = field.value, !value.isPlaceholder else { return "" }
-        if GridSettings.shared.prettyJSON, holdsJSON(field), !detailRows.contains(where: { isChanged(row: $0, column: field.index) }),
-           let node = try? JSONTree.parse(value.copyText) {
-            return JSONTree.text(node, pretty: true)
-        }
-        return value.copyText
+        return prettyDetail(field) ?? value.copyText
+    }
+
+    /// What was typed in a field, and what the cells got for it: a value kept on one line stays on one line.
+    struct DetailDraft {
+        let column: Int
+        let rows: [Int]
+        let shown: String
+        let stored: String
+        /// The value before the typing; `nil` when the field showed the value as it is.
+        let original: String?
+    }
+
+    private func draft(_ field: DetailField) -> DetailDraft? {
+        guard let detailDraft, detailDraft.column == field.index, detailDraft.rows == detailRows, detailDraft.stored == field.value?.copyText else { return nil }
+        return detailDraft
+    }
+
+    /// The field's JSON on several indented lines; `nil` for a value that is no JSON object or array, and when raw values are wanted.
+    func prettyDetail(_ field: DetailField) -> String? {
+        guard GridSettings.shared.prettyJSON, !field.isMixed, let value = field.value, !value.isPlaceholder else { return nil }
+        if let draft = draft(field) { return draft.original == nil ? nil : draft.shown }
+        return PrettyJSON.text(value.copyText)
+    }
+
+    /// Whether the field has a beautified form to switch to and from.
+    func hasPrettyForm(_ field: DetailField) -> Bool {
+        guard !field.isMixed, let value = field.value, !value.isPlaceholder else { return false }
+        return draft(field)?.original != nil || PrettyJSON.text(value.copyText) != nil
     }
 
     public func holdsJSON(_ field: DetailField) -> Bool {
@@ -51,9 +75,19 @@ extension TableGridModel {
     public func setDetail(_ text: String, field: DetailField) {
         guard text != detailText(field) else { return }
         let typing = "detail.\(field.index).\(detailRows)"
-        batch(joining: typing) {
-            for row in detailRows where canEdit(row: row, column: field.index) { setText(text, row: row, column: field.index) }
+        let original = prettyDetail(field) == nil ? nil : draft(field)?.original ?? field.value?.copyText
+        var stored = text
+        if let original {
+            if text == PrettyJSON.text(original) {
+                stored = original
+            } else if !original.contains("\n"), let node = try? JSONTree.parse(text) {
+                stored = JSONTree.text(node, pretty: false)
+            }
         }
+        batch(joining: typing) {
+            for row in detailRows where canEdit(row: row, column: field.index) { setText(stored, row: row, column: field.index) }
+        }
+        detailDraft = DetailDraft(column: field.index, rows: detailRows, shown: text, stored: stored, original: original)
     }
 
     /// The menu of a field: NULL, EMPTY, DEFAULT (`nil`) or a picked value, for every selected row.
@@ -264,6 +298,7 @@ private struct RowDetailFields: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 12)
                 }
+                .onChange(of: grid.detailRows) { grid.detailDraft = nil }
                 .onChange(of: current) { _, index in
                     if let index { scroll.scrollTo(index, anchor: .center) }
                 }
@@ -284,7 +319,7 @@ private struct RowDetailFields: View {
                     .foregroundStyle(style.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                if grid.holdsJSON(field), editable, field.value?.isPlaceholder == false {
+                if grid.holdsJSON(field), editable, field.value?.isPlaceholder == false, grid.prettyDetail(field) == nil {
                     Button("PRETTY") { grid.reformatDetail(field, pretty: true) }.uiID("detail.pretty.\(name)")
                     Button("MINIFY") { grid.reformatDetail(field, pretty: false) }.uiID("detail.minify.\(name)")
                 }
@@ -296,6 +331,17 @@ private struct RowDetailFields: View {
                     .help("Copy")
                     .accessibilityLabel("Copy \(name)")
                     .uiID("detail.copy.\(name)")
+                if grid.hasPrettyForm(field) {
+                    // The icon of the form that is shown.
+                    let help = settings.prettyJSON ? "Beautified JSON. Switch to the raw value" : "Raw value. Switch to beautified JSON"
+                    Button {
+                        grid.detailDraft = nil
+                        settings.prettyJSON.toggle()
+                    } label: { Image(systemName: settings.prettyJSON ? "curlybraces" : "text.alignleft") }
+                        .help(help)
+                        .accessibilityLabel(help)
+                        .uiID("detail.json.\(name)", text: settings.prettyJSON ? "beautified" : "raw")
+                }
                 if grid.readOnlyReason == nil { menu(field) }
             }
             .font(.caption2)
@@ -359,6 +405,17 @@ private struct RowDetailFields: View {
                 }
                 .menuStyle(.borderlessButton)
                 .uiID(id, text: shown)
+            } else if let pretty = grid.prettyDetail(field), pretty.count <= JSONPeek.longest {
+                SQLTextView(
+                    text: Binding(get: { grid.detailText(field) }, set: { grid.setDetail($0, field: field) }), selection: .constant(NSRange()),
+                    style: style, backslashEscapes: true, sql: false, fontSize: EditorSettings.shared.fontSize, fonts: .chosen,
+                    completion: CompletionOptions(tables: false, functions: false, keywords: false), identifier: "detail.jsonText.\(field.column.name)",
+                    readOnly: !editable || pretty.count > Self.longest, marksBrackets: false
+                )
+                .frame(height: PrettyJSON.height(pretty, width: 300, most: 420))
+                .padding(-6)
+                .id("\(field.index).\(grid.detailRows)")
+                .uiID(id, text: String(pretty.prefix(400)))
             } else if editable, (field.value?.copyText.count ?? 0) <= Self.longest {
                 TextField("", text: Binding(
                     get: { grid.detailText(field) },
