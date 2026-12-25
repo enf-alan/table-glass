@@ -253,6 +253,46 @@ public final class CoreConnector: ConnectionTester, WorkspaceConnector, @uncheck
         }
     }
 
+    /// What a dump tool needs to reach the server; with SSH a tunnel is opened for it.
+    public func access(to connection: SavedConnection) async throws -> DumpAccess {
+        let password = try await password(for: connection)
+        guard connection.ssh.isEnabled, connection.driver.supportsSSH else { return DumpAccess(connection: connection, password: password) }
+        let sshPassword = (try? secrets.secret(.sshPassword, for: connection.id)) ?? nil
+        do {
+            // The password was read above, also when a command gives it.
+            var plain = connection
+            plain.passwordMode = .keychain
+            var config = try await Self.config(for: plain, password: password, sshPassword: sshPassword ?? "", sshKeyPassphrase: nil)
+            try await finishSSH(&config, of: connection)
+            return DumpAccess(connection: connection, password: password, tunnel: try await openTunnel(config: config))
+        } catch let error as CoreError {
+            throw ConnectionFailure(error.text)
+        }
+    }
+
+    /// The version of the server and the tables of one database.
+    public func facts(of connection: SavedConnection, database: String) async throws -> DatabaseFacts {
+        var there = connection
+        there.database = database
+        let backend = try await open(there)
+        defer { Task { await backend.disconnect() } }
+        var facts = DatabaseFacts(version: try await backend.serverVersion())
+        guard let family = DumpFamily(connection.driver), let runner = backend.runner else { return facts }
+        let outcome = await runner.run(sql: DatabaseFacts.query(family), maxRows: nil)
+        if let failure = outcome.failure { throw ConnectionFailure(failure) }
+        facts.tables = outcome.results.first?.rows.compactMap { row in
+            guard row.count == 2 else { return nil }
+            return DatabaseFacts.Table(schema: row[0].plain, name: row[1].plain)
+        } ?? []
+        if family == .postgres {
+            let links = await runner.run(sql: DatabaseFacts.usesQuery, maxRows: nil)
+            for row in links.results.first?.rows ?? [] where row.count == 4 {
+                facts.uses.insert(.init(used: .init(schema: row[0].plain, name: row[1].plain), by: .init(schema: row[2].plain, name: row[3].plain)))
+            }
+        }
+        return facts
+    }
+
     /// The names of the server's databases, read over a connection of its own.
     public func databaseNames(of connection: SavedConnection) async throws -> [String] {
         let backend = try await open(connection)

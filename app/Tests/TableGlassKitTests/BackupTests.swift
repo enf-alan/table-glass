@@ -56,7 +56,7 @@ struct BackupTests {
                 world.created.append(name)
                 world.databases[connection.name, default: []].append(name)
             },
-            password: { _ in world.password },
+            access: { DumpAccess(connection: $0, password: world.password) },
             tools: { world.tools[$0] ?? [] },
             runner: world.runner
         )
@@ -140,41 +140,38 @@ struct BackupTests {
         let world = World()
         let pg = connection("pg", .postgres)
         let pgTool = world.tools[.postgres]![0]
-        let plain = DumpPlan.backup(pg, database: "shop", tool: pgTool, options: ["--clean"], gzip: false, output: "/b/shop.sql", password: "s3cret")
+        let plain = DumpPlan.backup(DumpAccess(connection: pg, password: "s3cret"), database: "shop", tool: pgTool, options: ["--clean"], gzip: false, output: "/b/shop.sql")
         #expect(plain.executable == "/t/pg_dump")
         #expect(plain.arguments == ["--host=db.example.test", "--port=5433", "--username=app", "--no-password", "--clean", "--file=/b/shop.sql", "--dbname=shop"])
         #expect(plain.environment == ["PGPASSWORD": "s3cret"] && plain.gzipTo == nil && plain.outputFile == "/b/shop.sql")
         #expect(!plain.display.contains("s3cret"))
-        let packed = DumpPlan.backup(pg, database: "shop", tool: pgTool, options: [], gzip: true, output: "/b/shop.sql.gz", password: "")
+        let packed = DumpPlan.backup(DumpAccess(connection: pg, password: ""), database: "shop", tool: pgTool, options: [], gzip: true, output: "/b/shop.sql.gz")
         #expect(packed.gzipTo == "/b/shop.sql.gz" && !packed.arguments.contains { $0.hasPrefix("--file") } && packed.environment.isEmpty)
         // The custom format is not packed again.
-        let custom = DumpPlan.backup(pg, database: "shop", tool: pgTool, options: ["-Fc"], gzip: true, output: "/b/shop.dump", password: "")
+        let custom = DumpPlan.backup(DumpAccess(connection: pg, password: ""), database: "shop", tool: pgTool, options: ["-Fc"], gzip: true, output: "/b/shop.dump")
         #expect(custom.gzipTo == nil && custom.arguments.contains("--file=/b/shop.dump"))
 
         var my = connection("my", .mysql)
         my.port = ""
         let myTool = world.tools[.mysql]![0]
-        let dump = DumpPlan.backup(my, database: "shop", tool: myTool, options: ["--single-transaction"], gzip: false, output: "/b/shop.sql", password: "pw")
+        let dump = DumpPlan.backup(DumpAccess(connection: my, password: "pw"), database: "shop", tool: myTool, options: ["--single-transaction"], gzip: false, output: "/b/shop.sql")
         #expect(dump.arguments == ["--host=db.example.test", "--port=3306", "--protocol=TCP", "--user=app", "--single-transaction", "--result-file=/b/shop.sql", "shop"])
         #expect(dump.environment == ["MYSQL_PWD": "pw"])
         my.usesSocket = true
         my.host = "/tmp/mysql.sock"
-        #expect(DumpPlan.backup(my, database: "shop", tool: myTool, options: [], gzip: false, output: "/o", password: "").arguments.first == "--socket=/tmp/mysql.sock")
+        #expect(DumpPlan.backup(DumpAccess(connection: my, password: ""), database: "shop", tool: myTool, options: [], gzip: false, output: "/o").arguments.first == "--socket=/tmp/mysql.sock")
 
-        let sql = try DumpPlan.restore(pg, database: "shop", tool: pgTool, options: ["--clean", "--single-transaction"], input: "/b/in.sql", format: .sql, password: "s3cret")
+        let sql = try DumpPlan.restore(DumpAccess(connection: pg, password: "s3cret"), database: "shop", tool: pgTool, options: ["--clean", "--single-transaction"], input: "/b/in.sql", format: .sql)
         #expect(sql.executable == "/t/psql" && sql.inputFile == "/b/in.sql" && !sql.unzips)
         #expect(sql.arguments == ["--host=db.example.test", "--port=5433", "--username=app", "--no-password", "--dbname=shop", "--set=ON_ERROR_STOP=1", "--quiet", "--single-transaction"])
-        let dumpFile = try DumpPlan.restore(pg, database: "shop", tool: pgTool, options: ["--clean"], input: "/b/in.dump", format: .postgresCustom, password: "")
+        let dumpFile = try DumpPlan.restore(DumpAccess(connection: pg, password: ""), database: "shop", tool: pgTool, options: ["--clean"], input: "/b/in.dump", format: .postgresCustom)
         #expect(dumpFile.executable == "/t/pg_restore" && dumpFile.arguments.suffix(3) == ["--dbname=shop", "--clean", "/b/in.dump"] && dumpFile.inputFile == nil)
-        let gz = try DumpPlan.restore(connection("my", .mysql), database: "shop", tool: myTool, options: [], input: "/b/in.sql.gz", format: .gzip, password: "pw")
+        let gz = try DumpPlan.restore(DumpAccess(connection: connection("my", .mysql), password: "pw"), database: "shop", tool: myTool, options: [], input: "/b/in.sql.gz", format: .gzip)
         #expect(gz.executable == "/t/mysql" && gz.unzips && gz.arguments.last == "shop")
         #expect(gz.display == "gzip -dc /b/in.sql.gz | mysql --host=db.example.test --port=5433 --protocol=TCP --user=app shop")
         #expect(throws: DumpPlan.Refusal.self) {
-            _ = try DumpPlan.restore(connection("my", .mysql), database: "shop", tool: myTool, options: [], input: "/x", format: .postgresCustom, password: "")
+            _ = try DumpPlan.restore(DumpAccess(connection: connection("my", .mysql), password: ""), database: "shop", tool: myTool, options: [], input: "/x", format: .postgresCustom)
         }
-        var tunnelled = pg
-        tunnelled.ssh.isEnabled = true
-        #expect(DumpPlan.problem(with: tunnelled)?.contains("SSH") == true)
         #expect(DumpPlan.problem(with: pg) == nil)
     }
 

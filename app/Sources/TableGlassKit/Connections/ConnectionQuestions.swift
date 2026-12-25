@@ -127,7 +127,7 @@ enum LocalCommand {
     struct Result { var status: Int32; var output: String; var errors: String }
 
     static func run(_ program: String, _ arguments: [String], timeout: TimeInterval) async throws -> Result {
-        try await Task.detached {
+        let work = Task.detached {
             // Output goes to files, not pipes: a script may leave a tunnel running behind it that
             // would keep a pipe open for good.
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tg-run-\(UUID().uuidString)")
@@ -153,13 +153,17 @@ enum LocalCommand {
                     process.terminate()
                     throw ConnectionFailure("It did not end within \(Int(timeout)) seconds and was stopped.")
                 }
-                try await Task.sleep(for: .milliseconds(20))
+                do { try await Task.sleep(for: .milliseconds(20)) } catch {
+                    process.terminate()
+                    throw error
+                }
             }
             func text(_ url: URL) -> String {
                 String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             return Result(status: process.terminationStatus, output: text(out), errors: text(err))
-        }.value
+        }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 }
 

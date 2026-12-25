@@ -53,6 +53,7 @@ import AppKit
     func showUserManagement(_ sender: Any?)
     func searchInDatabase(_ sender: Any?)
     func syncDatabase(_ sender: Any?)
+    func showTaskHistory(_ sender: Any?)
     func backupDatabase(_ sender: Any?)
     func restoreDatabase(_ sender: Any?)
 

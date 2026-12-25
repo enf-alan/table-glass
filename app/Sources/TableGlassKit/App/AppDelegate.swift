@@ -25,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appearanceStore.onMode = { NSApp.appearance = $0.appearance }
         NSApp.appearance = appearanceStore.mode.appearance
         startLock()
-        if !lock.isLocked { showWelcomeWindow(); reopenWorkspaces() }
+        startTasks()
+        if !startedForTasks, !lock.isLocked { showWelcomeWindow(); reopenWorkspaces() }
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
         switch UserDefaults.standard.string(forKey: "debug.appearance") {
@@ -46,6 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if lock.isLocked {
             curtain.showPasscode()
             return true
+        }
+        // Started for a task, and now wanted by the user: an app like any other.
+        if startedForTasks {
+            startedForTasks = false
+            NSApp.setActivationPolicy(.regular)
         }
         if !hasVisibleWindows {
             showWelcomeWindow()
@@ -152,6 +158,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var quitsAnyway = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let sync = syncWindow, sync.model.isRunning {
+            show(sync.window)
+            sync.model.asksToStop = true
+            return .terminateCancel
+        }
+        if let center = welcomeModel.tasks?.center, center.isBusy {
+            showWelcomeWindow()
+            let names = center.tasks.filter { center.isRunning($0.id) }.map(\.name).joined(separator: "\n")
+            welcomeModel.ask("Quit while a scheduled task is running?", "\(names)\n\nIt is stopped, and runs again at its next time.", button: "Stop and Quit") {
+                for task in center.tasks { center.stop(task.id) }
+                Task {
+                    await center.waitForAll()
+                    NSApp.terminate(nil)
+                }
+            }
+            return .terminateCancel
+        }
         let waiting = openModels.filter { !$0.unsavedNames.isEmpty }
         guard !quitsAnyway, let first = waiting.first else { return .terminateNow }
         if lock.isLocked {
@@ -575,20 +598,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             show(open.window)
             return
         }
-        let services = BackupServices(
-            databases: { try await connector.databaseNames(of: $0) },
-            createDatabase: { try await connector.createDatabase(named: $1, on: $0) },
-            password: { try await connector.password(for: $0) },
-            tools: { DumpToolFinder.installed($0) },
-            runner: ProcessDumpRunner()
-        )
-        let model = BackupModel(mode: mode, connections: welcomeModel.store.allConnections, services: services)
+        let model = BackupModel(mode: mode, connections: welcomeModel.store.allConnections, services: Self.backupServices(connector))
         let controller = BackupWindowController(model: model)
         backupWindows[mode] = controller
         show(controller.window)
         // The connection of the window in front is offered first.
-        if let front = workspaces.first(where: { $0.window?.isMainWindow == true })?.model.connection ?? (workspaces.count == 1 ? workspaces[0].model.connection : nil) {
+        if let front = frontConnection {
             Task { await model.pickConnection(front.id) }
+        }
+    }
+
+    private var frontConnection: SavedConnection? {
+        workspaces.first(where: { $0.window?.isMainWindow == true })?.model.connection ?? (workspaces.count == 1 ? workspaces[0].model.connection : nil)
+    }
+
+    private static func backupServices(_ connector: CoreConnector) -> BackupServices {
+        BackupServices(
+            databases: { try await connector.databaseNames(of: $0) },
+            createDatabase: { try await connector.createDatabase(named: $1, on: $0) },
+            access: { try await connector.access(to: $0) },
+            facts: { try await connector.facts(of: $0, database: $1) },
+            tools: { DumpToolFinder.installed($0) },
+            runner: ProcessDumpRunner()
+        )
+    }
+
+    // MARK: Sync and scheduled tasks
+
+    private var syncWindow: SyncWindowController?
+    private var historyWindow: TaskHistoryWindowController?
+    private var startedForTasks = false
+    /// Always on this Mac: in a synced folder two Macs would run the same tasks.
+    private var tasksFolder: URL { DataFolders().standard(.others).appendingPathComponent("tasks", isDirectory: true) }
+
+    private func storedPassword(_ connection: SavedConnection) -> String? { (try? secrets?.secret(.password, for: connection.id)) ?? nil }
+
+    @objc func syncDatabase(_ sender: Any?) {
+        guard let connector else { return }
+        if let open = syncWindow, open.model.isRunning || open.window?.isVisible == true {
+            show(open.window)
+            return
+        }
+        let model = SyncModel(
+            connections: welcomeModel.store.allConnections, services: Self.backupServices(connector),
+            backupFolder: tasksFolder.appendingPathComponent("saved targets", isDirectory: true), password: { [weak self] in self?.storedPassword($0) }
+        )
+        model.onEnd = { title, text in if !NSApp.isActive { Notices.shared.post(title, text) } }
+        model.makeTask = { [weak self] task in
+            guard let self, let tasks = welcomeModel.tasks else { return }
+            showWelcomeWindow()
+            tasks.isShown = true
+            tasks.edit(task)
+        }
+        let controller = SyncWindowController(model: model)
+        syncWindow = controller
+        show(controller.window)
+        if let front = frontConnection, DumpFamily(front.driver) != nil { Task { await model.pick(front, .from) } }
+    }
+
+    @objc func showTaskHistory(_ sender: Any?) { _ = openHistory() }
+    private func openHistory() -> TaskHistoryModel? {
+        guard let center = welcomeModel.tasks?.center else { return nil }
+        let controller = historyWindow ?? TaskHistoryWindowController(center: center)
+        historyWindow = controller
+        show(controller.window)
+        return controller.model
+    }
+
+    /// The clock of the scheduled tasks, from the start of the app to its end.
+    private func startTasks() {
+        startedForTasks = UserDefaults.standard.bool(forKey: TaskStarter.argument)
+        if startedForTasks {
+            // The app is open already: its own clock does the work.
+            let own = ProcessInfo.processInfo.processIdentifier
+            if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != own }) { exit(0) }
+            NSApp.setActivationPolicy(.accessory)
+        }
+        let store = welcomeModel.store
+        guard let connector else { return }
+        let center = TaskCenter(folder: tasksFolder, connection: { store.connection($0) }, services: { Self.backupServices(connector) }, password: { [weak self] in self?.storedPassword($0) })
+        center.notify = { Notices.shared.post($0, $1, run: $2) }
+        let tasks = TaskListModel(center: center, connections: { store.allConnections }, databases: { try await connector.databaseNames(of: $0) })
+        tasks.showHistory = { [weak self] in _ = self?.openHistory() }
+        welcomeModel.tasks = tasks
+        welcomeModel.syncDatabase = { [weak self] in
+            switch $0 {
+            case 1: self?.showBackup(.backup)
+            case 2: self?.showBackup(.restore)
+            default: self?.syncDatabase(nil)
+            }
+        }
+        Notices.shared.onOpen = { [weak self] run in
+            guard let self, !lock.isLocked, let history = openHistory() else { return }
+            NSApp.activate()
+            history.viewing = center.runs.first { $0.id == run }
+        }
+        center.onChange = { [weak self] in self?.updateStarter() }
+        followStarter()
+        center.start()
+        guard startedForTasks else { return }
+        Task { [weak self] in
+            await center.waitForAll()
+            // Time for the notification to reach macOS.
+            try? await Task.sleep(for: .seconds(2))
+            if self?.startedForTasks == true, !center.isBusy { NSApp.terminate(nil) }
+        }
+    }
+
+    private func followStarter() {
+        withObservationTracking { _ = AppSettings.shared.startsForTasks } onChange: { [weak self] in
+            Task { @MainActor in self?.updateStarter(); self?.followStarter() }
+        }
+    }
+
+    private func updateStarter() {
+        guard let tasks = welcomeModel.tasks?.center.tasks else { return }
+        #if DEBUG
+        // Only an installed app is started by macOS.
+        if UserDefaults.standard.string(forKey: "connections.file") != nil { return }
+        #endif
+        let isOn = AppSettings.shared.startsForTasks
+        Task {
+            do { try await TaskStarter().update(isOn: isOn, tasks: tasks) } catch {
+                AppSettings.shared.startsForTasks = false
+                welcomeModel.tell("TableGlass cannot be started for its tasks", error.localizedDescription)
+            }
         }
     }
 

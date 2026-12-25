@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TableGlassCore
 
 public enum BackupMode: Equatable, Sendable {
     case backup, restore
@@ -9,20 +10,25 @@ public enum BackupMode: Equatable, Sendable {
 public struct BackupServices: Sendable {
     public var databases: @Sendable (SavedConnection) async throws -> [String]
     public var createDatabase: @Sendable (SavedConnection, String) async throws -> Void
-    public var password: @Sendable (SavedConnection) async throws -> String
+    /// How a tool reaches the server: the password, and a tunnel when the connection goes through SSH.
+    public var access: @Sendable (SavedConnection) async throws -> DumpAccess
+    /// The version and the tables of a database.
+    public var facts: @Sendable (SavedConnection, String) async throws -> DatabaseFacts
     public var tools: @Sendable (DumpFamily) -> [DumpTool]
     public var runner: DumpRunning
 
     public init(
         databases: @escaping @Sendable (SavedConnection) async throws -> [String],
         createDatabase: @escaping @Sendable (SavedConnection, String) async throws -> Void,
-        password: @escaping @Sendable (SavedConnection) async throws -> String,
+        access: @escaping @Sendable (SavedConnection) async throws -> DumpAccess,
+        facts: @escaping @Sendable (SavedConnection, String) async throws -> DatabaseFacts = { _, _ in DatabaseFacts() },
         tools: @escaping @Sendable (DumpFamily) -> [DumpTool],
         runner: DumpRunning
     ) {
         self.databases = databases
         self.createDatabase = createDatabase
-        self.password = password
+        self.access = access
+        self.facts = facts
         self.tools = tools
         self.runner = runner
     }
@@ -270,11 +276,15 @@ public final class BackupModel {
         cancelled = false
         lastFile = nil
         let invocation: DumpInvocation
+        // A tunnel stays open until the tool has ended.
+        var tunnel: LocalTunnel?
+        defer { tunnel?.close() }
         do {
-            let password = try await services.password(connection)
-            invocation = DumpPlan.backup(connection, database: database, tool: tool, options: optionWords, gzip: gzip, output: url.path, password: password)
+            let access = try await services.access(connection)
+            tunnel = access.tunnel
+            invocation = DumpPlan.backup(access, database: database, tool: tool, options: optionWords, gzip: gzip, output: url.path)
         } catch {
-            phase = .failed("The password could not be read. \(error.localizedDescription)")
+            phase = .failed("The server could not be reached. \(error.localizedDescription)")
             return
         }
         append("$ \(invocation.display)\n")
@@ -304,17 +314,20 @@ public final class BackupModel {
         log = ""
         cancelled = false
         let invocation: DumpInvocation
+        // A tunnel stays open until the tool has ended.
+        var tunnel: LocalTunnel?
+        defer { tunnel?.close() }
         do {
-            let password = try await services.password(connection)
+            let access = try await services.access(connection)
+            tunnel = access.tunnel
             invocation = try DumpPlan.restore(
-                connection, database: database, tool: tool, options: optionWords, input: url.path, format: DumpFileFormat.of(file: url),
-                password: password
+                access, database: database, tool: tool, options: optionWords, input: url.path, format: DumpFileFormat.of(file: url)
             )
         } catch let refusal as DumpPlan.Refusal {
             phase = .failed(refusal.text)
             return
         } catch {
-            phase = .failed("The password could not be read. \(error.localizedDescription)")
+            phase = .failed("The server could not be reached. \(error.localizedDescription)")
             return
         }
         append("$ \(invocation.display)\n")

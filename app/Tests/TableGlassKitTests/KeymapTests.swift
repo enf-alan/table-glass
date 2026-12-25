@@ -160,6 +160,6 @@ struct KeymapTests {
         #expect(encodings?.items.first?.title == "Default" && encodings?.items.filter { !$0.isSeparatorItem }.count == 33)
         #expect(encodings?.items.allSatisfy { !$0.isEnabled || $0.isSeparatorItem } == true)
         let titles = item("Tools")?.submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
-        #expect(titles.suffix(5) == ["Search in Database...", "-", "Sync database...", "Backup database (Legacy)...", "Restore database (Legacy)..."])
+        #expect(titles.suffix(6) == ["Search in Database...", "-", "Sync database...", "Schedule Task History…", "Backup database (Legacy)...", "Restore database (Legacy)..."])
     }
 }
