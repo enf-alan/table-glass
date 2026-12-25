@@ -227,6 +227,8 @@ public enum MongoText {
                     throw ConnectionFailure("A filter written by hand is a filter document, such as {country: \"JP\", visits: {$gt: 3}}. \(error.localizedDescription)")
                 }
                 parts.append(parsed)
+            case .anyColumn:
+                throw ConnectionFailure("\"Any column\" is for SQL databases. Choose a field, or write the filter document in a Raw line.")
             case .compare(let column, let op, let values):
                 let kind = kinds[column] ?? .unknown
                 func typed(_ index: Int) throws -> JSONValue { try value(index < values.count ? values[index] : "", as: kind, field: column) }

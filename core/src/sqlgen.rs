@@ -94,6 +94,8 @@ fn quote_string(dialect: Dialect, text: &str) -> String {
 /// Collects SQL text and parameters side by side.
 struct Builder {
     dialect: Dialect,
+    /// Inside an "any column" condition: columns are compared as text.
+    as_text: bool,
     sql: String,
     preview: String,
     params: Vec<Value>,
@@ -103,6 +105,7 @@ impl Builder {
     fn new(dialect: Dialect) -> Self {
         Builder {
             dialect,
+            as_text: false,
             sql: String::new(),
             preview: String::new(),
             params: Vec::new(),
@@ -160,15 +163,71 @@ fn like_target(b: &mut Builder, column: &str) {
     }
 }
 
+/// The column as the left side of a comparison. In an "any column" condition
+/// PostgreSQL compares it as text: a date or a number cannot be compared with
+/// any typed text, and the other engines convert by themselves.
+fn target(b: &mut Builder, column: &str) {
+    b.ident(column);
+    if b.as_text && b.dialect == Dialect::Postgres {
+        b.push("::text");
+    }
+}
+
+/// "Any column": the comparison for each column, joined with OR. A negative
+/// operator is the positive one for no column; a column that is NULL does not match.
+fn push_any(b: &mut Builder, filter: &Filter) -> Result<()> {
+    use FilterOperator::*;
+    let (operator, negated) = match filter.operator {
+        NotEqual => (Equal, true),
+        NotLike => (Like, true),
+        NotContains => (Contains, true),
+        NotIn => (In, true),
+        NotBetween => (Between, true),
+        other => (other, false),
+    };
+    b.push(if negated { "NOT (" } else { "(" });
+    let outer = b.as_text;
+    b.as_text = true;
+    for (i, column) in filter.any_of.iter().enumerate() {
+        if i > 0 {
+            b.push(" OR ");
+        }
+        let one = Filter {
+            column: column.clone(),
+            operator,
+            values: filter.values.clone(),
+            raw_sql: None,
+            any_of: Vec::new(),
+        };
+        if negated {
+            b.push("COALESCE(");
+        }
+        let pushed = push_filter(b, &one);
+        if pushed.is_err() {
+            b.as_text = outer;
+            return pushed;
+        }
+        if negated {
+            b.push(", FALSE)");
+        }
+    }
+    b.as_text = outer;
+    b.push(")");
+    Ok(())
+}
+
 fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
     use FilterOperator::*;
+    if filter.operator != RawSql && !filter.any_of.is_empty() {
+        return push_any(b, filter);
+    }
     if filter.operator != RawSql && filter.column.is_empty() {
         return Err(CoreError::invalid("A filter has no column."));
     }
     match filter.operator {
         Equal | NotEqual => {
             need_values(filter, 1)?;
-            b.ident(&filter.column);
+            target(b, &filter.column);
             match (&filter.values[0], filter.operator) {
                 (Value::Null, Equal) => b.push(" IS NULL"),
                 (Value::Null, _) => b.push(" IS NOT NULL"),
@@ -180,7 +239,7 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
         }
         Less | LessOrEqual | Greater | GreaterOrEqual => {
             need_values(filter, 1)?;
-            b.ident(&filter.column);
+            target(b, &filter.column);
             b.push(match filter.operator {
                 Less => " < ",
                 LessOrEqual => " <= ",
@@ -234,7 +293,7 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
                     "1 = 1"
                 });
             } else {
-                b.ident(&filter.column);
+                target(b, &filter.column);
                 b.push(if filter.operator == In {
                     " IN ("
                 } else {
@@ -251,7 +310,7 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
         }
         IsNull | IsNotNull => {
             need_values(filter, 0)?;
-            b.ident(&filter.column);
+            target(b, &filter.column);
             b.push(if filter.operator == IsNull {
                 " IS NULL"
             } else {
@@ -260,7 +319,7 @@ fn push_filter(b: &mut Builder, filter: &Filter) -> Result<()> {
         }
         Between | NotBetween => {
             need_values(filter, 2)?;
-            b.ident(&filter.column);
+            target(b, &filter.column);
             b.push(if filter.operator == Between {
                 " BETWEEN "
             } else {
@@ -521,6 +580,7 @@ mod tests {
             operator,
             values,
             raw_sql: None,
+            any_of: Vec::new(),
         }
     }
 
@@ -613,6 +673,7 @@ mod tests {
                     operator: FilterOperator::RawSql,
                     values: vec![],
                     raw_sql: Some("\"Id\" % 2 = 0".into()),
+                    any_of: Vec::new(),
                 },
             ],
             sorts: vec![
@@ -642,6 +703,55 @@ mod tests {
             "SELECT * FROM `Weird Table` WHERE `Id` >= ? AND `select` LIKE ? ESCAPE '!'"
         ));
         assert!(my.preview.contains("`quote\"inside` IN ('a', 'b')"));
+    }
+
+    #[test]
+    fn any_column_filters() {
+        let any = |operator, values: Vec<Value>| Filter {
+            column: String::new(),
+            operator,
+            values,
+            raw_sql: None,
+            any_of: vec!["a".into(), "b".into()],
+        };
+        let request = |filters| PageRequest {
+            table: TableRef {
+                schema: None,
+                name: "t".into(),
+            },
+            filters,
+            sorts: vec![],
+            limit: 10,
+            offset: 0,
+        };
+        let filters = vec![
+            any(FilterOperator::Contains, vec![Value::text("x")]),
+            any(FilterOperator::Equal, vec![Value::text("5")]),
+            any(FilterOperator::NotContains, vec![Value::text("y")]),
+            filter("c", FilterOperator::Equal, vec![Value::int(1)]),
+        ];
+        let pg = page_query(Dialect::Postgres, &request(filters.clone()), None).unwrap();
+        assert!(pg.preview.contains(
+            "WHERE (\"a\"::text LIKE '%x%' ESCAPE '!' OR \"b\"::text LIKE '%x%' ESCAPE '!') \
+             AND (\"a\"::text = '5' OR \"b\"::text = '5') \
+             AND NOT (COALESCE(\"a\"::text LIKE '%y%' ESCAPE '!', FALSE) OR COALESCE(\"b\"::text LIKE '%y%' ESCAPE '!', FALSE)) \
+             AND \"c\" = 1"
+        ), "{}", pg.preview);
+        let my = page_query(Dialect::Mysql, &request(filters), None).unwrap();
+        assert!(
+            my.preview.contains("(`a` = '5' OR `b` = '5')"),
+            "{}",
+            my.preview
+        );
+        // A column list without values is refused like any other comparison.
+        assert!(
+            page_query(
+                Dialect::Sqlite,
+                &request(vec![any(FilterOperator::Contains, vec![])]),
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]

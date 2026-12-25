@@ -111,6 +111,8 @@ public struct GridFilter: Equatable, Sendable {
         case compare(column: String, GridFilterOperator, values: [String])
         /// A condition written by hand, used as it is.
         case rawSQL(String)
+        /// "Any column": the comparison holds for one of the columns (for a negative operator: for none).
+        case anyColumn(columns: [String], GridFilterOperator, values: [String])
     }
 
     public let condition: Condition

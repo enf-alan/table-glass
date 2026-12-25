@@ -224,6 +224,7 @@ public final class WorkspaceModel {
                 table: item.name, schema: item.schema, browser: browser,
                 readOnlyReason: item.kind == .view ? "The rows of a view cannot be changed here. Change them in the tables the view reads from." : nil
             )
+            grid.filterPlace = localListsPlace + "/" + item.id
             // The tab has changes while its rows or its structure have some.
             let pendingChanged: (Bool) -> Void = { [weak self, weak grid] _ in
                 guard let self, let grid, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }

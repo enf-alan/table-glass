@@ -324,6 +324,8 @@ public enum RedisText {
                 // A condition written by hand is a match pattern, such as user:*.
                 let pattern = text.trimmingCharacters(in: .whitespaces)
                 if !pattern.isEmpty { globs.append((pattern, true)) }
+            case .anyColumn:
+                throw ConnectionFailure("Keys are found by key and by type, not by any column.")
             case .compare(let column, let op, let values):
                 let value = values.first ?? ""
                 switch (column.lowercased(), op) {

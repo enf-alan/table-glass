@@ -1059,3 +1059,131 @@ struct JumpTests {
         #expect(found("é", "é e é") == [0, 4])
     }
 }
+
+/// A table of a SQL database: it can say which queries a filter runs, so "Any column" is offered.
+private final class SQLTable: TableBrowsing, PageQueryPreviewing, @unchecked Sendable {
+    private(set) var filters: [[GridFilter]] = []
+    private(set) var sorts: [[GridSort]] = []
+
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage {
+        self.filters.append(filters)
+        self.sorts.append(sorts)
+        return GridPage(
+            columns: ["id", "zeta", "Alpha"].map { GridColumn(name: $0, typeName: "text") },
+            rows: [[.number("1"), .text("z"), .text("a")]]
+        )
+    }
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
+        ["id", "zeta", "Alpha"].map { GridColumnInfo(name: $0, isPrimaryKey: $0 == "zeta", isNullable: true) }
+    }
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int { 1 }
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] { [] }
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {}
+    func previewPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) throws -> [String] { [] }
+}
+
+@MainActor
+@Suite("Filter settings and Any column")
+struct FilterSettingsTests {
+    private func settings() -> FilterSettings {
+        let name = "tg-filter-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return FilterSettings(defaults: defaults)
+    }
+
+    private func grid(_ table: SQLTable, _ settings: FilterSettings, place: String? = nil) async -> TableGridModel {
+        let model = TableGridModel(table: "t", schema: nil, browser: table)
+        model.filterSettings = settings
+        model.filterPlace = place
+        await model.load()
+        return model
+    }
+
+    @Test("Out of the box: position order, the primary key with =, the bar as it was left, primary key ascending")
+    func defaults() async {
+        let table = SQLTable()
+        let model = await grid(table, settings())
+        #expect(model.filterColumnNames == ["id", "zeta", "Alpha"])
+        #expect(!model.showsFilterBar)
+        #expect(table.sorts.last == [GridSort(column: "zeta", descending: false)])
+        model.toggleFilterBar()
+        #expect(model.filterLines.count == 1 && model.filterLines[0].column == "zeta" && model.filterLines[0].op == .equal)
+    }
+
+    @Test("Each setting changes what it names")
+    func choices() async {
+        let table = SQLTable()
+        let chosen = settings()
+        chosen.columnSort = .byName
+        chosen.defaultColumn = .anyColumn
+        chosen.defaultOperator = .contains
+        chosen.barState = .alwaysShow
+        chosen.tableSort = .descending
+        let model = await grid(table, chosen)
+        #expect(model.filterColumnNames == ["Alpha", "id", "zeta"])
+        #expect(model.showsFilterBar && model.filterLines.count == 1)
+        #expect(model.filterLines[0].isAnyColumn && model.filterLines[0].op == .contains)
+        #expect(table.sorts.last == [GridSort(column: "zeta", descending: true)])
+
+        // A new table sort is read at once.
+        await model.setFilterSetting { $0.tableSort = .none }
+        #expect(table.sorts.last == [])
+        // The user's own order is not replaced by the setting.
+        await model.cycleSort("id")
+        let reads = table.sorts.count
+        await model.setFilterSetting { $0.tableSort = .ascending }
+        #expect(table.sorts.count == reads)
+
+        chosen.defaultColumn = .rawSQL
+        chosen.barState = .alwaysHide
+        let raw = await grid(SQLTable(), chosen)
+        #expect(!raw.showsFilterBar)
+        raw.toggleFilterBar()
+        // A Raw SQL line has no operator to preset.
+        #expect(raw.filterLines[0].column == nil && raw.filterLines[0].op == .equal)
+    }
+
+    @Test("Remember the last state: per table, and only for a table that has a place")
+    func remembered() async {
+        let kept = settings()
+        let first = await grid(SQLTable(), kept, place: "c/db/orders")
+        first.toggleFilterBar()
+        #expect(await grid(SQLTable(), kept, place: "c/db/orders").showsFilterBar)
+        #expect(!(await grid(SQLTable(), kept, place: "c/db/customers").showsFilterBar))
+        #expect(!(await grid(SQLTable(), kept).showsFilterBar))
+        first.toggleFilterBar()
+        #expect(!(await grid(SQLTable(), kept, place: "c/db/orders").showsFilterBar))
+        // Only the newest tables are kept.
+        for index in 0...FilterSettings.rememberedTables { kept.rememberBar(shown: true, place: "t\(index)") }
+        #expect(!kept.barWasShown(place: "t0") && kept.barWasShown(place: "t1"))
+    }
+
+    @Test("An Any column line looks in every column of the table")
+    func anyColumn() async throws {
+        let table = SQLTable()
+        let model = await grid(table, settings())
+        #expect(model.offersAnyColumn)
+        model.toggleFilterBar()
+        model.filterLines[0].column = TableGridModel.FilterLine.anyColumn
+        model.filterLines[0].op = .contains
+        model.filterLines[0].value = "a"
+        await model.applyAllFilters()
+        #expect(table.filters.last == [GridFilter(.anyColumn(columns: ["id", "zeta", "Alpha"], .contains, values: ["a"]))])
+        #expect(model.appliedConditionTexts == ["Any column Contains a"])
+        model.filterLines[0].op = .between
+        await model.applyAllFilters()
+        #expect(model.filterProblem == "BETWEEN on any column needs two values.")
+        // The core takes it as one condition over the columns.
+        let core = Filter(GridFilter(.anyColumn(columns: ["a", "b"], .notContains, values: ["x"])))
+        #expect(core.anyOf == ["a", "b"] && core.operator == .notContains && core.column.isEmpty)
+        // Where no SQL condition can be written, the choice is not offered and a first line never starts with it.
+        let other = settings()
+        other.defaultColumn = .anyColumn
+        let plain = TableGridModel(table: "t", schema: nil, browser: FakeTable(total: 3))
+        plain.filterSettings = other
+        await plain.load()
+        plain.toggleFilterBar()
+        #expect(!plain.offersAnyColumn && plain.filterLines[0].column == "id")
+    }
+}

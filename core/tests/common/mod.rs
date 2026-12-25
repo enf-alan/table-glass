@@ -104,6 +104,7 @@ pub fn filter(column: &str, operator: FilterOperator, values: Vec<Value>) -> Fil
         operator,
         values,
         raw_sql: None,
+        any_of: Vec::new(),
     }
 }
 pub fn sort(column: &str, descending: bool) -> Sort {
@@ -750,6 +751,7 @@ pub async fn check_big_table(f: &Flavor) {
                 operator: FilterOperator::RawSql,
                 values: vec![],
                 raw_sql: Some("id % 250000 = 0 OR id = 1".into()),
+                any_of: Vec::new(),
             }],
             5,
         ),
