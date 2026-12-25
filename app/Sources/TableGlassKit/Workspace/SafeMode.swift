@@ -162,6 +162,8 @@ public struct SafePrompt: Equatable, Sendable {
     public var onlyWarns = false
     /// What the statements are written in, for the wording of that warning.
     public var language = QueryLanguage.sql
+    /// The AI agent that wants to send them; `nil` for the user.
+    public var agent: String?
 }
 
 extension SafeMode {
@@ -203,6 +205,27 @@ extension WorkspaceModel {
         prompt.language = language
         prompt.onlyWarns = true
         return await ask(prompt)
+    }
+
+    /// The question before an AI agent sends something: what the safe mode asks, and with `asksAnyway` also in
+    /// Silent Mode. `appears` is told when there is a question, to bring the window forward.
+    func confirmAgent(_ agent: String, sends statements: [String], asksAnyway: Bool, appears: () -> Void) async throws -> Bool {
+        let language = queryLanguage
+        let gate = SafeGate.asks(connection.safeMode, for: statements, language: language)
+        let risky = statements.count { SafeGate.sweeps($0, language: language) }
+        guard gate || asksAnyway || (risky > 0 && settings?.warnsWithoutWhere == true) else { return true }
+        // Another question is answered first; this one waits for it.
+        while safePrompt != nil { try await Task.sleep(for: .milliseconds(200)) }
+        try Task.checkCancellation()
+        var prompt = SafePrompt(purpose: .send, statements: statements, needsPassword: gate && isSafeLevel && storedPassword != nil)
+        prompt.language = language
+        prompt.withoutWhere = risky
+        prompt.agent = agent
+        appears()
+        let asked = prompt
+        return await withTaskCancellationHandler { await ask(asked) } onCancel: {
+            Task { @MainActor in if self.safePrompt == asked { self.answerSafePrompt(send: false) } }
+        }
     }
 
     /// The same question, asked for a window that covers this one (an import wizard): that window steps
@@ -333,10 +356,10 @@ struct SafePromptView: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { model.answerSafePrompt(send: false) }
+                Button(prompt.agent == nil ? "Cancel" : "Deny") { model.answerSafePrompt(send: false) }
                     .keyboardShortcut(.cancelAction)
                     .uiID("safe.cancel")
-                Button(prompt.purpose == .send ? "Send" : "Change") { model.answerSafePrompt(send: true) }
+                Button(prompt.agent != nil ? "Allow" : prompt.purpose == .send ? "Send" : "Change") { model.answerSafePrompt(send: true) }
                     .keyboardShortcut(.defaultAction)
                     .uiID("safe.send")
             }
@@ -349,6 +372,7 @@ struct SafePromptView: View {
 
     private var title: String {
         switch prompt.purpose {
+        case .send where prompt.agent != nil: "Approve AI Agent Query"
         case .send: prompt.onlyWarns ? SafeWords.title(prompt.language) : "\(level) is on"
         case .changeLevel(let mode): "Change \(level) to \(mode.label)?"
         }
@@ -356,6 +380,9 @@ struct SafePromptView: View {
 
     private var explanation: String {
         switch prompt.purpose {
+        case .send where prompt.agent != nil:
+            let what = prompt.statements.count == 1 ? "this" : "these \(prompt.statements.count) statements"
+            return "\(prompt.agent ?? "") wants to run \(what) on \(model.shortName)." + (prompt.needsPassword ? " Type the password of the connection to allow it." : "")
         case .send where prompt.onlyWarns:
             return SafeWords.question(prompt, connection: model.connection.title)
                 + (model.connection.safeMode == .silent

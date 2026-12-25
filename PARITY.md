@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1138 built, 17 partly, 26 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1140 built, 16 partly, 25 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -140,6 +140,7 @@ Compared so far:
 - 2026-12-25: text encodings (Connection > View Using Encoding reads the stored bytes in the chosen encoding, on PostgreSQL, MySQL and MariaDB), the log of SSH tunnels and bash scripts, reopening the workspaces at startup, folders for connections, queries and other data, the libraries with their licences, the Language entry (English only) and the client name on Redis. Not yet compared with the running TablePlus.
 - 2026-12-25: connection sources (Extras item 8). Folders of shared connections show in the list next to those of this Mac: add, reload, rename, show in Finder, remove, read-only and missing folders, moving connections between them. A script that came with a shared connection is asked about before it runs, and so is a server that changed after its password was saved. Shared query folders were built before. Not yet compared with the running TablePlus.
 - 2026-12-25: Sync Database and scheduled tasks (Extras items 5 and 6). Copying structure and data between PostgreSQL databases and between MySQL and MariaDB, from and to folders of dump files, with a plan before and a way back after a failure. Backups and syncs that repeat, with scripts, kept files, approval, history and logs. Backup and Restore now also work through SSH. Tried on the test servers only; not yet compared with the running TablePlus.
+- 2026-12-25: MCP server built (Extras 2): Preferences > MCP, access tokens, approval, activity window, `tableglass-mcp`, client setup for Claude Code and Codex, and the Metrics Board tools. Not compared side by side with TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -653,7 +654,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-74 | Close without opening | Esc | all | open, built |
 | WORK-75 | Show the shortcut of an app command next to it | Result row of a command | all | open, built |
 | WORK-76 | App commands: open connection, open database, cancel running queries, user management, workspace overview, customize toolbar, settings, legacy backup, legacy restore | Type the command name in Open Anything | all | open, built |
-| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, partly: Open Anything runs the diagram, the Metrics Board, Sync Database and the task history; the MCP commands are not built yet |
+| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, built |
 
 ### Console log
 
@@ -1732,7 +1733,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | PREF-54 | AI Agent pane (see Extras) | Settings > AI Agent | all | open, not built: No AI Agent pane |
-| PREF-55 | MCP pane (see Extras) | Settings > MCP | all | open, not built: No MCP pane |
+| PREF-55 | MCP pane (see Extras) | Settings > MCP | all | open, built |
 | PREF-56 | License pane | Settings > License | all | left out (licence screens) |
 | PREF-57 | About pane: version and build | Settings > About | all | open, built |
 | PREF-58 | About pane: copy the version information | About > "Copy Version Info" | all | open, built |

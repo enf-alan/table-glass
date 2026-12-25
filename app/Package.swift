@@ -22,6 +22,8 @@ let package = Package(
         // All of the app's code, as a library so tests can import it.
         .target(name: "TableGlassKit", dependencies: ["TableGlassCore", "CGSPrivate"]),
         .executableTarget(name: "TableGlass", dependencies: ["TableGlassKit"]),
+        // Bundled with the app: MCP over standard input and output.
+        .executableTarget(name: "tableglass-mcp"),
         .testTarget(name: "TableGlassKitTests", dependencies: ["TableGlassKit"]),
     ]
 )

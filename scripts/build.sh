@@ -91,11 +91,13 @@ BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TableGlass" "$APP/Contents/MacOS/TableGlass"
+cp "$BIN_DIR/tableglass-mcp" "$APP/Contents/MacOS/tableglass-mcp"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD_NUMBER/" app/Info.plist > "$APP/Contents/Info.plist"
 if [ -f app/Resources/AppIcon.icns ]; then
     cp app/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
 python3 scripts/acknowledgements.py "$APP/Contents/Resources/Acknowledgements.json"
+codesign --force --sign "${TABLEGLASS_SIGN_IDENTITY:--}" "$APP/Contents/MacOS/tableglass-mcp"
 codesign --force --sign "${TABLEGLASS_SIGN_IDENTITY:--}" "$APP"
 
 echo

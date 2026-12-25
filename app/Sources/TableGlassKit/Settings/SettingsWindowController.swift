@@ -39,6 +39,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
     case security = "Security"
     case connections = "Connections"
     case keymap = "Keymap"
+    case mcp = "MCP"
     case about = "About"
 
     var symbol: String {
@@ -50,6 +51,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
         case .security: "lock.shield"
         case .connections: "externaldrive.connected.to.line.below"
         case .keymap: "keyboard"
+        case .mcp: "point.3.connected.trianglepath.dotted"
         case .about: "info.circle"
         }
     }
@@ -71,6 +73,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case passcode, changePasscode, passcodeTouchID, autoLock, safeModeTouchID
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
+    case mcpServer
     case version, acknowledgements
 
     public var pane: SettingsPane {
@@ -87,6 +90,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont: .themes
         case .passcode, .changePasscode, .passcodeTouchID, .autoLock, .safeModeTouchID, .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
+        case .mcpServer: .mcp
         case .version, .acknowledgements: .about
         }
     }
@@ -156,6 +160,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .defaultSafeMode: "Default Safe Mode for new connection"
         case .warnsWithoutWhere: "Warn before UPDATE or DELETE without WHERE"
         case .shortcuts: "Keyboard shortcuts"
+        case .mcpServer: "MCP Server"
         case .version: "Version"
         }
     }
@@ -208,6 +213,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .defaultSafeMode: "alert silent protection"
         case .warnsWithoutWhere: "all rows protection"
         case .shortcuts: "keymap keys hotkey " + KeyAction.allCases.map(\.title).joined(separator: " ")
+        case .mcpServer: "ai agent claude codex cursor token port remote integrations activity approval"
         case .version: "build about"
         }
     }
@@ -250,6 +256,9 @@ public final class SettingsModel {
     func restoreFolders() {
         for kind in DataFolders.Kind.allCases { choose(nil, for: kind) }
     }
+
+    /// The MCP pane; `nil` in tests of the other panes.
+    var mcp: MCPPaneModel?
 
     /// Fonts & Themes.
     public let themes = ThemeSettingsModel()
@@ -330,6 +339,8 @@ struct SettingsView: View {
                     KeymapPane(keymap: keymap)
                 } else if !model.isSearching, model.pane == .themes {
                     ThemesPane(model: model.themes, appearance: appearance, themes: appearance.themes)
+                } else if !model.isSearching, model.pane == .mcp, let mcp = model.mcp {
+                    MCPPane(model: mcp)
                 } else if items.isEmpty {
                     Text("No settings match \"\(model.search.trimmingCharacters(in: .whitespaces))\".")
                         .foregroundStyle(.secondary)
@@ -361,7 +372,7 @@ struct SettingsView: View {
                     .scrollIndicators(.visible)
                 }
                 if !model.isSearching { footer }
-                if model.isSearching || (model.pane != .keymap && model.pane != .themes) { Spacer(minLength: 0) }
+                if model.isSearching || (![.keymap, .themes, .mcp].contains(model.pane)) { Spacer(minLength: 0) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -547,6 +558,7 @@ struct SettingsView: View {
             .frame(width: 200, alignment: .leading)
             .uiID("settings.defaultSafeMode", text: settings.defaultSafeMode.label)
         case .warnsWithoutWhere: toggle($settings.warnsWithoutWhere, id: "settings.warnsWithoutWhere")
+        case .mcpServer: Button("Open MCP...") { model.search = ""; model.pane = .mcp }.uiID("settings.mcpServer")
         case .shortcuts:
             Button("Show Keymap") {
                 model.search = ""
@@ -585,7 +597,7 @@ struct SettingsView: View {
             note("These apply to every table and query result.")
         case .editor:
             note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-. The tabular indent types line the keywords up in a column of fixed width and ignore the indent settings.")
-        case .themes, .keymap:
+        case .themes, .keymap, .mcp:
             EmptyView()
         case .connections:
             if model.folderChanges >= 0, DataFolders.Kind.allCases.contains(where: { DataFolders().folder($0) != DataFolders.running[$0] }) {

@@ -622,6 +622,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Cancel Running Queries (Process List)", "⌘.", #selector(AppCommands.showProcessList(_:))),
         AnythingCommand("Sync Database", "", #selector(AppCommands.syncDatabase(_:))),
         AnythingCommand("Schedule Task History", "", #selector(AppCommands.showTaskHistory(_:))),
+        AnythingCommand("MCP Server", "", #selector(AppCommands.showMCPServer(_:))),
+        AnythingCommand("MCP Activity", "", #selector(AppCommands.showMCPActivity(_:))),
         AnythingCommand("Backup...", "", #selector(AppCommands.backupDatabase(_:))),
         AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
         AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),

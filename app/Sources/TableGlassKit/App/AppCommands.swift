@@ -54,6 +54,8 @@ import AppKit
     func searchInDatabase(_ sender: Any?)
     func syncDatabase(_ sender: Any?)
     func showTaskHistory(_ sender: Any?)
+    func showMCPServer(_ sender: Any?)
+    func showMCPActivity(_ sender: Any?)
     func backupDatabase(_ sender: Any?)
     func restoreDatabase(_ sender: Any?)
 
