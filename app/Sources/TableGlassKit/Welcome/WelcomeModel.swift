@@ -182,18 +182,24 @@ public final class WelcomeModel {
 
     /// Asks, then deletes a connection, or a group with everything in it.
     public func requestDelete(_ id: UUID) {
+        if store.source(id) != nil { return requestRemoveSource(id) }
         guard let item = store.item(id) else { return }
         let (title, message): (String, String)
         switch item {
         case .connection(let connection):
+            let source = store.holder(of: id)
             title = "Delete the connection \"\(connection.title)\"?"
-            message = "Its saved passwords are removed from the Keychain too. This cannot be undone."
+            message = [
+                connection.subtitle,
+                source.map { "It is in \"\($0.name)\" and goes away for everyone who uses that folder." },
+                "Its saved passwords are removed from the Keychain too. This cannot be undone.",
+            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         case .group(let group):
             let count = ConnectionStore.count(in: group)
             title = "Delete the group \"\(group.name)\"?"
             message = count == 0
                 ? "The group is empty."
-                : "The \(count) connection\(count == 1 ? "" : "s") inside it \(count == 1 ? "is" : "are") deleted too, with their saved passwords. This cannot be undone."
+                : (store.holder(of: id).map { "It is in \"\($0.name)\" and goes away for everyone who uses that folder. " } ?? "") + "The \(count) connection\(count == 1 ? "" : "s") inside it \(count == 1 ? "is" : "are") deleted too, with their saved passwords. This cannot be undone."
         }
         alert = Alert(title: title, message: message, confirmLabel: "Delete", isDestructive: true) { [weak self] in
             self?.delete(id)
@@ -217,6 +223,11 @@ public final class WelcomeModel {
         selection = nil
         for item in store.items {
             for removed in try store.delete(item.id) { try secrets.removeAll(for: removed) }
+        }
+        // Shared connections stay in their folders for the others.
+        for source in store.sources {
+            for connection in source.store.allConnections { try secrets.removeAll(for: connection.id) }
+            store.removeSource(source.id)
         }
     }
 
@@ -367,6 +378,7 @@ public final class WelcomeModel {
 
     private func editGroup(_ group: ConnectionGroup) {
         let editor = GroupEditorModel(name: group.name, icon: group.icon, isNew: false)
+        editor.isSource = store.source(group.id) != nil
         editor.onSave = { [weak self] name, icon in
             self?.attempt { try self?.store.updateGroup(group.id, name: name, icon: icon) }
         }
@@ -379,6 +391,40 @@ public final class WelcomeModel {
 
     public func sort(by order: ConnectionSort) {
         attempt { try store.sort(by: order) }
+    }
+
+    // MARK: Sources of shared connections
+
+    /// Asks for a folder; `nil` when the user cancels.
+    @ObservationIgnored public var chooseFolder: @MainActor () async -> URL? = { nil }
+
+    public func addSource() {
+        Task { if let folder = await chooseFolder() { addSource(folder) } }
+    }
+
+    func addSource(_ folder: URL) {
+        attempt {
+            try store.addSource(folder)
+            search = ""
+            selection = store.sources.last?.id
+        }
+    }
+
+    static func removalText(_ source: ConnectionSource) -> String {
+        let count = source.store.allConnections.count
+        return "\(source.folder.path)\n\(count) connection\(count == 1 ? "" : "s"). The folder and its connections stay as they are; the passwords saved on this Mac stay in the Keychain."
+    }
+
+    func requestRemoveSource(_ id: UUID) {
+        guard let source = store.source(id) else { return }
+        alert = Alert(
+            title: "Remove \"\(source.name)\" from the list?",
+            message: Self.removalText(source),
+            confirmLabel: "Remove", isDestructive: true
+        ) { [weak self] in
+            self?.store.removeSource(id)
+            if self?.selection == id { self?.selection = nil }
+        }
     }
 
     // MARK: A list that cannot be read
@@ -472,6 +518,8 @@ public final class GroupEditorModel: Identifiable {
     public var name: String
     public var icon: String
     public let isNew: Bool
+    /// A source of shared connections: it has a name, but no icon to choose.
+    public var isSource = false
 
     @ObservationIgnored public var onSave: @MainActor (String, String) -> Void = { _, _ in }
 

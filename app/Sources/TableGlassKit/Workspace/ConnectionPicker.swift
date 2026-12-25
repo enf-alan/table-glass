@@ -142,7 +142,7 @@ struct ConnectionPickerView: View {
     @ViewBuilder private func line(_ row: ConnectionStore.Row) -> some View {
         let isPicked = row.id == model.selection
         let content = ConnectionRowView(
-            row: row, style: style, tagColor: tagColor(row), isSearching: !model.search.isEmpty,
+            row: row, style: style, sourceState: row.isSource ? model.store.source(row.id)?.state : nil, tagColor: tagColor(row), isSearching: !model.search.isEmpty,
             toggle: { if case .group(let group) = row.item { model.toggle(group) } }
         )
         .padding(.horizontal, 8)

@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1134 built, 18 partly, 29 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1135 built, 18 partly, 28 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -138,6 +138,7 @@ Compared so far:
 - 2026-12-25: Results. A result can be shown as a line, bar or pie chart, with a comment in the query that asks for it and an export as picture. The rows of a SELECT on one table with its primary key can be changed, replaced, added and deleted, and every result can be copied as INSERT statements. The console lists every statement with its time, also the ones the app sends by itself, and the status area shows network stats.
 - 2026-12-25: Metrics Board. A window with boards of objects on a canvas: data table, scoreboard, bar, line and pie chart, exporter, importer, input field, dropdown, button and connection. Objects run queries, refresh on a timer or when a connected object sends its value, and can be moved, resized, connected and arranged. Boards can be made, renamed, duplicated, deleted, exported, imported and locked. The chart of a result can be added to a board. Written from TablePlus's public documentation, not yet compared with the running app. The Assistant button of this window waits for the AI chat.
 - 2026-12-25: text encodings (Connection > View Using Encoding reads the stored bytes in the chosen encoding, on PostgreSQL, MySQL and MariaDB), the log of SSH tunnels and bash scripts, reopening the workspaces at startup, folders for connections, queries and other data, the libraries with their licences, the Language entry (English only) and the client name on Redis. Not yet compared with the running TablePlus.
+- 2026-12-25: connection sources (Extras item 8). Folders of shared connections show in the list next to those of this Mac: add, reload, rename, show in Finder, remove, read-only and missing folders, moving connections between them. A script that came with a shared connection is asked about before it runs, and so is a server that changed after its password was saved. Shared query folders were built before. Not yet compared with the running TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1706,7 +1707,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-38 | Folder where saved queries and history are stored | Connections > "Queries/History" path | all | open, built |
 | PREF-39 | Folder for other data: filters, column positions and widths, temporary files | Connections > "Others" path | all | open, partly: The folder holds themes, metrics boards and recent files; filters and column positions stay in the settings of the Mac |
 | PREF-40 | Put the folders back to their defaults | Connections > "Restore Defaults" | all | open, built |
-| PREF-41 | Connection sources: add, name and remove folders of shared connections (see Extras) | Connections > "Connection Sources": "This Mac", "Add", "Name", "Folder", "Remove" | all | open, not built: No connection sources |
+| PREF-41 | Connection sources: add, name and remove folders of shared connections (see Extras) | Connections > "Connection Sources": "This Mac", "Add", "Name", "Folder", "Remove" | all | open, built |
 
 ### Keymap pane
 

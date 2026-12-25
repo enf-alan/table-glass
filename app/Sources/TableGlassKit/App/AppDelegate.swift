@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func cameBack() {
         stopAwayTimer()
         lock.cameBack()
+        // Someone may have changed the shared connections meanwhile.
+        welcomeModel.store.reloadSources()
         // Also after Cancel closed it.
         if lock.isLocked { curtain.showPasscode() }
         askFinger()
@@ -215,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let connector = CoreConnector(secrets: secrets, asking: ConnectionQuestionWindows())
         self.connector = connector
         self.secrets = secrets
-        let model = WelcomeModel(store: ConnectionStore(fileURL: file, needsFolder: folders.chosen(.connections) != nil), secrets: secrets, tester: connector)
+        let model = WelcomeModel(store: ConnectionStore(fileURL: file, needsFolder: folders.chosen(.connections) != nil, sourceDefaults: defaults), secrets: secrets, tester: connector)
         model.settings = AppSettings.shared
         model.copy = { text in
             NSPasteboard.general.clearContents()
@@ -227,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.chooseExportFile = { [weak self] name in
             await self?.chooseFile(saveAs: name)
         }
+        model.chooseFolder = { await SettingsView.pickFolder(prompt: "Add") }
         model.chooseImportFile = { [weak self] in
             await self?.chooseFile(saveAs: nil)
         }
@@ -601,6 +604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func showPreferences(_ sender: Any?) {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(appearanceStore: appearanceStore, lock: lock)
+            settingsWindow?.model.connections = welcomeModel
         }
         show(settingsWindow?.window)
     }

@@ -50,6 +50,8 @@ public final class ConnectionStore {
         public let item: LibraryItem
         /// 0 for the top level, 1 inside a group, and so on.
         public let depth: Int
+        /// The line is a source of shared connections; its connections follow as those of a group.
+        public var isSource = false
         public var id: UUID { item.id }
     }
 
@@ -70,10 +72,48 @@ public final class ConnectionStore {
     /// The folder was chosen by the user, so it is not made when it is missing.
     @ObservationIgnored private let needsFolder: Bool
 
-    public init(fileURL: URL, needsFolder: Bool = false) {
+    /// The folders of shared connections (see ConnectionSource.swift).
+    public internal(set) var sources: [ConnectionSource] = []
+    /// Where the list of sources is kept; without it (tests) it is not kept.
+    @ObservationIgnored let sourceDefaults: UserDefaults?
+
+    // Only for the list of a source:
+    /// The ids other lists use already.
+    @ObservationIgnored private var taken: (@MainActor () -> Set<UUID>)?
+    /// Ids changed because another list has them, with the ones in the file.
+    @ObservationIgnored private var aliases: [UUID: UUID] = [:]
+    /// Which groups are closed is not written into the shared file.
+    @ObservationIgnored private var closed: Set<UUID> = []
+    private var isShared: Bool { taken != nil }
+
+    public init(fileURL: URL, needsFolder: Bool = false, sourceDefaults: UserDefaults? = nil) {
         self.fileURL = fileURL
         self.needsFolder = needsFolder
+        self.sourceDefaults = sourceDefaults
         load()
+        readSources()
+    }
+
+    /// The list of a source. It is read once the source is in the list.
+    init(sharedFolder: URL, taken: @escaping @MainActor () -> Set<UUID>) {
+        fileURL = sharedFolder.appendingPathComponent("connections.json")
+        needsFolder = true
+        sourceDefaults = nil
+        self.taken = taken
+    }
+
+    var isWritable: Bool {
+        let manager = FileManager.default
+        return manager.isWritableFile(atPath: fileURL.deletingLastPathComponent().path)
+            && (!manager.fileExists(atPath: fileURL.path) || manager.isWritableFile(atPath: fileURL.path))
+    }
+
+    /// Before a change of a shared list: someone else may have changed it since it was read.
+    private func prepareChange() throws {
+        guard isShared else { return }
+        load()
+        if let loadError { throw SourceProblem(text: loadError) }
+        guard isWritable else { throw SourceProblem(text: "The folder \(fileURL.deletingLastPathComponent().path) can only be read.") }
     }
 
     /// `~/Library/Application Support/TableGlass/connections.json`
@@ -99,6 +139,11 @@ public final class ConnectionStore {
             let data = try Data(contentsOf: fileURL)
             let file = try JSONDecoder().decode(File.self, from: data)
             items = file.items
+            if let taken {
+                aliases = [:]
+                items = Self.renamed(items, taken: taken(), salt: ConnectionSource.id(of: fileURL.path), aliases: &aliases)
+                for id in closed { close(id) }
+            }
             tags = Self.withDefaults(file.tags)
             loadError = nil
         } catch {
@@ -138,15 +183,43 @@ public final class ConnectionStore {
             tags = ConnectionTag.defaults
             throw Unreadable()
         }
+        if isShared {
+            do { try writeShared() } catch {
+                // Not shown as if it had been saved.
+                load()
+                throw error
+            }
+            return
+        }
+        try write(File(items: items, tags: tags))
+        // Connection details are private: only the user may read the file.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    private func writeShared() throws {
+        let present = Self.ids(in: items)
+        // Another copy of the item came in meanwhile: this one keeps its own id.
+        let back = aliases.filter { !present.contains($0.value) }
+        // The owner of the folder decides who may read the file.
+        let rights = try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions]
+        try write(File(items: Self.original(items, aliases: back), tags: tags))
+        if let rights { try? FileManager.default.setAttributes([.posixPermissions: rights], ofItemAtPath: fileURL.path) }
+    }
+
+    private func close(_ id: UUID) {
+        guard case .group(var group) = Self.find(id, in: items) else { return }
+        group.isExpanded = false
+        Self.replace(id, with: .group(group), in: &items)
+    }
+
+    private func write(_ file: File) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(File(items: items, tags: tags))
+        let data = try encoder.encode(file)
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try data.write(to: fileURL, options: .atomic)
-        // Connection details are private: only the user may read the file.
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
     private static func withDefaults(_ saved: [ConnectionTag]) -> [ConnectionTag] {
@@ -160,7 +233,8 @@ public final class ConnectionStore {
     // MARK: Looking things up
 
     public func item(_ id: UUID) -> LibraryItem? {
-        Self.find(id, in: items)
+        guard let source = holder(of: id) else { return Self.find(id, in: items) }
+        return source.id == id ? .group(source.asGroup) : source.store.item(id)
     }
 
     public func connection(_ id: UUID) -> SavedConnection? {
@@ -173,12 +247,13 @@ public final class ConnectionStore {
 
     /// Every connection, including those inside groups.
     public var allConnections: [SavedConnection] {
-        Self.connections(in: items)
+        Self.connections(in: items) + sources.flatMap(\.store.allConnections)
     }
 
     /// The id of the group that holds the item; `nil` for the top level.
     public func parent(of id: UUID) -> UUID? {
-        Self.parent(of: id, in: items, current: nil) ?? nil
+        if let source = holder(of: id) { return source.id == id ? nil : source.store.parent(of: id) ?? source.id }
+        return Self.parent(of: id, in: items, current: nil) ?? nil
     }
 
     /// The lines of the list. With a search text, only connections whose name
@@ -187,22 +262,41 @@ public final class ConnectionStore {
         let needle = search.trimmingCharacters(in: .whitespaces)
         var rows: [Row] = []
         Self.collect(items, depth: 0, needle: needle, into: &rows)
+        for source in sources {
+            var inner: [Row] = []
+            if source.saved.isExpanded || !needle.isEmpty { Self.collect(source.store.items, depth: 1, needle: needle, into: &inner) }
+            guard needle.isEmpty || !inner.isEmpty else { continue }
+            rows.append(Row(item: .group(source.asGroup), depth: 0, isSource: true))
+            rows += inner
+        }
         return rows
     }
 
     public func tagColor(_ name: String) -> String? {
-        tags.first { $0.name == name }?.color
+        (tags + sources.flatMap(\.store.tags)).first { $0.name == name }?.color
     }
 
     // MARK: Changing connections
 
     /// Adds a connection at the end of a group, or of the top level.
     public func add(_ connection: SavedConnection, to group: UUID? = nil) throws {
+        if let source = holder(of: group) {
+            try carryTag(of: connection, to: source.store)
+            return try source.store.add(connection, to: group == source.id ? nil : group)
+        }
+        try prepareChange()
         try insert(.connection(connection), into: group)
     }
 
     /// Saves a changed connection, or adds it when it is not in the list yet.
     public func save(_ connection: SavedConnection, in group: UUID? = nil) throws {
+        if let source = holder(of: connection.id) {
+            // Nothing changed: also fine where the folder can only be read, so that a password can be saved.
+            guard source.store.connection(connection.id) != connection else { return }
+            try carryTag(of: connection, to: source.store)
+            return try source.store.save(connection)
+        }
+        try prepareChange()
         if self.connection(connection.id) != nil {
             Self.replace(connection.id, with: .connection(connection), in: &items)
             try save()
@@ -211,9 +305,16 @@ public final class ConnectionStore {
         }
     }
 
+    /// A tag made on this Mac goes along to the shared list.
+    private func carryTag(of connection: SavedConnection, to other: ConnectionStore) throws {
+        if let tag = tags.first(where: { $0.name == connection.tag }) { try other.addTag(name: tag.name, color: tag.color) }
+    }
+
     /// Makes a copy right after the original, named "<name> copy".
     @discardableResult
     public func duplicate(_ id: UUID) throws -> SavedConnection? {
+        if let source = holder(of: id) { return try source.store.duplicate(id) }
+        try prepareChange()
         guard var copy = connection(id) else { return nil }
         copy.id = UUID()
         copy.name = copy.title + " copy"
@@ -226,26 +327,38 @@ public final class ConnectionStore {
     /// went away, so their passwords can be removed too.
     @discardableResult
     public func delete(_ id: UUID) throws -> [UUID] {
-        guard let item = item(id) else { return [] }
+        if let source = holder(of: id), source.id != id { return try source.store.delete(id) }
+        try prepareChange()
+        guard let item = Self.find(id, in: items) else { return [] }
         let removed: [UUID] = switch item {
         case .connection(let connection): [connection.id]
         case .group(let group): Self.connections(in: group.items).map(\.id)
         }
+        try removeItem(id)
+        return removed
+    }
+
+    func removeItem(_ id: UUID) throws {
         Self.remove(id, from: &items)
         try save()
-        return removed
     }
 
     // MARK: Changing groups
 
     @discardableResult
     public func addGroup(name: String, icon: String = "", in parent: UUID? = nil) throws -> ConnectionGroup {
+        if let source = holder(of: parent) { return try source.store.addGroup(name: name, icon: icon, in: parent == source.id ? nil : parent) }
+        try prepareChange()
         let group = ConnectionGroup(name: name, icon: icon)
         try insert(.group(group), into: parent)
         return group
     }
 
     public func updateGroup(_ id: UUID, name: String, icon: String) throws {
+        if let source = holder(of: id) {
+            return source.id == id ? renameSource(id, to: name) : try source.store.updateGroup(id, name: name, icon: icon)
+        }
+        try prepareChange()
         guard var group = group(id) else { return }
         group.name = name
         group.icon = icon
@@ -254,16 +367,30 @@ public final class ConnectionStore {
     }
 
     public func setExpanded(_ id: UUID, _ expanded: Bool) throws {
+        if let source = holder(of: id) {
+            guard source.id == id else { return try source.store.setExpanded(id, expanded) }
+            source.saved.isExpanded = expanded
+            return writeSources()
+        }
         guard var group = group(id), group.isExpanded != expanded else { return }
         group.isExpanded = expanded
         Self.replace(id, with: .group(group), in: &items)
-        try save()
+        if isShared {
+            if expanded { closed.remove(id) } else { closed.insert(id) }
+        } else {
+            try save()
+        }
     }
 
     /// Moves an item into a group (or to the top level with `nil`), at the end.
     /// A group cannot be moved into itself or into a group inside it.
     public func move(_ id: UUID, to group: UUID?) throws {
-        guard let item = item(id), id != group else { return }
+        let from = holder(of: id), to = holder(of: group)
+        guard from?.id != id, id != group else { return }
+        if from?.id != to?.id { return try moveAcross(id, from: from, to: to, group: group) }
+        if let from { return try from.store.move(id, to: group == from.id ? nil : group) }
+        try prepareChange()
+        guard let item = item(id) else { return }
         if let group {
             guard self.group(group) != nil else { return }
             if case .group(let moving) = item, Self.find(group, in: moving.items) != nil {
@@ -286,6 +413,10 @@ public final class ConnectionStore {
 
     public func addTag(name: String, color: String) throws {
         let name = name.trimmingCharacters(in: .whitespaces)
+        if isShared {
+            guard !name.isEmpty, !tags.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+            try prepareChange()
+        }
         guard !name.isEmpty, !tags.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
         tags.append(ConnectionTag(name: name, color: color))
         try save()
@@ -340,7 +471,7 @@ public final class ConnectionStore {
 
     // MARK: Tree helpers
 
-    private func insert(_ item: LibraryItem, into group: UUID?) throws {
+    func insert(_ item: LibraryItem, into group: UUID?) throws {
         if let group, self.group(group) != nil {
             Self.append(item, to: group, in: &items)
         } else {
@@ -349,7 +480,7 @@ public final class ConnectionStore {
         try save()
     }
 
-    private static func find(_ id: UUID, in items: [LibraryItem]) -> LibraryItem? {
+    static func find(_ id: UUID, in items: [LibraryItem]) -> LibraryItem? {
         for item in items {
             if item.id == id {
                 return item
@@ -374,7 +505,7 @@ public final class ConnectionStore {
         return nil
     }
 
-    private static func connections(in items: [LibraryItem]) -> [SavedConnection] {
+    static func connections(in items: [LibraryItem]) -> [SavedConnection] {
         items.flatMap { item -> [SavedConnection] in
             switch item {
             case .connection(let connection): [connection]
