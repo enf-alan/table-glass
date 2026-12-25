@@ -775,6 +775,10 @@ public final class WorkspaceModel {
                 if let made { self?.autoSave(made) }
             }
             made.catalog = { [weak self] in self?.completionCatalog ?? CompletionCatalog() }
+            made.onAddToBoard = { [weak self] spec, sql, board in
+                guard let self else { return }
+                MetricsWindowController.show(from: self)?.add(chart: spec, query: sql, to: board)
+            }
             made.onFileStateChanged = { [weak self, weak made] in
                 guard let self, let made, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
                 self.tabs[index].fileName = made.fileURL?.lastPathComponent
@@ -1240,6 +1244,7 @@ public final class WorkspaceModel {
 
     public func disconnect() async {
         attempt += 1
+        MetricsWindowController.workspaceClosed(self)
         schemaLoad?.cancel()
         schemas = []
         otherSchemas = [:]

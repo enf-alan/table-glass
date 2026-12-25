@@ -174,6 +174,8 @@ struct ChartStyleForm: View {
 struct ResultChartView: View {
     @Bindable var model: ResultChart
     let style: AppStyle
+    /// "Add to Metrics Board": the board, or `nil` for a new one.
+    var addToBoard: ((UUID?) -> Void)?
 
     var body: some View {
         GeometryReader { area in
@@ -222,6 +224,17 @@ struct ResultChartView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.spec.comment, forType: .string)
                         model.message = "Copied. Paste it above the query."
+                    }
+                    if let addToBoard, let store = MetricsWindowController.store {
+                        Menu {
+                            ForEach(store.boards) { board in Button(board.name) { addToBoard(board.id) }.disabled(board.isLocked) }
+                            if !store.boards.isEmpty { Divider() }
+                            Button("New Board") { addToBoard(nil) }
+                        } label: { Image(systemName: "rectangle.badge.plus") }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .help("Add to Metrics Board")
+                            .accessibilityLabel("Add to Metrics Board")
+                            .uiID("chart.addToBoard")
                     }
                     icon("Export the chart as a picture", "square.and.arrow.up", "chart.export") {
                         model.export(style: style, size: CGSize(width: max(area.size.width, 700), height: max(area.size.height, 420)))

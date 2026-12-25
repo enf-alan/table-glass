@@ -1067,7 +1067,7 @@ struct ItemMenu: View {
 }
 
 /// The export and import windows of a workspace, apart from the main view so the compiler can check each in time.
-private struct TransferSheets: ViewModifier {
+struct TransferSheets: ViewModifier {
     @Bindable var model: WorkspaceModel
 
     func body(content: Content) -> some View {

@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1120 built, 19 partly, 42 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1123 built, 18 partly, 40 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -136,6 +136,7 @@ Compared so far:
 - 2026-12-24: The structure view. Space shows the picked column or index as a form in the right sidebar, for several rows at once too. Single cells are copied in every form and pasted. MySQL columns are dragged to another place. The primary key is a field with tokens, ⌥↩ opens the list of types, a view is renamed by its name field, and "Reset auto increment..." in the item list sets the next number (PostgreSQL, MySQL, MariaDB, SQLite).
 - 2026-12-25: Export, import and the process list. Excel files, gzip for SQL files (written and imported), Structure, Drop and Data per table, "Drop table if exists", "Include table structure" and "Include table content" for one table, file names from a pattern ("Customize"), space as quote character, "All text" for a new table from a file. The process list is a full grid: Quick Look, the copy menus and export. A MySQL statement larger than the server accepts is refused with a message of its own.
 - 2026-12-25: Results. A result can be shown as a line, bar or pie chart, with a comment in the query that asks for it and an export as picture. The rows of a SELECT on one table with its primary key can be changed, replaced, added and deleted, and every result can be copied as INSERT statements. The console lists every statement with its time, also the ones the app sends by itself, and the status area shows network stats.
+- 2026-12-25: Metrics Board. A window with boards of objects on a canvas: data table, scoreboard, bar, line and pie chart, exporter, importer, input field, dropdown, button and connection. Objects run queries, refresh on a timer or when a connected object sends its value, and can be moved, resized, connected and arranged. Boards can be made, renamed, duplicated, deleted, exported, imported and locked. The chart of a result can be added to a board. Written from TablePlus's public documentation, not yet compared with the running app. The Assistant button of this window waits for the AI chat.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -258,7 +259,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | --- | --- | --- | --- | --- |
 | MENU-58 | Open the list of running queries | Menu "Tools > Process List" ⌘. | PG, MySQL | open, built |
 | MENU-59 | Open the Diagram window (see Extras) | Menu "Tools > Show Diagram" | SQL | open, built |
-| MENU-60 | Open the Metrics Board window (see Extras) | Menu "Tools > Show Metrics Board" | all | open, not built: The item is in the menu but nothing implements showMetricsBoard |
+| MENU-60 | Open the Metrics Board window (see Extras) | Menu "Tools > Show Metrics Board" | all | open, built |
 | MENU-61 | Open the user and privilege manager | Menu "Tools > User Management" | PG, MySQL | open, built |
 | MENU-62 | Search a text in all tables of the database | Menu "Tools > Search in Database..." | SQL; Redis ?; Mongo ? | open, built |
 | MENU-63 | Open the Sync Database window (see Extras) | Menu "Tools > Sync database..." | PG, MySQL | open, not built: The item is in the menu but nothing implements syncDatabase |
@@ -550,7 +551,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-05 | Open the database switcher | Toolbar "Database" button; ⌘K | all | open, built |
 | WORK-06 | Open a SQL editor tab | Toolbar "SQL File" button; ⌘E | all | open, built |
 | WORK-07 | Reload the workspace | Toolbar "Reload" button; ⌘R | all | open, built |
-| WORK-08 | Open the Metrics Board (see Extras) | Toolbar "Metrics" button | all | open, not built: The Metrics toolbar button is there but nothing answers showMetricsBoard |
+| WORK-08 | Open the Metrics Board (see Extras) | Toolbar "Metrics" button | all | open, built |
 | WORK-09 | Open the "Open Anything" quick switcher | Toolbar "Command" button; ⌘P | all | open, built |
 | WORK-10 | Show or hide the console log and the row detail sidebar from one two-part control | Toolbar "Panels" group: console ⌃⌘C, row detail Space | all | open, built |
 | WORK-11 | Show the list of background tasks and notices | Toolbar "Notifications" bell button | all | open, built |
@@ -649,7 +650,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-74 | Close without opening | Esc | all | open, built |
 | WORK-75 | Show the shortcut of an app command next to it | Result row of a command | all | open, built |
 | WORK-76 | App commands: open connection, open database, cancel running queries, user management, workspace overview, customize toolbar, settings, legacy backup, legacy restore | Type the command name in Open Anything | all | open, built |
-| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, partly: Open Anything runs the diagram; Sync Database, the Metrics Board and MCP are not built yet |
+| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, partly: Open Anything runs the diagram and the Metrics Board; Sync Database and MCP are not built yet |
 
 ### Console log
 
@@ -1262,7 +1263,7 @@ The pane under the editor.
 | --- | --- | --- | --- | --- |
 | RES-01 | Show the rows a statement returned in a grid | Result pane, segment "Data" | all | open, built |
 | RES-02 | Show the message the statement produced, such as an error | Result pane, segment "Message" | all | open, built |
-| RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open, partly: Line, bar and pie charts with their options, the comment in the query and the export are built; "Add to Metrics Board" waits for the board |
+| RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open, built |
 | RES-04 | Show the number of rows and how long the statement took, network time included | Result pane, status text | all | open, built |
 | RES-05 | One result tab per statement when several statements run | Editor settings button > "Result view mode > Split results into Tabs" | all | open, built |
 | RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open, built |

@@ -310,7 +310,7 @@ struct QueryTabView: View {
                     Divider()
                 }
                 if let chart = model.shownChart {
-                    ResultChartView(model: chart, style: style)
+                    ResultChartView(model: chart, style: style, addToBoard: model.onAddToBoard == nil ? nil : { model.addChartToBoard($0) })
                 } else if let grid = model.shownGrid {
                     TableContentView(model: grid, style: style)
                         .id(ObjectIdentifier(grid))

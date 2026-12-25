@@ -106,6 +106,15 @@ public final class QueryTabModel {
     @ObservationIgnored public var onCommitted: (([String], [String]) -> Void)?
     @ObservationIgnored private var opening: [Task<Void, Never>] = []
 
+    /// Puts a chart and the query it draws on a Metrics Board: the given one, or a new one.
+    @ObservationIgnored public var onAddToBoard: ((ChartSpec, String, UUID?) -> Void)?
+
+    /// Puts the chart in front on a board.
+    public func addChartToBoard(_ board: UUID?) {
+        guard let entry = shown, let chart = shownChart else { return }
+        onAddToBoard?(chart.spec, entry.sql, board)
+    }
+
     /// Waits until it is known which results can be changed.
     func settle() async { for task in opening { await task.value } }
 
