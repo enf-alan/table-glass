@@ -127,6 +127,21 @@ struct QueryTabView: View {
                 .help(model.status)
                 .uiID("query.status", text: model.status)
             Spacer()
+            if model.isMongo {
+                Menu {
+                    Picker("Syntax", selection: $model.usesCommands) {
+                        Text("Mongo Shell (Javascript)").tag(false)
+                        Text("Mongo Command").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text(model.usesCommands ? "Mongo Command" : "Mongo Shell")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("What the text is written in")
+                .uiID("query.syntax", text: model.usesCommands ? "command" : "shell")
+            }
             Menu {
                 Picker("Row limit", selection: $model.rowLimit) {
                     ForEach(QueryTabModel.rowLimits, id: \.self) { Text(QueryTabModel.label(for: $0)).tag($0) }

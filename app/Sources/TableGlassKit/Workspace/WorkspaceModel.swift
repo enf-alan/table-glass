@@ -353,7 +353,7 @@ public final class WorkspaceModel {
                 })
                 grid.viewDefinition = definition
             }
-            if item.kind == .table, backendEditsStructure {
+            if item.kind == .table, importsIntoTables {
                 grid.onImport = { [weak self] kind in self?.startImport(kind, into: item) }
             }
             grid.onFollow = { [weak self] reference, value in
@@ -414,13 +414,13 @@ public final class WorkspaceModel {
     public var fileImport: FileImportModel?
 
     /// Rows can be imported into the tables of a SQL database.
-    public var canImportRows: Bool { link == .connected && backendEditsStructure && !tableNames.isEmpty }
+    public var canImportRows: Bool { link == .connected && importsIntoTables && !tableNames.isEmpty }
 
     /// The SQL dump import window, while it is open.
     public var dumpImport: SQLDumpImportModel?
 
     /// A SQL file can be run on a database that speaks SQL.
-    public var canImportSQL: Bool { link == .connected && backendEditsStructure && backend?.runner != nil }
+    public var canImportSQL: Bool { link == .connected && importsIntoTables && backend?.runner != nil }
 
     /// "Import > From ...": asks for the file, then opens the wizard for it.
     public func startImport(_ kind: ImportKind, into item: SidebarItem? = nil) {
@@ -564,7 +564,11 @@ public final class WorkspaceModel {
     /// The connection as this workspace uses it now.
     public var activeConnection: SavedConnection {
         var active = connection
-        if let openedDatabase { active.database = openedDatabase }
+        if let openedDatabase {
+            active.database = openedDatabase
+            // A MongoDB connection is its address, which names a database too.
+            if active.driver == .mongodb, !active.url.isEmpty { active.url = ConnectionURL.openingDatabase(openedDatabase, in: active.url) }
+        }
         return active
     }
 
@@ -593,6 +597,8 @@ public final class WorkspaceModel {
 
     /// Whether this kind of database has table structures to show.
     public var backendEditsStructure: Bool { backend is StructureEditing }
+    /// The import windows write SQL.
+    var importsIntoTables: Bool { backendEditsStructure && queryLanguage == .sql }
 
     /// What this connection's query tabs are written in.
     public var queryLanguage: QueryLanguage { backend?.runner?.language ?? .sql }
@@ -608,7 +614,9 @@ public final class WorkspaceModel {
     public private(set) var newTables: [UUID: StructureModel] = [:]
 
     /// Whether a table can be made here: a SQL database that is connected.
-    public var canCreateTable: Bool { link == .connected && backendEditsStructure }
+    public var canCreateTable: Bool { link == .connected && (backend as? StructureEditing)?.canCreateTables == true }
+    /// "Table", or "Collection" on MongoDB.
+    public var tableWord: String { queryLanguage == .mongo ? "Collection" : "Table" }
 
     /// Opens a tab with an empty structure; Commit there creates the table.
     public func newTable() {
@@ -617,6 +625,7 @@ public final class WorkspaceModel {
         let schema = currentSchema
         let structure = StructureModel(newTableIn: schema, backend: editor)
         let tab = newTab(.newTable)
+        if tableWord != "Table", let index = tabs.firstIndex(where: { $0.id == tab }) { tabs[index].customName = "New \(tableWord)" }
         newTables[tab] = structure
         structure.tableNames = { [weak self] in self?.tableNames ?? [] }
         structure.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
@@ -629,8 +638,9 @@ public final class WorkspaceModel {
             // The tab becomes the tab of the table that now exists, with its structure in front.
             self.log("-- Created the table \(name)")
             self.newTables[tab] = nil
-            let item = SidebarItem(name: name, kind: .table, group: "Tables", schema: schema)
+            let item = SidebarItem(name: name, kind: .table, group: self.tableWord + "s", schema: schema)
             self.tabs[index].kind = .item(name: name)
+            if self.tabs[index].customName == "New \(self.tableWord)" { self.tabs[index].customName = nil }
             self.tabs[index].hasPendingChanges = false
             self.attachGrid(to: tab, item)
             self.grids[tab]?.showsStructure = true
@@ -648,6 +658,7 @@ public final class WorkspaceModel {
         guard let grid = currentGrid else { return }
         if !shows { grid.documentView?.show(.data) }
         guard grid.structure != nil else { return }
+        grid.documentView?.show(.data)
         grid.showsDefinition = false
         grid.showsStructure = shows
     }
@@ -700,6 +711,16 @@ public final class WorkspaceModel {
             }
             if let kept = keptRowLimit { made.rowLimit = kept > 0 ? kept : nil }
             made.onRowLimit = { [weak self] in self?.keptRowLimit = $0 ?? 0 }
+            let syntaxKey = "query.mongoCommands.\(connection.id.uuidString)"
+            made.usesCommands = pinDefaults.bool(forKey: syntaxKey)
+            made.onSyntax = { [weak self] in self?.pinDefaults.set($0, forKey: syntaxKey) }
+            made.onUseDatabase = { [weak self] name in
+                guard let self else { return }
+                await self.loadDatabases()
+                await self.switchDatabase(to: name)
+                // What stands in the way is said where the databases are.
+                if self.databaseProblem != nil { self.showsDatabases = true }
+            }
             made.timeLimit = { [weak self] in self?.settings?.queryTimeout ?? 0 }
             made.onFailure = { [weak self] in Task { await self?.checkLink() } }
             made.onAutoSave = { [weak self, weak made] in

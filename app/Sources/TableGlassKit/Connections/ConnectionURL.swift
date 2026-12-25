@@ -242,7 +242,23 @@ public enum ConnectionURL {
         return String(url[..<at]) + ":" + encode(password, allowed: .userInfo) + String(url[at...])
     }
 
-        // MARK: Safe mode numbers
+    /// The same MongoDB address with another database open. The user is still looked up where the address said:
+    /// in its `authSource`, or else in the database it named, or else in `admin`.
+    static func openingDatabase(_ name: String, in url: String) -> String {
+        let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let schemeEnd = url.range(of: "://") else { return url }
+        let afterScheme = url[schemeEnd.upperBound...]
+        let authorityEnd = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" }) ?? afterScheme.endIndex
+        let (path, query) = splitFirst(String(afterScheme[authorityEnd...]), at: "?")
+        let old = String(path.drop { $0 == "/" })
+        var options = query.isEmpty ? [] : query.components(separatedBy: "&")
+        if afterScheme[..<authorityEnd].contains("@"), !options.contains(where: { $0.lowercased().hasPrefix("authsource=") }) {
+            options.append("authSource=" + (old.isEmpty ? "admin" : old))
+        }
+        return String(url[..<authorityEnd]) + "/" + encode(name, allowed: .userInfo) + (options.isEmpty ? "" : "?" + options.joined(separator: "&"))
+    }
+
+    // MARK: Safe mode numbers
 
     static func safeModeLevels(_ mode: SafeMode) -> (level: Int, advanced: Int) {
         switch mode {

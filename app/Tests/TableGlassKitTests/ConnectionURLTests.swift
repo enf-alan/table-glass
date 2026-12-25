@@ -202,4 +202,18 @@ struct ConnectionURLTests {
         #expect(ConnectionURL.withoutPassword("mongodb://u@h/db?x=a:b@c") == "mongodb://u@h/db?x=a:b@c")
         #expect(ConnectionURL.withoutPassword("not a url") == "not a url")
     }
+
+    @Test("Another MongoDB database is opened with the same sign-in")
+    func openingDatabase() {
+        for (url, expected) in [
+            ("mongodb://ada@h:1/shop", "mongodb://ada@h:1/other?authSource=shop"),
+            ("mongodb://ada@h:1", "mongodb://ada@h:1/other?authSource=admin"),
+            ("mongodb://ada@h:1/?tls=true", "mongodb://ada@h:1/other?tls=true&authSource=admin"),
+            ("mongodb://ada@h:1/shop?authSource=admin&tls=true", "mongodb://ada@h:1/other?authSource=admin&tls=true"),
+            ("mongodb://h:1/shop", "mongodb://h:1/other"),
+        ] {
+            #expect(ConnectionURL.openingDatabase("other", in: url) == expected)
+        }
+        #expect(ConnectionURL.openingDatabase("a b", in: "mongodb://h/x") == "mongodb://h/a%20b")
+    }
 }

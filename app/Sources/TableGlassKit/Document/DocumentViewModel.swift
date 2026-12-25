@@ -385,7 +385,7 @@ public final class DocumentViewModel {
     /// The kinds a value can become here: dates and ids are only for MongoDB.
     public var kinds: [Kind] { grid.documentSource?.fieldsAreOpen == true ? Kind.allCases : Kind.allCases.filter { $0 != .date && $0 != .objectId } }
 
-    public static func kindName(_ value: JSONValue) -> String {
+    public nonisolated static func kindName(_ value: JSONValue) -> String {
         switch value {
         case .null: return "Null"
         case .array: return "Array"

@@ -68,13 +68,16 @@ public enum SafeGate {
     /// MongoDB commands that only read.
     static let mongoReads: Set<String> = [
         "find", "count", "distinct", "listindexes", "listcollections", "listdatabases", "ping", "hello", "ismaster", "buildinfo",
-        "dbstats", "collstats", "serverstatus", "connectionstatus", "explain", "hostinfo", "datasize",
+        "dbstats", "collstats", "serverstatus", "connectionstatus", "explain", "usersinfo", "hostinfo", "datasize",
     ]
 
-    /// The command a MongoDB statement sends, when it sends one; `nil` for a read, or text that is not a statement.
-    private static func mongoCommand(_ statement: String) -> JSONValue? {
-        guard case .command(let json, _)? = try? MongoText.request(statement, database: "db", rowLimit: nil) else { return nil }
-        return try? JSONValue(parsing: json)
+    /// The commands a MongoDB statement sends; none for a read, or text that is not a statement.
+    private static func mongoCommands(_ statement: String) -> [JSONValue] {
+        switch try? MongoText.request(statement, database: "db", rowLimit: nil) {
+        case .command(let json, _): [json].compactMap { try? JSONValue(parsing: $0) }
+        case .commands(let all): all.compactMap { try? JSONValue(parsing: $0) }
+        default: []
+        }
     }
 
     /// Whether a statement only reads, in the language of its connection.
@@ -87,6 +90,8 @@ public enum SafeGate {
             return redisReads.contains(word)
         case .mongo:
             guard let request = try? MongoText.request(statement, database: "db", rowLimit: nil) else { return false }
+            // bulkWrite only writes.
+            if case .commands = request { return false }
             guard case .command(let json, _) = request else { return true }
             guard let command = try? JSONValue(parsing: json), let name = command.fields?.first?.name.lowercased() else { return false }
             if name == "aggregate" {
@@ -108,9 +113,9 @@ public enum SafeGate {
             let word = statement.split(whereSeparator: \.isWhitespace).first.map { $0.uppercased() } ?? ""
             return word == "FLUSHDB" || word == "FLUSHALL"
         case .mongo:
-            guard let command = mongoCommand(statement) else { return false }
-            let updates = command["updates"]?.items ?? []
-            let deletes = command["deletes"]?.items ?? []
+            let commands = mongoCommands(statement)
+            let updates = commands.flatMap { $0["updates"]?.items ?? [] }
+            let deletes = commands.flatMap { $0["deletes"]?.items ?? [] }
             return updates.contains { $0["q"]?.fields?.isEmpty == true && $0["multi"] == .bool(true) }
                 || deletes.contains { $0["q"]?.fields?.isEmpty == true && $0["limit"]?.intValue == 0 }
         }

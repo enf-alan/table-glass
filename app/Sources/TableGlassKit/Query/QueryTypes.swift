@@ -24,7 +24,11 @@ public struct QueryOutcome: Equatable, Sendable {
     public var failure: String?
     public var cancelled: Bool
 
-    public init(results: [QueryResult] = [], failure: String? = nil, cancelled: Bool = false) {
+    /// `use name` of the MongoDB shell: the workspace goes on with this database.
+    public var opensDatabase: String?
+
+    public init(results: [QueryResult] = [], failure: String? = nil, cancelled: Bool = false, opensDatabase: String? = nil) {
+        self.opensDatabase = opensDatabase
         self.results = results
         self.failure = failure
         self.cancelled = cancelled

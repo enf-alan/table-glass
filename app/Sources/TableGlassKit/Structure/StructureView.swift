@@ -85,12 +85,12 @@ struct StructureView: View {
         HStack(spacing: 10) {
             Text("Name")
                 .foregroundStyle(style.secondary)
-            TextField("Table name", text: $model.tableName)
+            TextField("\(model.tableWord.capitalized) name", text: $model.tableName)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)
                 .disabled(!model.isEditable)
                 .uiID("structure.tableName")
-            if model.section == .columns {
+            if model.section == .columns, !model.columnsAreFields {
                 // The columns of the primary key, as the reference app shows them next to the name.
                 let key = model.primaryKeyText
                 Text("Primary")
@@ -103,7 +103,7 @@ struct StructureView: View {
                     .uiID("structure.primary")
             }
             Spacer()
-            TextField(model.section == .columns ? "Search for column..." : "Search for index...", text: $model.search)
+            TextField(model.section == .columns ? "Search for \(model.columnWord)..." : "Search for index...", text: $model.search)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
                 .focused($searching)
@@ -181,11 +181,12 @@ struct StructureView: View {
     @ViewBuilder private var emptyNote: some View {
         let searching = !model.search.trimmingCharacters(in: .whitespaces).isEmpty
         let existing: String? = switch model.section {
-        case .columns where model.visibleColumns.isEmpty: searching ? "No column has \"\(model.search)\" in its name" : "This table has no columns"
-        case .indexes where model.visibleIndexes.isEmpty: searching ? "No index has \"\(model.search)\" in its name" : "This table has no indexes"
+        case .columns where model.visibleColumns.isEmpty: searching ? "No \(model.columnWord) has \"\(model.search)\" in its name" : model.columnsAreFields ? "The collection has no documents, so it has no fields" : "This table has no columns"
+        case .indexes where model.visibleIndexes.isEmpty: searching ? "No index has \"\(model.search)\" in its name" : "This \(model.tableWord) has no indexes"
         default: nil
         }
         let fresh: String? = switch model.section {
+        case .columns where model.columnsAreFields: "Type the collection's name above, then commit with ⌘S. Its fields come with its documents"
         case .columns where model.columns.isEmpty: "Type the table's name above, add its columns with + Column (⌘I), then commit with ⌘S"
         case .indexes where model.indexes.isEmpty: "No indexes yet. Add one with + Index (⌘I)"
         default: nil
@@ -205,12 +206,17 @@ struct StructureView: View {
             switch model.section {
             case .columns:
                 title("#", Width.number)
-                title("column_name", Width.name)
+                title("\(model.columnWord)_name", Width.name)
                 title("data_type", Width.type)
                 title("is_nullable", Width.nullable)
-                title("column_default", Width.value)
-                if model.isNew { title("key", Width.key) } else if model.hasAutoIncrement { title("extra", Width.key) }
-                title("foreign_key", Width.foreign)
+                title(model.columnsAreFields ? "value_to_set" : "column_default", Width.value)
+                if model.columnsAreFields {
+                    title("documents_with_it", nil)
+                        .help("How many of the first \(MongoStructure.sampleSize.formatted()) documents have the field")
+                } else {
+                    if model.isNew { title("key", Width.key) } else if model.hasAutoIncrement { title("extra", Width.key) }
+                    title("foreign_key", Width.foreign)
+                }
                 if model.hasColumnComments { title("comment", nil) } else { Spacer(minLength: 0) }
             case .indexes:
                 title("#", Width.number)
@@ -252,10 +258,10 @@ struct StructureView: View {
                 ProgressView().controlSize(.small)
             }
             Button { model.add() } label: {
-                Label(model.section == .columns ? "Column" : "Index", systemImage: "plus")
+                Label(model.section == .columns ? model.columnWord.capitalized : "Index", systemImage: "plus")
             }
-            .disabled(!model.isEditable)
-            .help(model.readOnlyReason ?? (model.section == .columns ? "Add a column (⌘I)" : "Add an index (⌘I)"))
+            .disabled(!model.canAdd)
+            .help(model.readOnlyReason ?? (model.section == .columns ? "Add a \(model.columnWord) (⌘I)" : "Add an index (⌘I)"))
             .uiID("structure.add")
             if model.section == .columns, let triggers = model.triggers, !model.isFirstLoad, model.error == nil {
                 let title = triggers.triggers.isEmpty ? "Triggers" : "Triggers (\(triggers.triggers.count))"
@@ -271,7 +277,7 @@ struct StructureView: View {
                         TableScriptPopover(model: script, style: style)
                     }
             }
-            if model.section == .indexes, model.readOnlyReason == nil, !model.isFirstLoad, model.error == nil {
+            if model.section == .indexes, !model.columnsAreFields, model.readOnlyReason == nil, !model.isFirstLoad, model.error == nil {
                 Button("Checks") { model.showsChecks = true }
                     .help("See, add, change and delete the check constraints of the table")
                     .uiID("structure.checks", text: model.checks.isEmpty ? "Checks" : "Checks (\(model.checks.count))")
@@ -293,7 +299,7 @@ struct StructureView: View {
                     .uiID("structure.readOnly", text: reason)
             }
             let count = model.section == .columns
-                ? "\(model.columns.count) \(model.columns.count == 1 ? "column" : "columns")"
+                ? "\(model.columns.count) \(model.columnWord)\(model.columns.count == 1 ? "" : "s")"
                 : "\(model.indexes.count) \(model.indexes.count == 1 ? "index" : "indexes")"
             Text(count)
                 .font(.callout)
@@ -413,10 +419,13 @@ struct StructureView: View {
 
         var body: some View {
             let locked = !model.isEditable || row.isDeleted
+            // The type of a field is what its documents hold: it is chosen only for the value of a new field.
+            let fixed = model.columnsAreFields && row.original != nil
             HStack(spacing: 0) {
                 RowNumber(model: model, id: row.id, index: index, style: style)
                     .uiID("structure.row.\(index)", text: row.state.rawValue)
                 field("Name", $row.name, Width.name, "structure.name.\(index)")
+                    .disabled(fixed && row.isPrimaryKey)
                 HStack(spacing: 2) {
                     TextField("Type", text: $row.dataType)
                         .textFieldStyle(.plain)
@@ -431,10 +440,12 @@ struct StructureView: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
+                    .opacity(fixed ? 0 : 1)
                     .help("Choose a data type")
                     .accessibilityLabel("Data types")
                     .uiID("structure.typeMenu.\(index)")
                 }
+                .disabled(fixed)
                 .padding(.horizontal, 8)
                 .frame(width: Width.type, alignment: .leading)
                 Menu {
@@ -448,14 +459,26 @@ struct StructureView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 // The primary key is never NULL.
-                .disabled(row.isPrimaryKey)
-                .help("Whether the column may be empty (NULL)")
+                .disabled(row.isPrimaryKey || model.columnsAreFields)
+                .help(model.columnsAreFields ? "YES when some documents do not have the field, or have it as null" : "Whether the column may be empty (NULL)")
                 .accessibilityLabel("Nullable")
                 .uiID("structure.null.\(index)", text: row.isNullable ? "YES" : "NO")
                 .padding(.horizontal, 8)
                 .frame(width: Width.nullable, alignment: .leading)
-                defaultCell
-                if model.isNew {
+                if fixed {
+                    Color.clear.frame(width: Width.value)
+                } else {
+                    defaultCell
+                }
+                if model.columnsAreFields {
+                    Text(row.original?.extra ?? "new")
+                        .font(.callout)
+                        .foregroundStyle(style.secondary)
+                        .monospacedDigit()
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .uiID("structure.seen.\(index)", text: row.original?.extra ?? "new")
+                } else if model.isNew {
                     // While the table is being made, the key is chosen here.
                     Menu {
                         Toggle("Primary key", isOn: $row.isPrimaryKey)
@@ -486,8 +509,10 @@ struct StructureView: View {
                         .frame(width: Width.key, alignment: .leading)
                         .uiID("structure.key.\(index)", text: extraText)
                 }
-                foreignKeyCell
-                if model.hasColumnComments {
+                if !model.columnsAreFields { foreignKeyCell }
+                if model.columnsAreFields {
+                    EmptyView()
+                } else if model.hasColumnComments {
                     field("", $row.comment, nil, "structure.comment.\(index)")
                 } else {
                     Spacer(minLength: 0)
@@ -499,8 +524,8 @@ struct StructureView: View {
             .background(StructureView.tint(row.state, style))
             .contentShape(Rectangle())
             .contextMenu {
-                Button("New Column") { model.add() }
-                    .disabled(!model.isEditable)
+                Button("New \(model.columnWord.capitalized)") { model.add() }
+                    .disabled(!model.canAdd)
                 Button("Duplicate") { model.duplicate(rowsFor: row.id) }
                     .disabled(!model.isEditable)
                 Divider()
@@ -518,7 +543,7 @@ struct StructureView: View {
         /// The default: typed, picked from the menu, or made in the window behind "Advanced...".
         private var defaultCell: some View {
             HStack(spacing: 2) {
-                TextField("No default", text: $row.defaultText)
+                TextField(model.columnsAreFields ? "NULL" : "No default", text: $row.defaultText)
                     .textFieldStyle(.plain)
                     .uiID("structure.default.\(index)")
                 Menu {
@@ -527,8 +552,10 @@ struct StructureView: View {
                     ForEach(model.defaultChoices, id: \.self) { choice in
                         Button(choice) { row.defaultText = choice }
                     }
-                    Divider()
-                    Button("Advanced...") { model.openDefault(of: row) }
+                    if !model.columnsAreFields {
+                        Divider()
+                        Button("Advanced...") { model.openDefault(of: row) }
+                    }
                 } label: {
                     Image(systemName: "chevron.up.chevron.down")
                 }
@@ -647,7 +674,7 @@ struct StructureView: View {
                 .uiID("index.unique.\(index)", text: row.isUnique ? "YES" : "NO")
                 .padding(.horizontal, 8)
                 .frame(width: Width.nullable, alignment: .leading)
-                TextField("Columns, with commas between them", text: $row.columnsText)
+                TextField(model.columnsAreFields ? "Fields, such as email, created DESC, body text" : "Columns, with commas between them", text: $row.columnsText)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)

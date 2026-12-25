@@ -23,6 +23,15 @@ public protocol DatabaseSwitching: Sendable {
     var managesDatabases: Bool { get }
     func createDatabase(named name: String) async throws
     func dropDatabase(named name: String) async throws
+    /// How making and dropping read, for the question before it.
+    func databaseStatement(creating: Bool, _ name: String) -> String
+    /// What to know about a new database.
+    var newDatabaseNote: String { get }
+}
+
+extension DatabaseSwitching {
+    public func databaseStatement(creating: Bool, _ name: String) -> String { "\(creating ? "CREATE" : "DROP") DATABASE \(name)" }
+    public var newDatabaseNote: String { "It is made with the server's own encoding and collation." }
 }
 
 extension WorkspaceModel {
@@ -108,7 +117,7 @@ extension WorkspaceModel {
         isChangingDatabases = true
         defer { isChangingDatabases = false }
         showsDatabases = false
-        let goOn = await confirmSending(["CREATE DATABASE \(name)"])
+        let goOn = await confirmSending([switcher.databaseStatement(creating: true, name)])
         showsDatabases = true
         guard goOn else { return }
         do {
@@ -141,7 +150,7 @@ extension WorkspaceModel {
         isChangingDatabases = true
         defer { isChangingDatabases = false }
         showsDatabases = false
-        let goOn = await confirmSending(["DROP DATABASE \(name)"])
+        let goOn = await confirmSending([switcher.databaseStatement(creating: false, name)])
         showsDatabases = true
         guard goOn else { return }
         do {
@@ -292,7 +301,7 @@ struct DatabaseSwitcherView: View {
                 .onSubmit { Task { await model.createDatabase() } }
                 .uiID("databases.newName")
         }
-        Text("It is made with the server's own encoding and collation.")
+        Text(model.switcher?.newDatabaseNote ?? "")
             .font(.callout)
             .foregroundStyle(.secondary)
         problem
@@ -316,7 +325,7 @@ struct DatabaseSwitcherView: View {
     @ViewBuilder private func dropForm(_ name: String) -> some View {
         Text("Drop the database \"\(name)\"?")
             .font(.headline)
-        Text("All its tables and rows are deleted for good. This cannot be undone. Type the name of the database to confirm.")
+        Text("Everything in it is deleted for good. This cannot be undone. Type the name of the database to confirm.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

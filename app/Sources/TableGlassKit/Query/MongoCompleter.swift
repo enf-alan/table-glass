@@ -4,14 +4,14 @@ import Foundation
 /// Redis commands have no collections, so nothing is suggested there.
 enum MongoCompleter {
     static let databaseMethods = [
-        "adminCommand(", "createCollection(", "dropDatabase(", "getCollection(", "getCollectionNames(", "runCommand(", "stats(", "version(",
+        "adminCommand(", "createCollection(", "createUser(", "dropDatabase(", "dropUser(", "getCollection(", "getCollectionNames(", "getName(", "getUsers(", "runCommand(", "stats(", "version(",
     ]
     static let collectionMethods = [
-        "aggregate(", "countDocuments(", "createIndex(", "deleteMany(", "deleteOne(", "distinct(", "drop(", "dropIndex(",
-        "estimatedDocumentCount(", "find(", "findOne(", "getIndexes(", "insertMany(", "insertOne(", "renameCollection(", "replaceOne(",
+        "aggregate(", "bulkWrite(", "countDocuments(", "createIndex(", "createIndexes(", "deleteMany(", "deleteOne(", "distinct(", "drop(", "dropIndex(", "dropIndexes(",
+        "estimatedDocumentCount(", "explain(", "find(", "findOne(", "getIndexes(", "insertMany(", "insertOne(", "renameCollection(", "replaceOne(",
         "stats(", "updateMany(", "updateOne(",
     ]
-    static let cursorMethods = ["count(", "limit(", "pretty(", "skip(", "sort(", "toArray("]
+    static let cursorMethods = ["count(", "explain(", "hint(", "limit(", "pretty(", "skip(", "sort(", "toArray("]
     static let starts = ["db", "show collections", "show databases"]
 
     static func suggestions(text: String, caret: Int, catalog: CompletionCatalog, forced: Bool) -> SQLCompleter.Suggestions? {
