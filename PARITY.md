@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1158 built, 16 partly, 7 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1159 built, 16 partly, 7 not built, 5 unsure, 10 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -145,6 +145,7 @@ Compared so far:
 - 2026-12-25: Links built: TableGlass opens postgresql://, mysql:// and the other database links from apps and the shell, goes to the table and filter a link names, and opens SQLite files from Finder. A warning shows when the database host is the SSH server itself. Not compared side by side with TablePlus.
 - 2026-12-25: Connections completed: encrypted SQLite files (SQLCipher) with a question for the passphrase, MongoDB addresses with several hosts and mongodb+srv, client certificates and sign-in through an identity provider for MongoDB, the TLS server name and the dialect for old servers for MySQL. MongoDB before 4.2 is not supported and says so. Not compared side by side with TablePlus.
 - 2026-12-25: New app icon: a stained glass window that is a table, with a golden header row and three columns.
+- 2026-12-25: Check for Updates built: the menu command, a daily check that can be switched off, and installing a release from GitHub. No release has been published yet. Not compared side by side with TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -190,7 +191,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | --- | --- | --- | --- | --- |
 | MENU-01 | Show the About information | Menu "TablePlus > About TablePlus" | all | open, built |
 | MENU-02 | Enter a licence key | Menu "TablePlus > Register license..." | all | left out (licence screens) |
-| MENU-03 | Check for a new version | Menu "TablePlus > Check for Updates..." | all | left out (update windows) |
+| MENU-03 | Check for a new version | Menu "TablePlus > Check for Updates..." | all | open, built |
 | MENU-04 | Open the settings window | Menu "TablePlus > Preferences…" ⌘, (title at run time ?) | all | open, built |
 | MENU-05 | Standard macOS Services submenu | Menu "TablePlus > Services" | all | open, built |
 | MENU-06 | Hide the app | Menu "TablePlus > Hide TablePlus" ⌘H | all | open, built |

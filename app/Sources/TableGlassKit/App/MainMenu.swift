@@ -77,6 +77,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let menu = NSMenu(title: appName)
         add(menu, "About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        add(menu, "Check for Updates...", #selector(AppCommands.checkForUpdates(_:)))
         menu.addItem(.separator())
         add(menu, "Preferences…", #selector(AppCommands.showPreferences(_:)), ",")
         menu.addItem(.separator())

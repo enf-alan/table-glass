@@ -109,6 +109,7 @@ import AppKit
 
     // Application and Help
     func showPreferences(_ sender: Any?)
+    func checkForUpdates(_ sender: Any?)
     func openChangelogs(_ sender: Any?)
     func reportBug(_ sender: Any?)
     func toggleSetupLog(_ sender: Any?)

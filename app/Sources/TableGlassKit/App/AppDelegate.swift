@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             debugDriver = driver
         }
         #endif
+        startUpdates()
         // A link or file that started the app.
         let early = earlyURLs ?? []
         earlyURLs = nil
@@ -200,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         for model in openModels { model.keepAllTexts() }
         mcp?.close()
+        if updates.appQuits() { UpdateModel.openAgain(updates.environment.app) }
         // Before they were opened again there is nothing new to remember.
         if hasReopened { OpenWorkspaces.keep(workspaces.map { $0.workspaces.all.map { ($0.connection.id, $0.openedDatabase) } }) }
     }
@@ -872,6 +874,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func newSQLViewer(_ sender: Any?) {
         let dark = AppearanceStore.isDark
         SQLViewerWindows.choose(style: dark ? appearanceStore.darkStyle : appearanceStore.lightStyle)
+    }
+
+    // MARK: Updates
+
+    private lazy var updates: UpdateModel = {
+        var environment = UpdateEnvironment(
+            current: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init) ?? AppVersion("0")!,
+            app: Bundle.main.bundleURL, fetch: UpdateEnvironment.fetch, quit: { NSApp.terminate(nil) }
+        )
+        #if DEBUG
+        // `-updates.feed <url>`: another place to ask, for trying updates out.
+        if let feed = UserDefaults.standard.string(forKey: "updates.feed"), let url = URL(string: feed) {
+            let folder = url.deletingLastPathComponent()
+            environment.feed = UpdateFeed(latest: url, downloads: folder.absoluteString, page: folder, allowsHTTP: true)
+        }
+        #endif
+        let model = UpdateModel(environment)
+        model.show = { [weak self] takesKeyboard in self?.showUpdateWindow(takesKeyboard) }
+        return model
+    }()
+    private lazy var updateWindow = UpdateWindowController(updates)
+    private var updateTimer: Timer?
+
+    private func startUpdates() {
+        guard !startedForTasks else { return }
+        updates.reportProblem()
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "updates.feed") == nil { return }
+        #endif
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            await checkForUpdatesByItself()
+        }
+        // Looks every hour whether a day has gone by.
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.checkForUpdatesByItself() } }
+        }
+    }
+
+    private func checkForUpdatesByItself() async {
+        guard AppSettings.shared.checksForUpdates, !lock.isLocked, !startedForTasks else { return }
+        await updates.checkByItself()
+    }
+
+    private func showUpdateWindow(_ takesKeyboard: Bool) {
+        guard !lock.isLocked else { return }
+        if takesKeyboard { show(updateWindow.window) } else { updateWindow.window?.orderFront(nil) }
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        if lock.isLocked { return curtain.showPasscode() }
+        Task { await updates.checkNow() }
     }
 
     @objc func showPreferences(_ sender: Any?) {

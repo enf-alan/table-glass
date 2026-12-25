@@ -31,6 +31,10 @@ public final class AppSettings {
     public var startsForTasks: Bool {
         didSet { defaults.set(startsForTasks, forKey: "tasks.startsApp") }
     }
+    /// Asks GitHub once a day for a newer release.
+    public var checksForUpdates: Bool {
+        didSet { defaults.set(checksForUpdates, forKey: "updates.checksByItself") }
+    }
     public var reopensWorkspaces: Bool {
         didSet { defaults.set(reopensWorkspaces, forKey: "general.reopensWorkspaces") }
     }
@@ -114,6 +118,7 @@ public final class AppSettings {
         self.defaults = defaults
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
         startsForTasks = defaults.bool(forKey: "tasks.startsApp")
+        checksForUpdates = defaults.object(forKey: "updates.checksByItself") as? Bool ?? true
         reopensWorkspaces = defaults.bool(forKey: "general.reopensWorkspaces")
         defaultSafeMode = defaults.string(forKey: "security.defaultSafeMode").flatMap(SafeMode.init(rawValue:)) ?? .silent
         warnsWithoutWhere = defaults.object(forKey: "security.warnWithoutWhere") as? Bool ?? true

@@ -61,7 +61,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 
 /// One setting: where it lives and the words it is found by.
 public enum SettingItem: String, CaseIterable, Sendable {
-    case newTabOpens, reopensWorkspaces, startsForTasks, language
+    case newTabOpens, reopensWorkspaces, startsForTasks, checksForUpdates, language
     case connectionsFolder, queriesFolder, othersFolder, restoreFolders, sources
     case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
     case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, showsWKT, estimatesRowsOver
@@ -81,7 +81,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
 
     public var pane: SettingsPane {
         switch self {
-        case .newTabOpens, .reopensWorkspaces, .startsForTasks, .language: .general
+        case .newTabOpens, .reopensWorkspaces, .startsForTasks, .checksForUpdates, .language: .general
         case .connectionsFolder, .queriesFolder, .othersFolder, .restoreFolders, .sources: .connections
         case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
         case .estimatesRowsOver: .table
@@ -104,6 +104,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .newTabOpens: "Command + T to open"
         case .reopensWorkspaces: "Reopen closed workspaces at startup"
         case .startsForTasks: "Auto start TableGlass for scheduled tasks"
+        case .checksForUpdates: "Automatically check for updates"
         case .language: "Language"
         case .connectionsFolder: "Connections"
         case .queriesFolder: "Queries/History"
@@ -176,6 +177,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .newTabOpens: "new tab ⌘T"
         case .reopensWorkspaces: "restore session launch"
         case .startsForTasks: "backup sync schedule background launch agent"
+        case .checksForUpdates: "new version release software update"
         case .language: "english translation"
         case .connectionsFolder: "groups path location storage"
         case .queriesFolder: "saved queries folder path location storage"
@@ -423,6 +425,7 @@ struct SettingsView: View {
             .uiID("settings.newTabOpens", text: settings.newTabOpens.label)
         case .reopensWorkspaces: toggle($settings.reopensWorkspaces, id: "settings.reopensWorkspaces")
         case .startsForTasks: toggle($settings.startsForTasks, id: "settings.startsForTasks")
+        case .checksForUpdates: toggle($settings.checksForUpdates, id: "settings.checksForUpdates")
         case .language:
             HStack(spacing: 10) {
                 Text("English")
@@ -602,6 +605,7 @@ struct SettingsView: View {
     @ViewBuilder private var footer: some View {
         switch model.pane {
         case .general:
+            note("Once a day TableGlass asks GitHub whether there is a newer release; nothing about you or your connections is sent.")
             note("The time-out asks what to do with a query that is still running; it does not stop it by itself. The CSV settings are what an export starts with.")
         case .table:
             note("These apply to every table and query result.")
@@ -631,6 +635,7 @@ struct SettingsView: View {
         case .about:
             note("TableGlass is a database client for PostgreSQL, MySQL, MariaDB, SQLite, Redis, Valkey and MongoDB. "
                 + "It is inspired by TablePlus and is not affiliated with it. MIT licence.")
+            Button("Check for Updates...") { NSApp.sendAction(#selector(AppCommands.checkForUpdates(_:)), to: nil, from: nil) }.uiID("settings.checkNow")
             HStack(spacing: 16) {
                 Link("Website", destination: URL(string: "https://github.com/enf-alan/table-glass")!).uiID("settings.website")
                 Link("Report an issue", destination: URL(string: "https://github.com/enf-alan/table-glass/issues")!).uiID("settings.issues")
