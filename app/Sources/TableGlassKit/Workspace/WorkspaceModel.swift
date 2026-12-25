@@ -320,7 +320,8 @@ public final class WorkspaceModel {
         var table = item?.kind == .table ? item?.name : nil
         if table == nil, case .item(let name)? = selectedTab?.kind { table = name }
         let tables = sections.flatMap(\.items).filter { $0.kind == .table }
-        let wizard = FileImportModel(kind: kind, file: file, tables: tables, table: table, browser: browser)
+        let wizard = FileImportModel(kind: kind, file: file, tables: tables, table: table, browser: browser, runner: backend?.runner, driver: connection.driver)
+        wizard.onTableCreated = { [weak self] in await self?.reloadItems() }
         wizard.onImported = { [weak self] name in
             // The open tabs of that table show the new rows.
             for grid in (self?.grids.values).map(Array.init) ?? [] where grid.table == name && !grid.hasChanges {
@@ -871,6 +872,7 @@ public final class WorkspaceModel {
             guard mine == attempt else { return }
             sections = loaded
             loadPins()
+            loadGroups()
             loadColumnNames()
             if let selected = selectedItemID, !loaded.contains(where: { $0.items.contains { $0.id == selected } }) {
                 selectedItemID = nil
@@ -925,7 +927,15 @@ public final class WorkspaceModel {
     public private(set) var pinnedItemIDs: Set<String> = []
 
     private static let pinsKey = "sidebar.pinnedItems"
-    private var pinsPlace: String { connection.id.uuidString + "/" + activeConnection.database }
+    private var pinsPlace: String { localListsPlace }
+    /// The key of the open connection and database, for what is kept about its item list on this Mac.
+    var localListsPlace: String { connection.id.uuidString + "/" + activeConnection.database }
+
+    // MARK: Item groups (see ItemGroups.swift)
+
+    public internal(set) var itemGroups: [ItemGroup] = []
+    public internal(set) var foldedGroups: Set<UUID> = []
+    public var groupEditor: ItemGroupEditor?
 
     public func isPinned(_ item: SidebarItem) -> Bool { pinnedItemIDs.contains(item.id) }
 

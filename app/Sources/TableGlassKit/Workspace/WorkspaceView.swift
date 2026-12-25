@@ -278,6 +278,23 @@ struct WorkspaceSidebar: View {
                     .help("New Table")
                     .accessibilityLabel("New Table")
                     .uiID("sidebar.newTable")
+                    Menu {
+                        Button("New Table") { model.newTable() }
+                        ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
+                            Button("New \(WorkspaceModel.newItemTitle(group))") { model.newItem(group: group) }
+                        }
+                        Divider()
+                        Button("New Group...") { model.newGroup() }.disabled(!model.canGroupItems)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("New view, function or group")
+                    .accessibilityLabel("More kinds of new item")
+                    .uiID("sidebar.newMenu")
                 }
             }
             .padding(.horizontal, 8)
@@ -304,12 +321,88 @@ struct WorkspaceSidebar: View {
         .onChange(of: model.sidebarSearchFocus) { searchFocused = true }
     }
 
+    /// One item of the list. `inGroup` names the group whose copy of the item this is.
+    @ViewBuilder private func itemRow(_ item: SidebarItem, inGroup: String?) -> some View {
+            let waiting = model.pendingAction(for: item)
+            let pinned = model.isPinned(item)
+            HStack(spacing: 4) {
+                Label(item.name, systemImage: symbol(item))
+                    // Red and struck through: deleted by Commit. Orange: emptied by Commit.
+                    .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
+                    .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(style.secondary)
+                        .help("Pinned to the top. Right-click to unpin.")
+                        .accessibilityLabel("Pinned")
+                        .uiID(inGroup == nil ? "pin.\(item.name)" : "group.pin.\(item.name)")
+                }
+            }
+                .contentShape(Rectangle())
+                .contextMenu { ItemMenu(model: model, item: item) }
+                // A click on the item that is already selected shows its tab again.
+                .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
+                .uiID(inGroup.map { "group.\($0).item.\(item.name)" } ?? "item.\(item.name)", text: waiting.map { if case .delete = $0 { "delete" } else { "truncate" } } ?? "")
+                .tag(inGroup.map { "group:\($0)/" + item.id } ?? item.id)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                // The same soft selection as the connection list; the system's solid bar is off.
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
+                        .background(SystemSelectionHider())
+                )
+    }
+
+    /// The heading of a group: a folder that folds, with the group's own menu.
+    private func groupHeader(_ group: ItemGroup, count: Int) -> some View {
+        let folded = model.foldedGroups.contains(group.id)
+        return HStack(spacing: 6) {
+            Image(systemName: folded ? "chevron.right" : "chevron.down")
+                .font(.caption2.weight(.bold))
+                .frame(width: 10)
+            Label(group.name, systemImage: "folder")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(count)")
+                .font(.caption)
+                .foregroundStyle(style.secondary)
+        }
+        .foregroundStyle(style.foreground.color)
+        .contentShape(Rectangle())
+        .onTapGesture { model.toggleFold(group) }
+        .contextMenu {
+            Button("Edit group...") { model.editGroup(group) }
+            Button("Delete group") { model.deleteGroup(group) }
+        }
+        .help("A group kept on this Mac. Right-click to edit or delete it.")
+        .uiID("group.\(group.name)", text: "\(count)")
+        .selectionDisabled()
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+        .listRowBackground(Color.clear)
+    }
+
     @ViewBuilder private var itemList: some View {
         let sections = model.visibleSections
         if sections.isEmpty {
             Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
         } else {
             List(selection: $model.selectedItemID) {
+                ForEach(model.visibleGroups, id: \.group.id) { entry in
+                    groupHeader(entry.group, count: entry.items.count)
+                    if !model.foldedGroups.contains(entry.group.id) {
+                        ForEach(entry.items, id: \.id) { item in
+                            itemRow(item, inGroup: entry.group.name)
+                                .id("group:\(entry.group.id)/\(item.id)")
+                                .padding(.leading, 16)
+                        }
+                    }
+                }
                 ForEach(sections) { section in
                     // A plain row, not a section header: a pinned header draws a line under itself.
                     // A list with no heading (MongoDB collections) has no such row.
@@ -325,39 +418,7 @@ struct WorkspaceSidebar: View {
                     }
                     Group {
                         ForEach(section.items) { item in
-                            let waiting = model.pendingAction(for: item)
-                            let pinned = model.isPinned(item)
-                            HStack(spacing: 4) {
-                                Label(item.name, systemImage: symbol(item))
-                                    // Red and struck through: deleted by Commit. Orange: emptied by Commit.
-                                    .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
-                                    .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if pinned {
-                                    Image(systemName: "pin.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(style.secondary)
-                                        .help("Pinned to the top. Right-click to unpin.")
-                                        .accessibilityLabel("Pinned")
-                                        .uiID("pin.\(item.name)")
-                                }
-                            }
-                                .contentShape(Rectangle())
-                                .contextMenu { ItemMenu(model: model, item: item) }
-                                // A click on the item that is already selected shows its tab again.
-                                .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
-                                .uiID("item.\(item.name)", text: waiting.map { if case .delete = $0 { "delete" } else { "truncate" } } ?? "")
-                                .tag(item.id)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                                // The same soft selection as the connection list; the system's solid bar is off.
-                                .listRowBackground(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
-                                        .background(SystemSelectionHider())
-                                )
+                            itemRow(item, inGroup: nil)
                         }
                     }
                 }
@@ -366,6 +427,8 @@ struct WorkspaceSidebar: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .onChange(of: model.selectedItemID) { _, selected in
+                // A row inside a group selects under its own tag; the item is the same.
+                let selected = selected.map { id in id.hasPrefix("group:") ? String(id[id.index(after: id.firstIndex(of: "/") ?? id.startIndex)...]) : id }
                 if let item = sections.flatMap(\.items).first(where: { $0.id == selected }) {
                     model.openItem(item)
                 }
@@ -780,7 +843,7 @@ struct ItemMenu: View {
                 Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
             }
             Divider()
-            later("New Group")
+            Button("New Group...") { model.newGroup() }.disabled(!model.canGroupItems)
         }
         Menu("Copy Script As") {
             Button("Creation") { Task { await model.copyCreation(of: item) } }
@@ -819,6 +882,11 @@ private struct TransferSheets: ViewModifier {
                     SQLDumpImportSheet(model: window) { model.dumpImport = nil }
                 }
             }
+            .sheet(isPresented: showsGroup) {
+                if let editor = model.groupEditor {
+                    ItemGroupSheet(model: editor, save: { model.saveGroup() }, cancel: { model.groupEditor = nil })
+                }
+            }
             .sheet(isPresented: showsImport) {
                 if let wizard = model.fileImport {
                     FileImportSheet(model: wizard) { model.fileImport = nil }
@@ -832,6 +900,10 @@ private struct TransferSheets: ViewModifier {
 
     private var showsDump: Binding<Bool> {
         Binding(get: { model.dumpImport != nil }, set: { if !$0 { model.dumpImport = nil } })
+    }
+
+    private var showsGroup: Binding<Bool> {
+        Binding(get: { model.groupEditor != nil }, set: { if !$0 { model.groupEditor = nil } })
     }
 
     private var showsImport: Binding<Bool> {

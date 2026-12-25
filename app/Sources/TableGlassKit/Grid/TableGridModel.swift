@@ -312,6 +312,43 @@ public final class TableGridModel {
         edited()
     }
 
+    /// The most a cell takes from a file: more than this is not something to put in a row by hand.
+    public static let fileLimit = 64 * 1024 * 1024
+
+    /// Whether the column keeps bytes (bytea, blob, binary) and not text.
+    public func holdsBytes(column: Int) -> Bool {
+        guard column < columns.count else { return false }
+        let type = columns[column].typeName.lowercased()
+        return type.contains("bytea") || type.contains("blob") || type.contains("binary")
+    }
+
+    /// Whether "Add a file..." can fill the cell. Unlike typing, it also fills a cell of bytes.
+    public func canSetFile(row: Int, column: Int) -> Bool {
+        readOnlyReason == nil && row < displayRowCount && column < columns.count && rowState(row) != .deleted
+    }
+
+    /// "Set Value > Add a file...": the file's content becomes the cell's value, as bytes in a
+    /// column of bytes and as text elsewhere. The change waits for Commit like any other.
+    public func setFile(_ url: URL, row: Int, column: Int) {
+        guard !refusedAsReadOnly(), canSetFile(row: row, column: column) else { return }
+        let name = url.lastPathComponent
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+            editProblem = "\"\(name)\" could not be read."
+            return
+        }
+        if data.count > Self.fileLimit {
+            editProblem = "\"\(name)\" is \(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)). A cell takes at most \(ByteCountFormatter.string(fromByteCount: Int64(Self.fileLimit), countStyle: .file)) from a file."
+            return
+        }
+        if holdsBytes(column: column) {
+            setValue(.binary(Data(data)), row: row, column: column)
+        } else if let text = String(data: data, encoding: .utf8) {
+            setValue(value(for: text, row: row, column: column), row: row, column: column)
+        } else {
+            editProblem = "\"\(name)\" is not text (UTF-8), and \(columns[column].name) is a \(columns[column].typeName) column. Only a column of bytes takes such a file."
+        }
+    }
+
     /// Puts typed text in a cell, as the kind of value the column holds.
     public func setText(_ text: String, row: Int, column: Int) {
         guard !refusedAsReadOnly(), canEdit(row: row, column: column) else { return }
@@ -622,6 +659,28 @@ public final class TableGridModel {
             return
         }
         await apply(lines: lines)
+    }
+
+    /// Whether the database can say which queries the filter runs.
+    public var showsFilterSQL: Bool { browser is PageQueryPreviewing }
+    /// The filter bar's "SQL" panel is open.
+    public var showsFilterQueries = false
+    /// What the panel shows: the queries, or why there are none.
+    public private(set) var filterQueries = ""
+
+    /// "SQL" of the filter bar: the queries "Apply All" would run with the lines as they
+    /// stand (the checked ones; with none checked, the table without a filter). Nothing is run.
+    public func showFilterQueries() {
+        guard let previewer = browser as? PageQueryPreviewing else { return }
+        do {
+            let filters = try filterLines.filter(\.isOn).map { try $0.filter() }
+            filterQueries = try previewer.previewPage(table: table, schema: schema, filters: filters, sorts: effectiveSorts, limit: limit, offset: 0)
+                .joined(separator: "\n\n")
+            filterProblem = nil
+            showsFilterQueries = true
+        } catch {
+            filterProblem = error.localizedDescription
+        }
     }
 
     /// "Clear": the table without a filter. The lines stay, to be changed and applied again.

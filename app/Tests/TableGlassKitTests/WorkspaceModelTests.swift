@@ -728,3 +728,249 @@ struct ItemOverviewTests {
         #expect(!model.tabs.contains { $0.kind == .overview })
     }
 }
+
+@MainActor
+@Suite("Item groups")
+struct ItemGroupTests {
+    private let sections = [
+        SidebarSection(title: "Tables", items: ["orders", "order_items", "customers", "Order_Log"].map { SidebarItem(name: $0, kind: .table, group: "Tables") }),
+        SidebarSection(title: "Views", items: [SidebarItem(name: "order_totals", kind: .view, group: "Views")]),
+    ]
+    private var items: [SidebarItem] { sections.flatMap(\.items) }
+
+    @Test("Each rule kind, and a group needs every rule to pass")
+    func rules() {
+        func names(_ rules: [ItemGroup.Rule]) -> [String] {
+            let group = ItemGroup(name: "g", mode: .rules, rules: rules)
+            return items.filter { group.holds($0) }.map(\.name)
+        }
+        #expect(names([.init(kind: .contains, text: "order")]) == ["orders", "order_items", "order_totals"])
+        #expect(names([.init(kind: .containsAnyCase, text: "ORDER")]) == ["orders", "order_items", "Order_Log", "order_totals"])
+        #expect(names([.init(kind: .notContains, text: "order")]) == ["customers", "Order_Log"])
+        #expect(names([.init(kind: .notContainsAnyCase, text: "order")]) == ["customers"])
+        #expect(names([.init(kind: .prefix, text: "Order")]) == ["Order_Log"])
+        #expect(names([.init(kind: .prefixAnyCase, text: "order_")]) == ["order_items", "Order_Log", "order_totals"])
+        #expect(names([.init(kind: .suffix, text: "s")]) == ["orders", "order_items", "customers", "order_totals"])
+        #expect(names([.init(kind: .suffixAnyCase, text: "LOG")]) == ["Order_Log"])
+        #expect(names([.init(kind: .isView)]) == ["order_totals"])
+        #expect(names([.init(kind: .prefix, text: "order"), .init(kind: .isTable)]) == ["orders", "order_items"])
+        // A rule with nothing typed is passed over; rules that are all blank hold nothing.
+        #expect(names([.init(kind: .prefix, text: "order"), .init(kind: .contains, text: "")]) == ["orders", "order_items", "order_totals"])
+        #expect(names([.init(kind: .contains, text: "")]).isEmpty)
+        #expect(ItemGroup(name: "g", items: ["customers", "gone"]).holds(items[2]))
+    }
+
+    @Test("The group window refuses no name, a taken name, an unknown item and blank rules")
+    func editor() {
+        let editor = ItemGroupEditor(group: nil, allItems: items, otherNames: ["Sales"])
+        #expect(editor.finished() == nil && editor.problem == "Give the group a name.")
+        editor.name = " sales "
+        #expect(editor.finished() == nil && editor.problem?.contains("already a group") == true)
+        editor.name = "Mine"
+        editor.items = ["orders", " orders ", "nope", ""]
+        #expect(editor.unknownItems == ["nope"])
+        #expect(editor.finished() == nil && editor.problem?.contains("\"nope\"") == true)
+        editor.items = ["orders", "customers"]
+        #expect(editor.matchText == "2 items of this database are in the group")
+        #expect(editor.finished()?.items == ["orders", "customers"])
+        editor.mode = .rules
+        #expect(editor.finished() == nil && editor.problem == "Fill in at least one rule.")
+        editor.rules[0].text = "order"
+        editor.cloneRule(at: 0)
+        #expect(editor.rules.count == 2 && editor.rules[1].text == "order" && editor.rules[1].id != editor.rules[0].id)
+        editor.removeRule(at: 1)
+        editor.removeRule(at: 0)
+        #expect(editor.rules.count == 1)
+        #expect(editor.finished()?.mode == .rules)
+    }
+
+    @Test("Groups are kept per connection, list their items by name, follow the search, and deleting one leaves the items")
+    func kept() async throws {
+        let suite = "tableglass.tests.groups.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let connection = SavedConnection(driver: .postgres)
+        let model = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
+        model.pinDefaults = defaults
+        await model.connect()
+        #expect(model.canGroupItems && model.itemGroups.isEmpty)
+        model.newGroup()
+        let editor = try #require(model.groupEditor)
+        editor.name = "Sales"
+        editor.items = ["orders", "customers"]
+        model.saveGroup()
+        #expect(model.groupEditor == nil)
+        #expect(model.visibleGroups.map(\.group.name) == ["Sales"])
+        #expect(model.visibleGroups[0].items.map(\.name) == ["customers", "orders"])
+        model.sidebarSearch = "cust"
+        #expect(model.visibleGroups[0].items.map(\.name) == ["customers"])
+        model.sidebarSearch = "zzz"
+        #expect(model.visibleGroups.isEmpty)
+        model.sidebarSearch = ""
+
+        let again = WorkspaceModel(connection: connection, connector: FakeConnector(sections: sections))
+        again.pinDefaults = defaults
+        await again.connect()
+        #expect(again.itemGroups.map(\.name) == ["Sales"])
+        let other = WorkspaceModel(connection: SavedConnection(driver: .postgres), connector: FakeConnector(sections: sections))
+        other.pinDefaults = defaults
+        await other.connect()
+        #expect(other.itemGroups.isEmpty)
+
+        again.editGroup(again.itemGroups[0])
+        again.groupEditor?.name = "Selling"
+        again.saveGroup()
+        #expect(again.itemGroups.map(\.name) == ["Selling"])
+        again.deleteGroup(again.itemGroups[0])
+        #expect(again.itemGroups.isEmpty && again.sections == sections)
+        #expect((defaults.dictionary(forKey: WorkspaceModel.groupsKey) ?? [:]).isEmpty)
+    }
+}
+
+/// A table with a primary key "id" that refuses a second row with the same id, as a server would.
+private final class KeyedTable: TableBrowsing, QueryRunning, @unchecked Sendable {
+    var rows: [String: [String: GridValue]] = [:]
+    var hasKey = true
+    var ran: [String] = []
+    var createFailure: String?
+
+    func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
+        ["id", "name", "qty"].map { GridColumnInfo(name: $0, isPrimaryKey: hasKey && $0 == "id", isNullable: $0 != "id") }
+    }
+    func previewEdits(table: String, schema: String?, edits: GridEditSet) throws -> [String] { edits.edits.map { _ in "INSERT ..." } }
+    func applyEdits(table: String, schema: String?, edits: GridEditSet) async throws {
+        var copy = rows
+        func id(_ cells: [GridCell]) -> String { (cells.first { $0.column == "id" } ?? cells.first).map { $0.value.display } ?? "" }
+        for edit in edits.edits {
+            switch edit {
+            case .insert(let values):
+                if copy[id(values)] != nil { throw ConnectionFailure("duplicate key") }
+                copy[id(values)] = Dictionary(values.map { ($0.column, $0.value) }, uniquingKeysWith: { $1 })
+            case .update(let key, let changes):
+                guard copy[id(key)] != nil else { throw ConnectionFailure("matched no row") }
+                for change in changes { copy[id(key)]?[change.column] = change.value }
+            case .delete(let key):
+                guard copy.removeValue(forKey: id(key)) != nil else { throw ConnectionFailure("matched no row") }
+            }
+        }
+        rows = copy
+    }
+    func fetchPage(table: String, schema: String?, filters: [GridFilter], sorts: [GridSort], limit: Int, offset: Int) async throws -> GridPage { GridPage(columns: [], rows: []) }
+    func countRows(table: String, schema: String?, filters: [GridFilter]) async throws -> Int { rows.count }
+
+    func run(sql: String, maxRows: Int?) async -> QueryOutcome {
+        ran.append(sql)
+        return QueryOutcome(failure: createFailure)
+    }
+    func cancelQuery() async {}
+    var usesBackslashEscapes: Bool { false }
+}
+
+@MainActor
+@Suite("Import options")
+struct ImportOptionTests {
+    private func file(_ text: String, _ name: String = "rows.csv") throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tg-\(UUID().uuidString)").appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    private func wizard(_ table: KeyedTable, _ text: String, name: String = "rows.csv", driver: Driver = .postgres) async throws -> FileImportModel {
+        let model = FileImportModel(
+            file: try file(text, name), tables: [SidebarItem(name: "t", kind: .table, group: "Tables")], table: "t",
+            browser: table, runner: table, driver: driver
+        )
+        for _ in 0..<200 where model.tableColumns.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        return model
+    }
+
+    private let csv = "id,name,qty\n1,one-new,10\n2,two,20\n"
+
+    @Test("STOP ON ERROR stops at a row that is already there")
+    func stop() async throws {
+        let table = KeyedTable()
+        table.rows = ["1": ["id": .text("1"), "name": .text("one"), "qty": .text("1"), "keep": .text("mine")]]
+        let model = try await wizard(table, csv)
+        await model.run()
+        #expect(model.problem?.contains("stopped at row 2") == true)
+        #expect(table.rows["1"]?["name"] == .text("one") && table.rows["2"] == nil)
+    }
+
+    @Test("UPDATE ON DUPLICATE changes the row that is there and keeps its other columns")
+    func update() async throws {
+        let table = KeyedTable()
+        table.rows = ["1": ["id": .text("1"), "name": .text("one"), "qty": .text("1"), "keep": .text("mine")]]
+        let model = try await wizard(table, csv)
+        model.insertOption = .update
+        await model.run()
+        #expect(model.problem == nil)
+        #expect(model.result == "Imported 2 rows into t. 1 of them updated a row that was already there.")
+        #expect(table.rows["1"]?["name"] == .text("one-new") && table.rows["1"]?["keep"] == .text("mine"))
+        #expect(table.rows["2"]?["name"] == .text("two"))
+    }
+
+    @Test("REPLACE deletes the row that is there and inserts the file's")
+    func replace() async throws {
+        let table = KeyedTable()
+        table.rows = ["1": ["id": .text("1"), "name": .text("one"), "keep": .text("mine")]]
+        let model = try await wizard(table, csv)
+        model.insertOption = .replace
+        await model.run()
+        #expect(model.overwritten == 1 && model.imported == 2)
+        #expect(table.rows["1"]?["name"] == .text("one-new") && table.rows["1"]?["keep"] == nil)
+    }
+
+    @Test("The two options need a primary key that the file fills")
+    func needsKey() async throws {
+        let keyless = KeyedTable()
+        keyless.hasKey = false
+        var model = try await wizard(keyless, csv)
+        model.insertOption = .replace
+        #expect(!model.check() && model.problem?.contains("no primary key") == true)
+        model = try await wizard(KeyedTable(), csv)
+        model.insertOption = .update
+        model.setTarget(nil, for: 0)
+        #expect(!model.check() && model.problem?.contains("Give id a column of the file") == true)
+    }
+
+    @Test("Create new table: name from the file, types from all rows, the statement per engine")
+    func create() async throws {
+        let table = KeyedTable()
+        let text = "code,amount,price,note,amount\n007,1,1.5,hello,x\n008,-2,2,,\n"
+        let model = try await wizard(table, text, name: "New Things 2026.csv")
+        #expect(model.newTableName == "new_things_2026")
+        model.createsTable = true
+        #expect(model.newColumnNames == ["code", "amount", "price", "note", "amount_2"])
+        #expect(model.newColumnKinds == [.text, .integer, .decimal, .text, .text])
+        #expect(model.createStatement == "CREATE TABLE \"new_things_2026\" (\n    \"code\" TEXT,\n    \"amount\" BIGINT,\n    \"price\" DOUBLE PRECISION,\n    \"note\" TEXT,\n    \"amount_2\" TEXT\n)")
+        model.newTableName = "T"
+        #expect(!model.check() && model.problem?.contains("already a table named T") == true)
+        model.newTableName = " "
+        #expect(!model.check() && model.problem == "Give the new table a name.")
+        model.newTableName = "fresh"
+        var created = 0
+        model.onTableCreated = { created += 1 }
+        await model.run()
+        #expect(table.ran.count == 1 && created == 1)
+        #expect(model.result == "Imported 2 rows into the new table fresh.")
+        #expect(!model.createsTable && model.table == "fresh" && model.tables.contains("fresh"))
+
+        let mysql = try await wizard(KeyedTable(), "a`b,n\nx,1.50\n", driver: .mysql)
+        mysql.createsTable = true
+        #expect(mysql.createStatement == "CREATE TABLE `rows` (\n    `a``b` LONGTEXT,\n    `n` DOUBLE\n)")
+        #expect(FileImportModel.tableName(from: URL(fileURLWithPath: "/x/2026 report.csv")) == "t_2026_report")
+    }
+
+    @Test("A table that cannot be made imports nothing")
+    func createFails() async throws {
+        let table = KeyedTable()
+        table.createFailure = "permission denied"
+        let model = try await wizard(table, csv)
+        model.createsTable = true
+        model.newTableName = "fresh"
+        await model.run()
+        #expect(model.problem == "The table fresh could not be made: permission denied Nothing was imported.")
+        #expect(table.rows.isEmpty)
+    }
+}

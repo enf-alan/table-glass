@@ -985,3 +985,26 @@ struct WorkspaceGridTests {
         #expect(model.currentGrid == nil)
     }
 }
+
+@MainActor
+@Suite("Add a file to a cell")
+struct GridFileTests {
+    private func file(_ data: Data, _ name: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tg-\(UUID().uuidString)-\(name)")
+        try data.write(to: url)
+        return url
+    }
+
+    @Test("Text goes into a text cell, a file that is not text is refused there, a missing file says so")
+    func text() async throws {
+        let model = TableGridModel(table: "t", schema: nil, browser: FakeTable(total: 3))
+        await model.reload()
+        #expect(model.canSetFile(row: 0, column: 1) && !model.holdsBytes(column: 1))
+        model.setFile(try file(Data("from a file".utf8), "a.txt"), row: 0, column: 1)
+        #expect(model.displayValue(row: 0, column: 1) == .text("from a file") && model.isChanged(row: 0, column: 1))
+        model.setFile(try file(Data([0xFF, 0xFE, 0x00, 0x80]), "b.bin"), row: 1, column: 1)
+        #expect(model.editProblem?.contains("is not text (UTF-8)") == true && !model.isChanged(row: 1, column: 1))
+        model.setFile(URL(fileURLWithPath: "/nonexistent/tg-none.bin"), row: 1, column: 1)
+        #expect(model.editProblem == "\"tg-none.bin\" could not be read.")
+    }
+}
