@@ -102,6 +102,9 @@ public struct SavedConnection: Codable, Equatable, Identifiable, Sendable {
         public static let loadDataLocalInfile = "loadDataLocalInfile"
     }
 
+    /// Redis and Valkey: `host` names Sentinels, not the server itself.
+    public var usesSentinel: Bool { [.redis, .valkey].contains(driver) && redisMode == "Sentinel" && !usesSocket }
+
     public var effectivePort: Int? {
         Int(port.trimmingCharacters(in: .whitespaces)) ?? driver.defaultPort
     }

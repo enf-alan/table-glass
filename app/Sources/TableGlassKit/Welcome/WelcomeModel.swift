@@ -153,7 +153,7 @@ public final class WelcomeModel {
         guard connectingID == nil, let connection = store.connection(id) else { return }
         connectingID = id
         defer { connectingID = nil }
-        if let reason = await connect(connection) {
+        if let reason = await connect(connection), !reason.isEmpty {
             alert = Alert(
                 title: "Could not connect to \(connection.title)", message: reason,
                 confirmLabel: nil, isDestructive: false

@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let file = defaults.string(forKey: "connections.file").map { URL(fileURLWithPath: $0) }
             ?? ConnectionStore.standardFileURL()
         let secrets: SecretStore = defaults.bool(forKey: "secrets.memory") ? MemorySecretStore() : KeychainSecretStore()
-        let connector = CoreConnector(secrets: secrets)
+        let connector = CoreConnector(secrets: secrets, asking: ConnectionQuestionWindows())
         self.connector = connector
         self.secrets = secrets
         let model = WelcomeModel(store: ConnectionStore(fileURL: file), secrets: secrets, tester: connector)
@@ -118,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return nil
         }
         let store = welcomeModel.store
+        connector?.forgetAsked(connection.id)
         let model = WorkspaceModel(connection: connection, connector: connector)
         // Safe Mode asks for the password the connection is stored with.
         let secrets = secrets
@@ -130,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.library = QueryLibrary(folder: libraryFolder, connectionID: connection.id)
         await model.connect()
         if case .failed(let reason) = model.link {
-            return reason
+            // Cancelled by the user: back to the list, without an alert.
+            return model.connectWasCancelled ? "" : reason
         }
         model.persist = { changed in
             try? store.save(changed)

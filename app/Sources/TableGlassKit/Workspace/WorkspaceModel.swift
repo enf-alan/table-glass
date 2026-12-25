@@ -161,6 +161,12 @@ extension WorkspaceBackend {
 /// Opens connections for workspace windows.
 public protocol WorkspaceConnector: Sendable {
     func open(_ connection: SavedConnection) async throws -> WorkspaceBackend
+    /// The workspace is closed or disconnected: a password that was asked for is not kept any longer.
+    func forgetAsked(_ connection: UUID)
+}
+
+extension WorkspaceConnector {
+    public func forgetAsked(_ connection: UUID) {}
 }
 
 /// The state of one workspace window: its connection, tabs and panels.
@@ -854,6 +860,8 @@ public final class WorkspaceModel {
     // MARK: The link to the server
 
     public var canConnect: Bool { connector != nil }
+    /// The last connect ended because the user pressed Cancel at one of its questions.
+    public private(set) var connectWasCancelled = false
 
     /// Opens the connection and reads the item list.
     public func connect() async {
@@ -883,6 +891,7 @@ public final class WorkspaceModel {
             guard mine == attempt else { return }
             sections = []
             serverVersion = ""
+            connectWasCancelled = (error as? ConnectionFailure)?.isCancelled == true
             link = .failed(error.localizedDescription)
             log("-- Could not connect to \(connection.title): \(error.localizedDescription)")
         }
@@ -913,6 +922,7 @@ public final class WorkspaceModel {
 
     public func disconnect() async {
         attempt += 1
+        connector?.forgetAsked(connection.id)
         let old = backend
         backend = nil
         pendingItemOperations = []

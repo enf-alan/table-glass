@@ -464,3 +464,19 @@ async fn every_engine_goes_through_the_tunnel() {
         assert!(ssh.seen.lock().unwrap().targets.contains(&target), "{name}");
     }
 }
+
+#[tokio::test]
+async fn the_server_key_can_be_read_before_logging_in() {
+    let Some(ssh) = start("hostkey").await else {
+        return;
+    };
+    assert_eq!(
+        ssh_host_key("127.0.0.1".into(), ssh.port).await.unwrap(),
+        ssh.host_fingerprint
+    );
+    let error = ssh_host_key("127.0.0.1".into(), 1).await.unwrap_err();
+    assert!(matches!(error, CoreError::Unreachable { .. }), "{error:?}");
+    assert!(ssh_key_needs_passphrase(ssh.key("user_locked")));
+    assert!(!ssh_key_needs_passphrase(ssh.key("user")));
+    assert!(!ssh_key_needs_passphrase("/nonexistent/key".into()));
+}

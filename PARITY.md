@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 691 built, 131 partly, 357 not built, 7 unsure, 11 left out, none `done`.
+    On that day: 720 built, 124 partly, 336 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -67,6 +67,12 @@ Compared so far:
 - **Notifications bell** (built 2026-12-24; WORK-11, WORK-95 to WORK-99). The toolbar's bell opens a popover that lists the exports and imports of this run of the app: processing with a row or statement count and "Stop", completed with "Open Folder" for an export, stopped, failed with the reason; "Clear finished exports and imports"; a text when there is nothing to list. Exports and imports still run in their own sheet, which keeps the toolbar out of reach while they run, so "Stop" in the list is reachable only from another window. **Not compared.**
 - **New SQL Viewer** (built 2026-12-24; MENU-15, WORK-100). "File > New SQL Viewer" (⇧⌘O) asks for a file and shows it in a window of its own: the SQL coloured, read only, with a path bar (a click shows the folder in the Finder), the line count and the size. One window per file; it opens from any window. **Not compared**: whether TablePlus's viewer edits or runs the file.
 - **Filter settings and "Any column"** (built 2026-12-24; FILT-03, FILT-31 to FILT-34, FILT-36). The filter bar's gear opens a menu with the five settings; they hold for every table and are kept between runs. A filter line can look in "Any column" on the SQL engines: PostgreSQL compares each column as text; a negative operator passes the rows where no column matches. **Not compared**: TablePlus's own defaults, and what SQL its "Any column" writes. The rows stay open.
+- 2026-12-24, the saved settings of a connection that nothing used: "Ask every time" asks in a small window
+  and keeps the answer in memory until the workspace closes; client certificates, direct TLS, channel binding,
+  system schemas, clear text login, LOAD DATA LOCAL and Redis Sentinel reach the core; an empty SSH key path
+  follows `~/.ssh/config`; the first key of an SSH server is kept and a changed one is asked about; bootstrap
+  script and SQL run. Own choice: a script or password command that came with an imported connection is shown
+  and asked about before it runs the first time. How TablePlus words these questions was not compared.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -327,7 +333,7 @@ One window per driver. Every form has the common part first, then its own fields
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | CONN-14 | Keep the password in the macOS Keychain | Password mode "Store in keychain" | PG, MySQL, Redis | open, built |
-| CONN-15 | Ask for the password at each connect | Password mode "Ask every time" (written "Ask everytime" in the MySQL, MariaDB and SSH parts); prompt at connect | PG, MySQL, Redis | open, not built: The choice is in the popup, but there is no prompt at connect: the connection goes out with no password |
+| CONN-15 | Ask for the password at each connect | Password mode "Ask every time" (written "Ask everytime" in the MySQL, MariaDB and SSH parts); prompt at connect | PG, MySQL, Redis | open, built |
 | CONN-16 | Connect without sending a password | Password mode "No password" | PG, MySQL, Redis | open, built |
 | CONN-17 | Get the password from a command line typed by the user | Password mode "Command Line" > popover with a command field | PG, MySQL | open, built |
 
@@ -339,39 +345,39 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-19 | SSH server address | Field "Server" | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-20 | SSH port, 22 when left empty | Field "Port" | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-21 | SSH user | Field "User" | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
-| CONN-22 | SSH password with its storage mode: keychain, ask each time, none | Field "Password" and popup "Store in keychain", "Ask everytime", "No password" | PG, MySQL, Redis, Mongo; SQLite ? | open, partly: Keychain and No password work; Ask everytime has no prompt, so the SSH login goes out with an empty password |
+| CONN-22 | SSH password with its storage mode: keychain, ask each time, none | Field "Password" and popup "Store in keychain", "Ask everytime", "No password" | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-23 | Log in with a private key file | Checkbox "Use SSH key", button "Import a private key..." | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-24 | Remove the chosen private key | Clear button next to the key | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
-| CONN-25 | Fall back to the user SSH config file when no key is chosen | Leave the key empty (the form says `~/.ssh/config` is used) | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: The form says ~/.ssh/config is used, but no code reads it: an empty key path is handed to the core, which fails to read the key |
-| CONN-26 | Ask for the passphrase of an encrypted private key | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: There is no passphrase prompt and no passphrase field; the core takes a passphrase but the app only reads one from the Keychain that nothing writes (except a file import) |
+| CONN-25 | Fall back to the user SSH config file when no key is chosen | Leave the key empty (the form says `~/.ssh/config` is used) | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
+| CONN-26 | Ask for the passphrase of an encrypted private key | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-27 | Choose the SSH library version (full list and default ?) | Arrow menu of the SSH section: "SSH Version 0.11", "SSH Version 0.9.5" | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: There is no SSH version menu |
-| CONN-28 | Warn when the host key of a known server has changed and ask before going on | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: The app always passes no known host key, so any server key is accepted and nothing is asked |
+| CONN-28 | Warn when the host key of a known server has changed and ask before going on | Prompt at connect | PG, MySQL, Redis, Mongo; SQLite ? | open, built |
 | CONN-29 | Warn when the database host is the same address as the SSH server (where the warning shows ?) | ? | PG, MySQL, Redis, Mongo; SQLite ? | open, not built: No code compares the database host with the SSH server |
 
 ### Bootstrap commands
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| CONN-30 | SQL statements that run right after the connection opens | Button "Bootstrap commands" > tab "SQL Statements" | PG, MySQL, SQLite | open, not built: The Bootstrap commands popover saves the SQL, but nothing runs it after connecting |
-| CONN-31 | A bash script that runs before the connection opens | Button "Bootstrap commands" > tab "Bash Script" | PG, MySQL, SQLite | open, not built: The Bootstrap commands popover saves the script, but nothing runs it before connecting |
+| CONN-30 | SQL statements that run right after the connection opens | Button "Bootstrap commands" > tab "SQL Statements" | PG, MySQL, SQLite | open, built |
+| CONN-31 | A bash script that runs before the connection opens | Button "Bootstrap commands" > tab "Bash Script" | PG, MySQL, SQLite | open, built |
 
 ### PostgreSQL
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| CONN-32 | Host name, IP address or socket (how a socket is recognised ?) | Field "Host/Socket", sample 127.0.0.1 | PG | open, unsure: Host name and IP reach the core; a socket path typed here is passed on as a host, and nothing in the app or core treats it as a socket for PostgreSQL |
+| CONN-32 | Host name, IP address or socket (how a socket is recognised ?) | Field "Host/Socket", sample 127.0.0.1 | PG | open, built |
 | CONN-33 | Port, 5432 when left empty | Field "Port" | PG | open, built |
 | CONN-34 | User | Field "User" | PG | open, built |
-| CONN-35 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask every time", "No password", "Command Line" | PG | open, partly: The Ask every time choice is in the popup but nothing asks at connect, so the connection goes out with no password; the other modes work |
+| CONN-35 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask every time", "No password", "Command Line" | PG | open, built |
 | CONN-36 | Database to open | Field "Database" | PG | open, built |
 | CONN-37 | SSL mode: PREFERRED, DISABLED, REQUIRED, ALLOW, VERIFY-CA, VERIFY-FULL | Popup "SSL mode" | PG | open, built |
-| CONN-38 | SSL negotiation: POSTGRES or DIRECT | Popup "Negotiation" | PG | open, not built: The Negotiation popup is saved but never reaches the core |
-| CONN-39 | Client key file | SSL keys, button "Key..." | PG | open, not built: The key file can be chosen, but only the dump tools use it; the core connection has no client key setting |
-| CONN-40 | Client certificate file | SSL keys, button "Cert..." | PG | open, not built: The certificate file can be chosen, but only the dump tools use it; the core connection has no client certificate setting |
+| CONN-38 | SSL negotiation: POSTGRES or DIRECT | Popup "Negotiation" | PG | open, built |
+| CONN-39 | Client key file | SSL keys, button "Key..." | PG | open, built |
+| CONN-40 | Client certificate file | SSL keys, button "Cert..." | PG | open, built |
 | CONN-41 | CA certificate file | SSL keys, button "CA Cert..." | PG | open, built |
 | CONN-42 | Remove all chosen SSL files | SSL keys, clear button | PG | open, built |
-| CONN-43 | Also list the system schemas of the server | Menu "Other options" > "Load system schemas" | PG | open, not built: The switch is saved, but the schema list always leaves out the system schemas |
-| CONN-44 | Turn channel binding off | Menu "Other options" > "Disable channel binding" | PG | open, not built: The switch is saved, but nothing reads it when connecting |
+| CONN-43 | Also list the system schemas of the server | Menu "Other options" > "Load system schemas" | PG | open, built |
+| CONN-44 | Turn channel binding off | Menu "Other options" > "Disable channel binding" | PG | open, built |
 
 ### MySQL
 
@@ -381,15 +387,15 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-46 | Host or socket path | Field after the popup, sample 127.0.0.1 | MySQL | open, built |
 | CONN-47 | Port, 3306 when left empty | Field "Port" | MySQL | open, built |
 | CONN-48 | User | Field "User" | MySQL | open, built |
-| CONN-49 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask everytime", "No password", "Command Line" | MySQL | open, partly: The Ask every time choice is in the popup but nothing asks at connect, so the connection goes out with no password; the other modes work |
+| CONN-49 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask everytime", "No password", "Command Line" | MySQL | open, built |
 | CONN-50 | Database to open | Field "Database" | MySQL | open, built |
-| CONN-51 | Server name sent for SNI routing | Field "SNI routing" | MySQL | open, not built: The SNI routing field is saved but never reaches the core |
+| CONN-51 | Server name sent for SNI routing | Field "SNI routing" | MySQL | open, not built: The field is saved, but the MySQL library sends the host name and has no setting for another one |
 | CONN-52 | SSL mode: PREFERRED, DISABLED, REQUIRED, VERIFY-CA, VERIFY-IDENTITY | Popup "SSL mode" | MySQL | open, built |
-| CONN-53 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | MySQL | open, partly: The CA certificate is used; the client key and certificate are chosen and cleared in the form but not used for the connection |
+| CONN-53 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | MySQL | open, built |
 | CONN-54 | Dialect: Default or the one for old MySQL servers | Popup "Dialect": "Default", "Old - Old MySQL" | MySQL | open, not built: The Dialect popup is saved but nothing reads it |
 | CONN-55 | Dialect for SingleStore | Popup "Dialect": "SingleStore DB" | MySQL | left out (engine not in scope) |
-| CONN-56 | Allow the clear text authentication plugin | Menu "Other options" > "Enable CLEARTEXT_PLUGIN" | MySQL | open, not built: The form has it and saves it, but nothing reads the value when connecting |
-| CONN-57 | Allow loading local files with LOAD DATA | Menu "Other options" > "Enable LOAD DATA LOCAL INFILE" | MySQL | open, not built: The form has it and saves it, but nothing reads the value when connecting |
+| CONN-56 | Allow the clear text authentication plugin | Menu "Other options" > "Enable CLEARTEXT_PLUGIN" | MySQL | open, built |
+| CONN-57 | Allow loading local files with LOAD DATA | Menu "Other options" > "Enable LOAD DATA LOCAL INFILE" | MySQL | open, built |
 
 ### MariaDB
 
@@ -399,12 +405,12 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-59 | Host or socket path | Field after the popup, sample 127.0.0.1 | MariaDB | open, built |
 | CONN-60 | Port, 3306 when left empty | Field "Port" | MariaDB | open, built |
 | CONN-61 | User | Field "User" | MariaDB | open, built |
-| CONN-62 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask everytime", "No password", "Command Line" | MariaDB | open, partly: The Ask every time choice is in the popup but nothing asks at connect, so the connection goes out with no password; the other modes work |
+| CONN-62 | Password with storage mode: keychain, ask each time, none, command line | Field "Password" and popup "Store in keychain", "Ask everytime", "No password", "Command Line" | MariaDB | open, built |
 | CONN-63 | Database to open | Field "Database" | MariaDB | open, built |
 | CONN-64 | SSL mode: PREFERRED, ENFORCE, VERIFY-SERVER-CERT | Popup "SSL mode" | MariaDB | open, built |
-| CONN-65 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | MariaDB | open, partly: The CA certificate is used; the client key and certificate are chosen and cleared in the form but not used for the connection |
-| CONN-66 | Allow the clear text authentication plugin | Menu "Other options" > "Enable CLEARTEXT_PLUGIN" | MariaDB | open, not built: The form has it and saves it, but nothing reads the value when connecting |
-| CONN-67 | Allow loading local files with LOAD DATA | Menu "Other options" > "Enable LOAD DATA LOCAL INFILE" | MariaDB | open, not built: The form has it and saves it, but nothing reads the value when connecting |
+| CONN-65 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | MariaDB | open, built |
+| CONN-66 | Allow the clear text authentication plugin | Menu "Other options" > "Enable CLEARTEXT_PLUGIN" | MariaDB | open, built |
+| CONN-67 | Allow loading local files with LOAD DATA | Menu "Other options" > "Enable LOAD DATA LOCAL INFILE" | MariaDB | open, built |
 
 ### SQLite
 
@@ -423,13 +429,13 @@ One window per driver. Every form has the common part first, then its own fields
 | CONN-73 | Host | Field after the popup, sample 127.0.0.1 | Redis | open, built |
 | CONN-74 | Port, 6379 when left empty | Field "Port" | Redis | open, built |
 | CONN-75 | User (ACL user); the placeholder shows "default" | Field "User" | Redis | open, built |
-| CONN-76 | Password with storage mode: keychain, ask each time, none | Field "Password" and popup "Store in keychain", "Ask every time", "No password" | Redis | open, partly: The Ask every time choice is in the popup but nothing asks at connect, so the connection goes out with no password; the other modes work |
+| CONN-76 | Password with storage mode: keychain, ask each time, none | Field "Password" and popup "Store in keychain", "Ask every time", "No password" | Redis | open, built |
 | CONN-77 | SSL mode: SSL_OFF, SSL_VERIFY_NONE, SSL_VERIFY_PEER | Popup "SSL mode" | Redis | open, built |
-| CONN-78 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | Redis | open, not built: The three files can be chosen and cleared, but the Redis connection uses none of them, not even the CA certificate |
-| CONN-79 | Connection mode: direct, or through Sentinel | Popup "Mode": "Default", "Sentinel" | Redis | open, partly: The Mode popup is there and Default works; choosing Sentinel changes nothing at connect |
-| CONN-80 | Sentinel: accept one Sentinel address or several separated by commas, each with an optional port | Field "Host/IP" while Mode is "Sentinel" | Redis | open, not built: Only a hint line in the form; the host text is passed on as one host and is not split |
-| CONN-81 | Sentinel: ask for the current master (the one named mymaster, else the first one listed) and connect to it with the same password | Connect while Mode is "Sentinel" | Redis | open, not built: No code asks a Sentinel for the master |
-| CONN-82 | Sentinel: clear error when no master can be found or the node is not a master | Connect while Mode is "Sentinel" | Redis | open, not built: No Sentinel code, so no such error |
+| CONN-78 | Client key, client certificate and CA certificate files, and a button to clear them | SSL keys: "Key...", "Cert...", "CA Cert...", clear button | Redis | open, built |
+| CONN-79 | Connection mode: direct, or through Sentinel | Popup "Mode": "Default", "Sentinel" | Redis | open, built |
+| CONN-80 | Sentinel: accept one Sentinel address or several separated by commas, each with an optional port | Field "Host/IP" while Mode is "Sentinel" | Redis | open, built |
+| CONN-81 | Sentinel: ask for the current master (the one named mymaster, else the first one listed) and connect to it with the same password | Connect while Mode is "Sentinel" | Redis | open, built |
+| CONN-82 | Sentinel: clear error when no master can be found or the node is not a master | Connect while Mode is "Sentinel" | Redis | open, built |
 | CONN-83 | Use the same form for a Valkey server ? | Redis form | Redis | open, built |
 
 ### MongoDB
@@ -437,8 +443,8 @@ One window per driver. Every form has the common part first, then its own fields
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | CONN-84 | One connection URL that holds hosts, port, user, password, database and options (separate credential fields ?) | Field "URL", sample `mongodb://localhost:27017/admin` | Mongo | open, partly: One URL field works for a single host; a URL with several hosts or mongodb+srv is refused by the core |
-| CONN-85 | SSL mode: no SSL, SSL, or SSL that accepts invalid certificates | Popup "SSL mode": "NO SSL", "USE SSL", "USE SSL (Allow Invalid Certificates)" | Mongo | open, not built: The SSL mode popup is shown, but for MongoDB the settings come from the URL alone, so the popup's value is ignored |
-| CONN-86 | Client certificate key file and certificate authority file, and a button to clear them | SSL keys: "Certificate Key", "Certificate Authority", clear button | Mongo | open, not built: The two files can be chosen and cleared, but for MongoDB the settings come from the URL alone, so they are ignored |
+| CONN-85 | SSL mode: no SSL, SSL, or SSL that accepts invalid certificates | Popup "SSL mode": "NO SSL", "USE SSL", "USE SSL (Allow Invalid Certificates)" | Mongo | open, built |
+| CONN-86 | Client certificate key file and certificate authority file, and a button to clear them | SSL keys: "Certificate Key", "Certificate Authority", clear button | Mongo | open, partly: The files reach the driver, which wants certificate and key in one file as the form says; not tried against a server that asks for a certificate |
 | CONN-87 | Dialect: Default, or the one for servers 3.6 and 4.0 | Popup "Dialect": "Default", "Old - MongoDB 3.6 and 4.0" | Mongo | open, not built: The Dialect popup is saved but nothing reads it |
 | CONN-88 | When the Default dialect meets a server older than 4.2, tell the user to switch the dialect | Error message at connect | Mongo | open, not built: No code checks the server version against the dialect |
 | CONN-89 | Sign in through an identity provider when the server asks for it (steps ?) | ? | Mongo | open, not built: No identity provider sign-in |

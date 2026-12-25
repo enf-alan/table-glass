@@ -28,6 +28,7 @@ use crate::types::{
 };
 
 pub(crate) struct PostgresDriver {
+    system_schemas: bool,
     client: Client,
     cancel: CancelToken,
     tls: Option<MakeTlsConnector>,
@@ -162,12 +163,22 @@ impl PostgresDriver {
         pg.application_name("TableGlass");
         pg.connect_timeout(config.timeout());
 
+        if config.disable_channel_binding {
+            pg.channel_binding(tokio_postgres::config::ChannelBinding::Disable);
+        }
+
         let use_tls = config.tls != TlsMode::Disabled && config.socket_path.is_none();
         pg.ssl_mode(match (use_tls, config.tls) {
             (false, _) => tokio_postgres::config::SslMode::Disable,
             (true, TlsMode::Preferred) => tokio_postgres::config::SslMode::Prefer,
             (true, _) => tokio_postgres::config::SslMode::Require,
         });
+
+        if use_tls && config.tls_direct {
+            // Direct negotiation has no way to go on without encryption.
+            pg.ssl_mode(tokio_postgres::config::SslMode::Require);
+            pg.ssl_negotiation(tokio_postgres::config::SslNegotiation::Direct);
+        }
 
         let (client, task, tls) = if use_tls {
             let connector = MakeTlsConnector::new(crate::tls::native_connector(config)?);
@@ -198,6 +209,7 @@ impl PostgresDriver {
             client,
             tls,
             task,
+            system_schemas: config.system_schemas,
         })
     }
 
@@ -548,8 +560,9 @@ impl SqlDriver for PostgresDriver {
             .query(
                 "SELECT nspname::text, COALESCE(nspname = current_schema(), false) \
                  FROM pg_namespace \
-                 WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' ORDER BY nspname",
-                &[],
+                 WHERE (nspname !~ '^pg_' AND nspname <> 'information_schema') \
+                    OR ($1 AND nspname !~ '^pg_(temp|toast)') ORDER BY nspname",
+                &[&self.system_schemas],
             )
             .await
             .map_err(map_err)?;

@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use redis::aio::MultiplexedConnection;
-use redis::{AsyncConnectionConfig, ConnectionAddr, IntoConnectionInfo, RedisConnectionInfo};
+use redis::{
+    AsyncConnectionConfig, ClientTlsConfig, ConnectionAddr, IntoConnectionInfo,
+    RedisConnectionInfo, TlsCertificates,
+};
 use tokio::sync::{Mutex, Notify};
 
 use crate::config::{ConnectionConfig, TlsMode};
@@ -200,7 +203,29 @@ async fn open(config: &ConnectionConfig, database: i64) -> Result<MultiplexedCon
         .into_connection_info()
         .map_err(|e| connect_error(e, config))?
         .set_redis_settings(settings);
-    let client = redis::Client::open(info).map_err(|e| connect_error(e, config))?;
+    let client = if tls && config.socket_path.is_none() {
+        let root_cert = match config.tls_ca_path.as_deref().filter(|p| !p.is_empty()) {
+            Some(path) => Some(std::fs::read(path).map_err(|e| {
+                CoreError::tls(format!("Could not read the certificate file {path}: {e}"))
+            })?),
+            None => None,
+        };
+        let client_tls =
+            crate::tls::client_pem(config)?.map(|(client_cert, client_key)| ClientTlsConfig {
+                client_cert,
+                client_key,
+            });
+        redis::Client::build_with_tls(
+            info,
+            TlsCertificates {
+                client_tls,
+                root_cert,
+            },
+        )
+    } else {
+        redis::Client::open(info)
+    }
+    .map_err(|e| connect_error(e, config))?;
     let options = AsyncConnectionConfig::new()
         .set_connection_timeout(Some(config.timeout()))
         .set_response_timeout(None);
@@ -208,6 +233,127 @@ async fn open(config: &ConnectionConfig, database: i64) -> Result<MultiplexedCon
         .get_multiplexed_async_connection_with_config(&options)
         .await
         .map_err(|e| connect_error(e, config))
+}
+
+/// The Sentinel addresses of the host field: "a", "a:26380, b" or "[::1]:26379".
+fn sentinels(host: &str, port: Option<u16>) -> Result<Vec<(String, u16)>> {
+    let usual = port.unwrap_or(26379);
+    let mut found = Vec::new();
+    for part in host.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let bad = || CoreError::invalid(format!("{part} is not a Sentinel address (host:port)."));
+        let (name, port) = if let Some(rest) = part.strip_prefix('[') {
+            let (name, after) = rest.split_once(']').ok_or_else(bad)?;
+            (name, after.strip_prefix(':'))
+        } else if part.matches(':').count() == 1 {
+            let (name, port) = part.split_once(':').ok_or_else(bad)?;
+            (name, Some(port))
+        } else {
+            (part, None)
+        };
+        let port = match port {
+            Some(port) => port.parse().map_err(|_| bad())?,
+            None => usual,
+        };
+        found.push((name.to_string(), port));
+    }
+    if found.is_empty() {
+        return Err(CoreError::invalid("Enter the address of a Sentinel."));
+    }
+    Ok(found)
+}
+
+/// Asks the Sentinels, one after the other, for the current master: the one
+/// named "mymaster", else the first they list. Returns the config that leads to it.
+async fn master_of(config: &ConnectionConfig) -> Result<ConnectionConfig> {
+    let mut problems = Vec::new();
+    for (host, port) in sentinels(&config.host, config.port)? {
+        let mut asked = config.clone();
+        asked.sentinel = false;
+        asked.host = host;
+        asked.port = Some(port);
+        let mut reply = sentinel_masters(&asked).await;
+        // A Sentinel usually has no password of its own, and then refuses one.
+        if reply.is_err() && asked.password.is_some() {
+            let mut open = asked.clone();
+            open.password = None;
+            open.user = String::new();
+            let again = sentinel_masters(&open).await;
+            if again.is_ok() {
+                reply = again;
+            }
+        }
+        match reply {
+            Ok(masters) => {
+                let chosen = masters
+                    .iter()
+                    .find(|m| m.0 == "mymaster")
+                    .or_else(|| masters.first());
+                if let Some((_, host, port)) = chosen {
+                    let mut master = config.clone();
+                    master.sentinel = false;
+                    master.host = host.clone();
+                    master.port = Some(*port);
+                    return Ok(master);
+                }
+                problems.push(format!("{} watches no master", asked.target()));
+            }
+            Err(e) => problems.push(e.message().to_string()),
+        }
+    }
+    Err(CoreError::unreachable(format!(
+        "No Sentinel named a master. {}",
+        problems.join(" ")
+    )))
+}
+
+/// Name, host and port of every master a Sentinel watches.
+async fn sentinel_masters(config: &ConnectionConfig) -> Result<Vec<(String, String, u16)>> {
+    let mut conn = open(config, 0).await?;
+    let masters: Vec<std::collections::HashMap<String, String>> = redis::cmd("SENTINEL")
+        .arg("MASTERS")
+        .query_async(&mut conn)
+        .await
+        .map_err(|e| {
+            CoreError::database(format!(
+                "{} did not answer as a Sentinel: {e}",
+                config.target()
+            ))
+        })?;
+    Ok(masters
+        .into_iter()
+        .filter_map(|m| {
+            Some((
+                m.get("name")?.clone(),
+                m.get("ip")?.clone(),
+                m.get("port")?.parse().ok()?,
+            ))
+        })
+        .collect())
+}
+
+async fn check_is_master(
+    conn: &mut MultiplexedConnection,
+    config: &ConnectionConfig,
+) -> Result<()> {
+    let role: redis::Value = redis::cmd("ROLE")
+        .query_async(conn)
+        .await
+        .map_err(|e| connect_error(e, config))?;
+    let is_master = match &role {
+        redis::Value::Array(parts) => parts
+            .first()
+            .and_then(|p| redis::from_redis_value_ref::<String>(p).ok())
+            .is_some_and(|r| r == "master"),
+        _ => false,
+    };
+    if is_master {
+        Ok(())
+    } else {
+        Err(CoreError::database(format!(
+            "The Sentinel named {} as the master, but that server is not a master now. Try again in a moment.",
+            config.target()
+        )))
+    }
 }
 
 fn reply_of(value: redis::Value) -> RedisReply {
@@ -351,9 +497,18 @@ pub async fn connect_key_value(config: ConnectionConfig) -> Result<Arc<KeyValueC
             .parse()
             .map_err(|_| CoreError::invalid("The database must be a number, such as 0."))?
     };
+    let by_sentinel = config.sentinel;
+    let config = if by_sentinel {
+        master_of(&config).await?
+    } else {
+        config
+    };
     let (config, tunnel) = crate::tunnel::through_tunnel(&config).await?;
     let opened = async {
         let mut conn = open(&config, database).await?;
+        if by_sentinel {
+            check_is_master(&mut conn, &config).await?;
+        }
         // A server that wants a password lets the connection open and
         // refuses the first command, so ask something now.
         redis::cmd("PING")

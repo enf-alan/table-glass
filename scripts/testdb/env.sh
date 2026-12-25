@@ -29,6 +29,12 @@ if [ -z "${TG_TEST_SQLITE_PATH:-}" ]; then
     TG_TEST_SQLITE_PATH="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)/build/testdb/tableglass.sqlite"
 fi
 
+# Two servers that let in only a client with a certificate, and the folder with
+# the certificates, made by scripts/testdb/up.sh. Without the folder their tests are skipped.
+: "${TG_TEST_POSTGRES_TLS_PORT:=54329}"
+: "${TG_TEST_VALKEY_TLS_PORT:=63799}"
+: "${TG_TEST_TLS_DIR:=$(dirname "$TG_TEST_SQLITE_PATH")/tls}"
+
 export TG_TEST_USER TG_TEST_PASSWORD TG_TEST_DATABASE \
     TG_TEST_POSTGRES_HOST TG_TEST_POSTGRES_PORT \
     TG_TEST_MYSQL_HOST TG_TEST_MYSQL_PORT \
@@ -36,4 +42,5 @@ export TG_TEST_USER TG_TEST_PASSWORD TG_TEST_DATABASE \
     TG_TEST_REDIS_HOST TG_TEST_REDIS_PORT \
     TG_TEST_VALKEY_HOST TG_TEST_VALKEY_PORT \
     TG_TEST_MONGODB_HOST TG_TEST_MONGODB_PORT \
-    TG_TEST_SQLITE_PATH
+    TG_TEST_SQLITE_PATH \
+    TG_TEST_POSTGRES_TLS_PORT TG_TEST_VALKEY_TLS_PORT TG_TEST_TLS_DIR
