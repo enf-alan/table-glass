@@ -17,6 +17,7 @@ struct WorkspaceView: View {
             if model.showsSidebar {
                 WorkspaceSidebar(model: model, style: style)
                     .background(style[.sidebarBackground])
+                    .keepsSize(.sidebar, in: model.panes)
                     .frame(minWidth: 230, idealWidth: 250, maxWidth: 420)
             }
             VSplitView {
@@ -28,6 +29,7 @@ struct WorkspaceView: View {
                 .background(style[.contentBackground])
                 if model.showsConsole {
                     ConsoleLogView(model: model, style: style)
+                        .keepsSize(.console, in: model.panes)
                         .frame(minHeight: 80, idealHeight: 170, maxHeight: 500)
                 }
             }
@@ -35,6 +37,7 @@ struct WorkspaceView: View {
             if model.showsDetail {
                 RightSidebar(model: model, style: style)
                     .background(style[.sidebarBackground])
+                    .keepsSize(.detail, in: model.panes)
                     .frame(minWidth: 240, idealWidth: 280, maxWidth: 640)
             }
         }
@@ -194,7 +197,7 @@ struct WorkspaceView: View {
                 if let query = model.queries[tab.id] {
                     QueryTabView(
                         model: query, style: style, canRun: model.runsSQL || model.link != .connected,
-                        addToQueries: { model.askName(.addCurrent) },
+                        panes: model.panes, addToQueries: { model.askName(.addCurrent) },
                         saveAs: { NSApp.sendAction(#selector(AppCommands.saveAs(_:)), to: nil, from: nil) }
                     )
                         .id(ObjectIdentifier(query))
@@ -881,40 +884,54 @@ struct ConsoleLogView: View {
         return formatter
     }()
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
+    private func bar(tight: Bool) -> some View {
+        HStack {
+            if !tight {
                 Text("Console log")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(style.secondary)
-                Picker("", selection: $model.consoleFilter) {
-                    ForEach(WorkspaceModel.ConsoleFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .labelsHidden()
-                .fixedSize()
-                .help("Queries: sent by you. Background: sent by TableGlass itself, to show rows, names and structure.")
-                .uiID("console.filter", text: model.consoleFilter.rawValue)
-                Spacer()
-                if let settings = model.settings {
-                    Toggle("Highlight syntax", isOn: Bindable(settings).consoleColors)
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-                        .font(.caption)
-                        .uiID("console.colors", text: settings.consoleColors ? "on" : "off")
-                }
-                Button {
-                    model.clearConsole()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(style.secondary)
-                .disabled(model.console.isEmpty)
-                .help("Clear")
-                .accessibilityLabel("Clear")
-                .uiID("console.clear")
+                    .fixedSize()
+            }
+            Picker("", selection: $model.consoleFilter) {
+                ForEach(WorkspaceModel.ConsoleFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
+            .fixedSize()
+            .help("Queries: sent by you. Background: sent by TableGlass itself, to show rows, names and structure.")
+            .uiID("console.filter", text: model.consoleFilter.rawValue)
+            Spacer()
+            if let settings = model.settings {
+                Toggle(tight ? "" : "Highlight syntax", isOn: Bindable(settings).consoleColors)
+                    .fixedSize()
+                    .help("Highlight syntax")
+                    .accessibilityLabel("Highlight syntax")
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+                    .uiID("console.colors", text: settings.consoleColors ? "on" : "off")
+            }
+            Button {
+                model.clearConsole()
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(style.secondary)
+            .disabled(model.console.isEmpty)
+            .help("Clear")
+            .accessibilityLabel("Clear")
+            .uiID("console.clear")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                bar(tight: false)
+                // A narrow pane: the title gives way, and the check box keeps its tooltip.
+                bar(tight: true)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)

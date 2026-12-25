@@ -9,6 +9,7 @@ struct QueryTabView: View {
     let canRun: Bool
     /// Saves the text as a saved query, or to a file of the user's choice.
     var settings = EditorSettings.shared
+    var panes: PaneLayout?
     var addToQueries: () -> Void = {}
     var saveAs: () -> Void = {}
 
@@ -24,6 +25,7 @@ struct QueryTabView: View {
                 currentStatement: settings.highlightsStatement ? { model.statementRange(in: $0, selection: $1) } : nil,
                 onVimState: { model.vimState = $0 }, onSave: { NSApp.sendAction(#selector(AppCommands.commitChanges(_:)), to: nil, from: nil) }
             )
+                .keepsSize(.editor, in: model.showsResults ? panes : nil)
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
                     if model.text.isEmpty {

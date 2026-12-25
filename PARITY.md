@@ -147,6 +147,7 @@ Compared so far:
 - 2026-12-25: New app icon: a stained glass window that is a table, with a golden header row and three columns.
 - 2026-12-25: Check for Updates built: the menu command, a daily check that can be switched off, and installing a release from GitHub. No release has been published yet. Not compared side by side with TablePlus.
 - 2026-12-25: Release 0.2.0 published. The editor suggests the columns of the table in front when the statement names no table yet, the right sidebar shows the details of a table when no row is selected, and the connection strip can be folded away. Which details TablePlus lists was not compared on screen.
+- 2026-12-25: The layout of a window is remembered: which of the left list, the right sidebar and the console are open, their sizes, and the height of the SQL editor above its results. A new window and the next start of the app begin with it. What TablePlus keeps was not compared on screen.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
