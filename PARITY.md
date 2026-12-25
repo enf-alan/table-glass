@@ -144,6 +144,7 @@ Compared so far:
 - 2026-12-25: Assistant built (Extras 1): the second tab of the right sidebar, on the Diagram and the Metrics Board too, and Preferences > AI Agent. GitHub Copilot is left out: it needs an app registered at GitHub. Tried with a stand-in provider only, not compared side by side with TablePlus.
 - 2026-12-25: Links built: TableGlass opens postgresql://, mysql:// and the other database links from apps and the shell, goes to the table and filter a link names, and opens SQLite files from Finder. A warning shows when the database host is the SSH server itself. Not compared side by side with TablePlus.
 - 2026-12-25: Connections completed: encrypted SQLite files (SQLCipher) with a question for the passphrase, MongoDB addresses with several hosts and mongodb+srv, client certificates and sign-in through an identity provider for MongoDB, the TLS server name and the dialect for old servers for MySQL. MongoDB before 4.2 is not supported and says so. Not compared side by side with TablePlus.
+- 2026-12-25: New app icon: a stained glass window that is a table, with a golden header row and three columns.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.

@@ -1,152 +1,107 @@
-// Draws the TableGlass icon: a glass table with one lit row on a deep gradient.
-//   swift scripts/icon/make-icon.swift <out.png>      (1024 x 1024)
-// scripts/icon/make-icon.sh turns the picture into app/Resources/AppIcon.icns.
+// Draws the TableGlass icon: a stained glass window that is a table, with a header row and three columns.
+//   swift scripts/icon/make-icon.swift <out.png> [small]      (1024 x 1024)
+// "small" is the same window, larger and with wider gaps, for sizes up to 64 pixels.
+// scripts/icon/make-icon.sh turns the two pictures into app/Resources/AppIcon.icns.
 import AppKit
+import SwiftUI
 
-let size: CGFloat = 1024
 let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon.png"
+let small = CommandLine.arguments.contains("small")
 
 let rep = NSBitmapImageRep(
-    bitmapDataPlanes: nil, pixelsWide: Int(size), pixelsHigh: Int(size), bitsPerSample: 8, samplesPerPixel: 4,
+    bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
 )!
-NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-let ctx = NSGraphicsContext.current!.cgContext
-let space = CGColorSpaceCreateDeviceRGB()
+let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+// y goes down from the top, as in the numbers below.
+ctx.translateBy(x: 0, y: 1024)
+ctx.scaleBy(x: 1, y: -1)
 
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-    CGColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
-}
-
-func gradient(_ stops: [(CGFloat, CGColor)]) -> CGGradient {
-    CGGradient(colorsSpace: space, colors: stops.map(\.1) as CFArray, locations: stops.map(\.0))!
+    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
 
 func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
-    CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect).cgPath
+}
+
+func fill(_ path: CGPath, _ fill: CGColor) {
+    ctx.addPath(path)
+    ctx.setFillColor(fill)
+    ctx.fillPath()
+}
+
+func stroke(_ path: CGPath, _ stroke: CGColor, _ width: CGFloat) {
+    ctx.addPath(path)
+    ctx.setStrokeColor(stroke)
+    ctx.setLineWidth(width)
+    ctx.strokePath()
+}
+
+func fill(_ path: CGPath, from first: CGColor, to last: CGColor, _ start: CGPoint, _ end: CGPoint) {
+    let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [first, last] as CFArray, locations: [0, 1])!
+    ctx.saveGState()
+    ctx.addPath(path)
+    ctx.clip()
+    ctx.drawLinearGradient(gradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    ctx.restoreGState()
+}
+
+func shadow(down: CGFloat, blur: CGFloat, _ shade: CGColor, _ draw: () -> Void) {
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -down), blur: blur, color: shade)
+    draw()
+    ctx.restoreGState()
 }
 
 // The body: the rounded square macOS icons have, with a soft shadow under it.
-let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-let bodyPath = rounded(body, 186)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x000000, 0.35))
-ctx.addPath(bodyPath)
-ctx.setFillColor(color(0x101635))
-ctx.fillPath()
-ctx.restoreGState()
+let body = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 186)
+shadow(down: 12, blur: 26, color(0, 0.32)) { fill(body, color(0x101117)) }
+fill(body, from: color(0x23252E), to: color(0x101117), CGPoint(x: 512, y: 100), CGPoint(x: 512, y: 924))
+
+// The panes: the header row in gold, the others each in a colour of its own.
+let panes: [[(UInt32, UInt32)]] = [
+    [(0xFFD84D, 0xF7A823), (0xFFD84D, 0xF7A823), (0xFFD84D, 0xF7A823)],
+    [(0x4FB4FF, 0x1B6FE0), (0xFF6B5C, 0xDE2F43), (0x5FE0B0, 0x159A78)],
+    [(0xB48CFF, 0x6A3FD8), (0x54D6E8, 0x128DB4), (0xFF9D5C, 0xEE5F22)],
+]
+let widths: [CGFloat] = [0.27, 0.43, 0.30], heights: [CGFloat] = [0.24, 0.38, 0.38]
+let gap: CGFloat = small ? 30 : 20
+let window = CGRect(x: 512, y: 512, width: 0, height: 0).insetBy(dx: small ? -338 : -298, dy: small ? -338 : -298)
+let frame = rounded(window, small ? 84 : 74)
 
 ctx.saveGState()
-ctx.addPath(bodyPath)
+ctx.addPath(body)
 ctx.clip()
-// Deep gradient, top left to bottom right.
-ctx.drawLinearGradient(
-    gradient([(0, color(0x3B2A8F)), (0.45, color(0x1B2A6B)), (1, color(0x0A7C8C))]),
-    start: CGPoint(x: body.minX, y: body.maxY), end: CGPoint(x: body.maxX, y: body.minY), options: []
-)
-// Two glows behind the glass.
-ctx.drawRadialGradient(
-    gradient([(0, color(0x8E6BFF, 0.75)), (1, color(0x8E6BFF, 0))]),
-    startCenter: CGPoint(x: 330, y: 760), startRadius: 0, endCenter: CGPoint(x: 330, y: 760), endRadius: 420, options: []
-)
-ctx.drawRadialGradient(
-    gradient([(0, color(0x27E0D0, 0.65)), (1, color(0x27E0D0, 0))]),
-    startCenter: CGPoint(x: 760, y: 270), startRadius: 0, endCenter: CGPoint(x: 760, y: 270), endRadius: 430, options: []
-)
-
-// The glass pane that holds the table.
-let pane = CGRect(x: 212, y: 232, width: 600, height: 560)
-let panePath = rounded(pane, 76)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 44, color: color(0x050A24, 0.55))
-ctx.addPath(panePath)
-ctx.setFillColor(color(0xFFFFFF, 0.13))
-ctx.fillPath()
-ctx.restoreGState()
-ctx.saveGState()
-ctx.addPath(panePath)
+// The light that falls through it.
+shadow(down: 0, blur: small ? 0 : 70, color(0xFF8A5C, small ? 0 : 0.35)) { fill(frame, color(0x15161C)) }
+ctx.addPath(frame)
 ctx.clip()
-ctx.drawLinearGradient(
-    gradient([(0, color(0xFFFFFF, 0.30)), (0.5, color(0xFFFFFF, 0.07)), (1, color(0xFFFFFF, 0.14))]),
-    start: CGPoint(x: pane.minX, y: pane.maxY), end: CGPoint(x: pane.maxX, y: pane.minY), options: []
-)
-ctx.restoreGState()
-
-// The table: a header and four rows of three cells. The third row is lit.
-let inset: CGFloat = 44, gap: CGFloat = 16
-let grid = pane.insetBy(dx: inset, dy: inset)
-let rows = 5
-let rowHeight = (grid.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
-let widths: [CGFloat] = [0.24, 0.44, 0.32]
-let lit = 2
-for row in 0..<rows {
-    let y = grid.maxY - CGFloat(row + 1) * rowHeight - CGFloat(row) * gap
-    var x = grid.minX
-    let usable = grid.width - gap * CGFloat(widths.count - 1)
-    if row == lit {
-        // The lit row is one bar of light with a glow.
-        let bar = CGRect(x: grid.minX - 10, y: y - 6, width: grid.width + 20, height: rowHeight + 12)
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 46, color: color(0x5FF5E6, 0.95))
-        ctx.addPath(rounded(bar, 30))
-        ctx.setFillColor(color(0xBFFFF6, 0.95))
-        ctx.fillPath()
-        ctx.restoreGState()
-        ctx.saveGState()
-        ctx.addPath(rounded(bar, 30))
-        ctx.clip()
-        ctx.drawLinearGradient(
-            gradient([(0, color(0xFFFFFF, 1)), (1, color(0x7DF3E6, 1))]),
-            start: CGPoint(x: bar.minX, y: bar.maxY), end: CGPoint(x: bar.maxX, y: bar.minY), options: []
-        )
-        ctx.restoreGState()
+var y = window.minY
+for (row, height) in heights.enumerated() {
+    let h = (window.height - 2 * gap) * height
+    var x = window.minX
+    for (column, width) in widths.enumerated() {
+        let w = (window.width - 2 * gap) * width
+        let (light, deep) = panes[row][column]
+        fill(rounded(CGRect(x: x, y: y, width: w, height: h), 16), from: color(light), to: color(deep), CGPoint(x: x, y: y), CGPoint(x: x + w * 0.6, y: y + h))
+        x += w + gap
     }
-    for (column, part) in widths.enumerated() {
-        let width = usable * part
-        let cell = CGRect(x: x, y: y, width: width, height: rowHeight)
-        x += width + gap
-        if row == lit {
-            // Marks of the cells on the bar of light.
-            let mark = CGRect(x: cell.minX + 18, y: cell.midY - 9, width: cell.width * (column == 1 ? 0.62 : 0.5), height: 18)
-            ctx.addPath(rounded(mark, 9))
-            ctx.setFillColor(color(0x12407A, 0.55))
-            ctx.fillPath()
-            continue
-        }
-        ctx.addPath(rounded(cell, 20))
-        ctx.setFillColor(color(0xFFFFFF, row == 0 ? 0.42 : 0.17))
-        ctx.fillPath()
-        ctx.addPath(rounded(cell.insetBy(dx: 1.5, dy: 1.5), 19))
-        ctx.setStrokeColor(color(0xFFFFFF, row == 0 ? 0.55 : 0.22))
-        ctx.setLineWidth(3)
-        ctx.strokePath()
-    }
+    y += h + gap
 }
+// A reflection across the glass.
+let shine = CGMutablePath()
+shine.addLines(between: [CGPoint(x: window.minX, y: window.minY + 286), CGPoint(x: window.minX, y: window.minY), CGPoint(x: window.minX + 426, y: window.minY)])
+shine.closeSubpath()
+ctx.setBlendMode(.softLight)
+fill(shine, color(0xFFFFFF, 0.55))
+ctx.restoreGState()
 
-// The pane's edge: bright at the top left, as glass catches light.
+// The light on the body's edge, which also sets the icon off from a dark Dock.
 ctx.saveGState()
-ctx.addPath(rounded(pane.insetBy(dx: 2.5, dy: 2.5), 74))
-ctx.setLineWidth(5)
-ctx.replacePathWithStrokedPath()
+ctx.addPath(body)
 ctx.clip()
-ctx.drawLinearGradient(
-    gradient([(0, color(0xFFFFFF, 0.95)), (0.5, color(0xFFFFFF, 0.18)), (1, color(0xFFFFFF, 0.5))]),
-    start: CGPoint(x: pane.minX, y: pane.maxY), end: CGPoint(x: pane.maxX, y: pane.minY), options: []
-)
+stroke(body, color(0xFFFFFF, 0.28), small ? 14 : 5)
 ctx.restoreGState()
 
-// A sheen over the top of the body.
-ctx.drawLinearGradient(
-    gradient([(0, color(0xFFFFFF, 0.16)), (1, color(0xFFFFFF, 0))]),
-    start: CGPoint(x: 512, y: body.maxY), end: CGPoint(x: 512, y: body.midY + 120), options: []
-)
-ctx.restoreGState()
-
-// The body's own edge.
-ctx.addPath(rounded(body.insetBy(dx: 2, dy: 2), 184))
-ctx.setStrokeColor(color(0xFFFFFF, 0.22))
-ctx.setLineWidth(4)
-ctx.strokePath()
-
-NSGraphicsContext.current = nil
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
