@@ -149,6 +149,7 @@ Compared so far:
 - 2026-12-25: Release 0.2.0 published. The editor suggests the columns of the table in front when the statement names no table yet, the right sidebar shows the details of a table when no row is selected, and the connection strip can be folded away. Which details TablePlus lists was not compared on screen.
 - 2026-12-25: The layout of a window is remembered: which of the left list, the right sidebar and the console are open, their sizes, and the height of the SQL editor above its results. A new window and the next start of the app begin with it. What TablePlus keeps was not compared on screen.
 - 2026-12-25: JSON in any column, also in Redis and Valkey strings, shows beautified in the right sidebar, with a button for the raw value, and in a popover while the pointer rests on a cell. Auto Pretty JSON is on by default. The title in the toolbar drags the window, and its popover opens below it.
+- 2026-12-25: The connection strip has a + button that opens a connection in the same window, also when another window has it open. Its icons can be dragged: to another place, into the strip of another window (a window without any left closes, the connection stays open), or out to a window of their own. Esc puts the icon back.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
