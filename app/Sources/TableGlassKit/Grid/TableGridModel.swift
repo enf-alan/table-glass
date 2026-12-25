@@ -955,7 +955,7 @@ public final class TableGridModel {
     @ObservationIgnored public var keyboardLineID: UUID?
 
     /// The keys of the filter bar, while one of its fields has the keyboard.
-    public enum FilterKey: Sendable { case clone, remove, previous, next, toggle, applyAny }
+    public enum FilterKey: Sendable { case clone, remove, previous, next, toggle, applyAll, applyAny }
 
     @discardableResult
     public func filterKey(_ key: FilterKey) async -> Bool {
@@ -969,6 +969,7 @@ public final class TableGridModel {
         case .previous: focusedLineID = filterLines[max(index - 1, 0)].id
         case .next: focusedLineID = filterLines[min(index + 1, filterLines.count - 1)].id
         case .toggle: filterLines[index].isOn.toggle()
+        case .applyAll: await applyAllFilters()
         case .applyAny: await applyAllFilters(matchingAny: true)
         }
         return true

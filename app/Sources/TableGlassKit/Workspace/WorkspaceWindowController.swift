@@ -845,6 +845,7 @@ final class WorkspaceWindow: NSWindow {
             let key: TableGridModel.FilterKey? = switch (keys, event.keyCode) {
             case ([.command], 126): .previous
             case ([.command], 125): .next
+            case ([.command], 36): .applyAll
             case ([.command, .shift], 36): .applyAny
             case ([.command], _) where letter == "i": .clone
             case ([.command, .shift], _) where letter == "i": .remove

@@ -16,6 +16,10 @@ public struct CompletionCatalog: Equatable, Sendable {
     public var columns: [String: [String]]
     /// The other schemas.
     public var schemas: [String] = []
+    /// The databases of the server.
+    public var databases: [String] = []
+    /// The names are MongoDB collections.
+    public var isMongo = false
     /// Written before a suggested table, when the setting asks for it.
     public var prefix: String?
     public var snippets: [QuerySnippet] = []
@@ -114,7 +118,7 @@ public enum SQLCompleter {
         let previous = whole.substring(with: NSRange(location: wordStart, length: before - wordStart)).lowercased()
 
         // By the table's own name, also when the schema is put before it.
-        let tables = matching(catalog.tables).map { name in catalog.prefix.map { "\($0).\(name)" } ?? name } + matching(catalog.schemas)
+        let tables = matching(catalog.tables).map { name in catalog.prefix.map { "\($0).\(name)" } ?? name } + matching(catalog.schemas) + matching(catalog.databases)
         var snippets: [String: URL] = [:]
         for snippet in catalog.snippets where !needle.isEmpty && snippet.word.lowercased().hasPrefix(needle) {
             snippets["\(snippet.word) (\(snippet.name))"] = snippet.file

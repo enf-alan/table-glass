@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 913 built, 75 partly, 192 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 946 built, 66 partly, 169 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -108,6 +108,10 @@ Compared so far:
   estimated row count, the console filter and colours, CSV defaults. Not known from TablePlus, so chosen here: the estimate
   starts at 1,000,000 rows, the progress styles are Line, Spinner and None, and the console segments are All, Queries and
   Background.
+- 2026-12-24, SQL editor text: line numbers, folding, several carets, the current statement, invisible characters, Vim keys,
+  tabular formatting, suggestions for MongoDB and for databases and schemas, the row limit per connection. Which Vim
+  commands TablePlus supports is not known, so chosen here: motions, d c y with motions and text objects, visual modes,
+  put, undo and repeat. ⌘↩ in the filter bar did not apply the lines and now does. Rows found already built were corrected.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -196,7 +200,7 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | MENU-33 | Paste the clipboard into the selected cells | Menu "Edit > Paste to Selected Cells" ⇧⌘V | all | open, built |
 | MENU-34 | Select the word under the caret | Menu "Edit > Select Word" (no key) | all | open, built |
 | MENU-35 | Select every occurrence of the current word | Menu "Edit > Select all Words" ⌃⌘G | all | open, built |
-| MENU-36 | Delete the selection (rows, items, text) | Menu "Edit > Delete" ⌘⌫ | all | open, partly: Deletes selected text and selected grid rows; selected items of the item list are not deleted by this command |
+| MENU-36 | Delete the selection (rows, items, text) | Menu "Edit > Delete" ⌘⌫ | all | open, built |
 | MENU-37 | Select all | Menu "Edit > Select All" ⌘A | all | open, built |
 | MENU-38 | Comment or uncomment the current lines | Menu "Edit > Toggle Line Comment" ⌘/ | all | open, built |
 | MENU-39 | Wrap or unwrap the selection in a block comment | Menu "Edit > Toggle Block Comment" ⌥⌘/ | all | open, built |
@@ -1139,10 +1143,10 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-04 | Run all statements | ⇧⌘↩; menu "Connection > Run All Queries"; run button menu "Run All" | all | open, built |
 | SQL-05 | Run with the main button; its label shows the default action and its key | Run button in the bar under the editor | all | open, built |
 | SQL-06 | Choose which action the main run button does: run current or run all | Run button menu > "Default > Run Current" or "Run All" | all | open, built |
-| SQL-07 | Go to the key settings for the run shortcuts | Run button menu > "Default > Change Shortcut Keys..." | all | open, not built: The run button menu has no Change Shortcut Keys item |
+| SQL-07 | Go to the key settings for the run shortcuts | Run button menu > "Default > Change Shortcut Keys..." | all | open, built |
 | SQL-08 | Stop a running query: while it runs the run button turns into a cancel button | Click the button while a query runs | all | open, built |
 | SQL-09 | Open the running queries sheet, where a query can be stopped | ⌘.; menu "Tools > Process List" | PG, MySQL | open, built |
-| SQL-10 | Limit how many rows a query returns: no limit, 100, 500, 1,000, 5,000, 10,000, 50,000, 100,000 or 500,000; remembered per connection | Row limit menu button in the bar under the editor | SQL; Redis ? | open, partly: The row limit list is there but the choice is kept per editor tab only and is not remembered per connection |
+| SQL-10 | Limit how many rows a query returns: no limit, 100, 500, 1,000, 5,000, 10,000, 50,000, 100,000 or 500,000; remembered per connection | Row limit menu button in the bar under the editor | SQL; Redis ? | open, built |
 | SQL-11 | Stop at the first failing statement, or go on with the next ones | Editor settings button > "Return on Error" | all | open, built |
 | SQL-12 | A command to explain the current query ? | ? | ? | open, built |
 
@@ -1152,9 +1156,9 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | --- | --- | --- | --- | --- |
 | SQL-13 | Colour the text by syntax, following the theme | Editor | all | open, built |
 | SQL-14 | Show the caret position as line, column and offset | Status text under the editor | all | open, built |
-| SQL-15 | Fold and unfold blocks of text | Gutter at the left of the editor | all | open, not built: The editor has no gutter and no folding |
-| SQL-16 | Highlight the statement that ⌘↩ would run | Editor settings button > "Highlight current Query" | all | open, not built: The statement at the caret is not highlighted and there is no such setting |
-| SQL-17 | Show spaces, tabs and line ends | Editor settings button > "Show invisible Characters" | all | open, not built: There is no option to show spaces tabs and line ends |
+| SQL-15 | Fold and unfold blocks of text | Gutter at the left of the editor | all | open, built |
+| SQL-16 | Highlight the statement that ⌘↩ would run | Editor settings button > "Highlight current Query" | all | open, built |
+| SQL-17 | Show spaces, tabs and line ends | Editor settings button > "Show invisible Characters" | all | open, built |
 | SQL-18 | Wrap long lines | Editor settings button > "Wrap lines to Editor Width" | all | open, built |
 | SQL-19 | Set the font size from a list: 9, 10, 11, 12, 13, 14, 15, 16, 18, 24, 28, 34, 48 | Editor settings button > "Font Size" | all | open, built |
 | SQL-20 | Make the font bigger or smaller with keys | ⌘= and ⌘-; menu "Edit > Increase Font Size", "Decrease Font Size" | all | open, built |
@@ -1163,16 +1167,16 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-23 | Find in the text | ⌘F; ⌘G next; ⇧⌘G previous | all | open, built |
 | SQL-24 | Find and replace in the text | ⌥⌘F | all | open, built |
 | SQL-25 | Use the selection as the search text; scroll to the selection | Menu "Edit > Find > Use Selection for Find"; ⌘J | all | open, built |
-| SQL-26 | Add a caret at another place | ⌘-click | all | open, not built: Command-click does not add a caret |
-| SQL-27 | Add carets in a column | ⌥-drag; ⌃⇧↑ and ⌃⇧↓ | all | open, not built: No column carets: neither Option-drag carets nor Control-Shift-Up and Down are handled by the editor |
-| SQL-28 | Select the next occurrence of the current word and add a caret there | ⌘D | all | open, not built: Command-D does not select the next occurrence in the editor (it is Duplicate Rows) |
+| SQL-26 | Add a caret at another place | ⌘-click | all | open, built |
+| SQL-27 | Add carets in a column | ⌥-drag; ⌃⇧↑ and ⌃⇧↓ | all | open, built |
+| SQL-28 | Select the next occurrence of the current word and add a caret there | ⌘D | all | open, built |
 | SQL-29 | Select all occurrences of the current word | ⌃⌘G; menu "Edit > Select all Words" | all | open, built |
-| SQL-30 | Go back to one caret | Esc | all | open, not built: Esc opens or closes the suggestion list and does not go back to one caret |
+| SQL-30 | Go back to one caret | Esc | all | open, built |
 | SQL-31 | Select the word at the caret | Menu "Edit > Select Word" | all | open, built |
 | SQL-32 | Change the case of the selection: upper, lower, capitalized | Menu "Edit > Transformations" | all | open, built |
 | SQL-33 | Insert the closing bracket or quote automatically | Setting "Automatically insert closing braces and quotes" | all | open, built |
 | SQL-34 | Indent with tabs or spaces, 2, 4, 6 or 8 wide | Beautify menu > "Indent with", "Indent width"; Settings > Editor | all | open, built |
-| SQL-35 | Key binding: Sublime style (default) or Vim (supported Vim commands ?) | Editor settings button > "Key binding" > "Sublime (Default)", "Vim" | all | open, not built: There is no key binding choice and no Vim mode |
+| SQL-35 | Key binding: Sublime style (default) or Vim (supported Vim commands ?) | Editor settings button > "Key binding" > "Sublime (Default)", "Vim" | all | open, built |
 | SQL-36 | Context menu of the editor text (items ?) | Right-click in the editor | all | open, unsure: The editor has no context menu of its own; only the standard text menu of macOS shows |
 | SQL-37 | Show or hide the result pane | `` ⌃` ``; menu "View > Toggle sidebars > Toggle Query Results Pane" | all | open, built |
 
@@ -1182,7 +1186,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | --- | --- | --- | --- | --- |
 | SQL-38 | Reformat the SQL so it is easy to read | Button "Beautify"; ⌘I | SQL; Redis ?; Mongo ? | open, built |
 | SQL-39 | Squeeze the SQL onto as few characters as possible | Beautify menu > "Uglify"; ⇧⌘I | SQL; Redis ?; Mongo ? | open, built |
-| SQL-40 | Formatting style: standard, or keywords lined up in a column, left or right aligned | Beautify menu > "Indent type" > "Standard", "Tabular Left", "Tabular Right" | SQL; Redis ?; Mongo ? | open, not built: The Beautify menu has no Indent type; only one layout exists |
+| SQL-40 | Formatting style: standard, or keywords lined up in a column, left or right aligned | Beautify menu > "Indent type" > "Standard", "Tabular Left", "Tabular Right" | SQL; Redis ?; Mongo ? | open, built |
 | SQL-41 | Write keywords in upper case automatically | Editor settings button > "Autocomplete options > Automatically uppercase keywords"; Settings > Editor | SQL | open, built |
 | SQL-42 | Say when the text cannot be formatted | Message after ⌘I on text that cannot be parsed | SQL | open, built |
 
@@ -1190,10 +1194,10 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SQL-43 | Suggest names while typing: databases, schemas, tables, views, columns, functions, procedures, keywords | Type in the editor | SQL; Mongo; Redis ? | open, partly: Tables views columns functions and keywords are suggested for SQL; databases and schemas are not and nothing is suggested on MongoDB or Redis |
+| SQL-43 | Suggest names while typing: databases, schemas, tables, views, columns, functions, procedures, keywords | Type in the editor | SQL; Mongo; Redis ? | open, partly: SQL and MongoDB are done; nothing is suggested on Redis, and it is not known whether TablePlus does |
 | SQL-44 | Suggest the columns of the tables named in the statement, also through table aliases | Type after a table or alias name and a dot | SQL | open, built |
 | SQL-45 | Suggest saved queries by their keywords | Type a keyword set in the saved query window | SQL; Mongo; Redis ? | open, built |
-| SQL-46 | Suggest collections and shell methods | Type in the editor | Mongo | open, not built: Suggestions are off when the editor is not SQL so no collections or shell methods are suggested |
+| SQL-46 | Suggest collections and shell methods | Type in the editor | Mongo | open, built |
 | SQL-47 | Open or close the suggestion list by hand | Esc | SQL; Mongo; Redis ? | open, built |
 | SQL-48 | Move in the suggestion list | ⌃N and ⌃P | SQL; Mongo; Redis ? | open, built |
 | SQL-49 | Accept a suggestion with Return, Tab or either, as set | Return or Tab; Settings > Editor > "Complete Key" | SQL; Mongo; Redis ? | open, built |
@@ -1295,7 +1299,7 @@ Windows are quoted from the export and import wizard nibs.
 | IMEX-24 | One-table SQL export: add a drop statement, the table structure, the table content | SQL tab: "Drop table if exists", "Include table structure", "Include table content" | SQL | open, not built: The one-table SQL export writes only INSERT statements; there are no options for drop table and table structure |
 | IMEX-25 | Tell the user that a SQL export does not cover every database feature and that a backup does | SQL tab, note | SQL | open, built |
 | IMEX-26 | Export a query result with a choice of fields | Result pane "Export..." > "Export Result"; window "Export result" | SQL; Redis ?; Mongo ? | open, partly: A result is exported with a choice of fields only through the grid context menu item Export current page; there is no Export button in the result pane and the window is not titled Export result |
-| IMEX-27 | Export the results of all result tabs | Result pane "Export..." > "Export Results from All Tabs"; window "Export multiple results" | SQL; Redis ?; Mongo ? | open, not built: There is no export of the results of all result tabs |
+| IMEX-27 | Export the results of all result tabs | Result pane "Export..." > "Export Results from All Tabs"; window "Export multiple results" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-28 | Export the rows that match the current filter; the window shows the condition | Filter bar button "Export"; window "Export filter result" with "Conditions" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-29 | Export the rows of the current page | Grid context menu > "Export current page..." | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-30 | The same format tabs and CSV options in each of these windows | Export windows | SQL; Redis ?; Mongo ? | open, built |
@@ -1524,7 +1528,7 @@ The docs describe these two views for MongoDB and Redis together (and for two en
 | --- | --- | --- | --- | --- |
 | MONGO-25 | Choose the editor syntax: shell style JavaScript or a command document | Syntax menu under the editor: "Mongo Shell (Javascript)", "Mongo Command" | Mongo | open, partly: Both syntaxes are accepted (text starting with a brace is a command document) but there is no syntax menu under the editor |
 | MONGO-26 | Run a command document (input form and result layout ?) | Syntax "Mongo Command", then ⌘↩ | Mongo | open, built |
-| MONGO-27 | Suggest collection names and shell methods while typing | Type in the editor | Mongo | open, not built: Suggestions are off when the editor is not SQL |
+| MONGO-27 | Suggest collection names and shell methods while typing | Type in the editor | Mongo | open, built |
 | MONGO-28 | Shell: read with find, findOne, aggregate, count, distinct, estimatedDocumentCount ? | Editor, shell syntax | Mongo | open, built |
 | MONGO-29 | Shell: cursor helpers sort, limit, skip, hint, pretty, explain ? | Editor, shell syntax | Mongo | open, partly: sort limit skip and pretty are handled; hint and explain are refused as not known |
 | MONGO-30 | Shell: write with updateOne, updateMany, replaceOne, deleteOne, deleteMany, bulkWrite ? | Editor, shell syntax | Mongo | open, partly: updateOne updateMany replaceOne deleteOne and deleteMany are handled; bulkWrite is not |
@@ -1654,8 +1658,8 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-26 | Key that accepts a suggestion: Enter or Tab, Enter only, Tab only | Editor > "Complete Key" | all | open, built |
 | PREF-27 | Indent with spaces or tabs | Editor > "Indent with": "Spaces", "Tabs" | all | open, built |
 | PREF-28 | Indent width: 2, 4, 6 or 8 spaces | Editor > indent width popup | all | open, built |
-| PREF-29 | Formatting style: Standard, Tabular Left, Tabular Right; a note says the tabular styles use a fixed width and ignore the indent settings | Editor > "Indent type" | all | open, not built: No Indent type (formatting style) setting |
-| PREF-30 | Key binding: Sublime (default) or Vim | Editor > "Key binding" | all | open, not built: No Key binding setting and no Vim mode |
+| PREF-29 | Formatting style: Standard, Tabular Left, Tabular Right; a note says the tabular styles use a fixed width and ignore the indent settings | Editor > "Indent type" | all | open, built |
+| PREF-30 | Key binding: Sublime (default) or Vim | Editor > "Key binding" | all | open, built |
 | PREF-31 | Query parameters on or off | Editor > "Query params" > "Enable query params" | all | open, built |
 | PREF-32 | Look for parameters inside quoted text | Editor > "Query params" > "Allow searching for variables in quoted strings" | all | open, built |
 | PREF-33 | Parameter format, one of six, with an example line | Editor > "Variable format", "Example" | all | open, built |
@@ -1768,7 +1772,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-24 | Paste | ⌘V | Everywhere | menu nib, nib (context menu) | open, built |
 | KEY-25 | Paste to selected cells | ⇧⌘V | Grids | menu nib, nib (context menu) | open, built |
 | KEY-26 | Select all occurrences of the word | ⌃⌘G | SQL editor | menu nib, docs | open, built |
-| KEY-27 | Delete | ⌘⌫ | Everywhere | menu nib, nib (item list menu) | open, partly: Cmd-Backspace deletes selected text and grid rows, not the selected items of the item list |
+| KEY-27 | Delete | ⌘⌫ | Everywhere | menu nib, nib (item list menu) | open, built |
 | KEY-28 | Select all | ⌘A | Everywhere | menu nib | open, built |
 | KEY-29 | Toggle line comment | ⌘/ | SQL editor | menu nib, docs | open, built |
 | KEY-30 | Toggle block comment | ⌥⌘/ | SQL editor | menu nib, docs | open, built |
@@ -1786,7 +1790,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | ID | Action | Default shortcut | Where it works | Confirmed by | Status |
 | --- | --- | --- | --- | --- | --- |
 | KEY-39 | Toggle left sidebar | ⌘0 | Workspace | menu nib, nib (toolbar tooltip), docs | open, built |
-| KEY-40 | Toggle right sidebar (row detail) | Space | Workspace, when no text is being typed | menu nib, nib (toolbar tooltip), docs | open, partly: The Toggle Right Sidebar item works from the menu and toolbar, but no code handles the Space key |
+| KEY-40 | Toggle right sidebar (row detail) | Space | Workspace, when no text is being typed | menu nib, nib (toolbar tooltip), docs | open, built |
 | KEY-41 | Toggle bottom sidebar (console log) | ⌃⌘C | Workspace | menu nib, nib (toolbar tooltip), docs | open, built |
 | KEY-42 | Toggle query results pane | `` ⌃` `` | SQL editor | menu nib | open, built |
 | KEY-43 | Process list; cancel running queries | ⌘. | Workspace | menu nib, docs | open, built |
@@ -1828,8 +1832,8 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | ID | Action | Default shortcut | Where it works | Confirmed by | Status |
 | --- | --- | --- | --- | --- | --- |
 | KEY-71 | Open the selected item | Space | Item list | docs | open, not built: No Space key handler in the item list (an item opens when it is selected) |
-| KEY-72 | Delete the selected items | ⌘⌫ or Delete | Item list | nib (context menu) for ⌘⌫; docs for Delete | open, partly: The Delete key asks to delete the one selected item; Cmd-Backspace does not act on items |
-| KEY-73 | Truncate the selected tables | ⌥⌫ | Item list | nib (context menu) | open, partly: Truncate is in the item's context menu but Option-Backspace is not bound |
+| KEY-72 | Delete the selected items | ⌘⌫ or Delete | Item list | nib (context menu) for ⌘⌫; docs for Delete | open, built |
+| KEY-73 | Truncate the selected tables | ⌥⌫ | Item list | nib (context menu) | open, built |
 
 ### Data grid
 
@@ -1857,14 +1861,14 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 
 | ID | Action | Default shortcut | Where it works | Confirmed by | Status |
 | --- | --- | --- | --- | --- | --- |
-| KEY-91 | Add a filter line (clone the current one) | ⌘I | Filter bar | nib (hint line, tooltip), docs | open, partly: The plus button clones a filter line; Cmd-I is not bound in the filter bar (it goes to Edit > Add Row) |
-| KEY-92 | Remove the filter line | ⇧⌘I | Filter bar | nib (hint line, tooltip), docs | open, partly: The minus button removes a filter line; Shift-Cmd-I is not bound in the filter bar |
+| KEY-91 | Add a filter line (clone the current one) | ⌘I | Filter bar | nib (hint line, tooltip), docs | open, built |
+| KEY-92 | Remove the filter line | ⇧⌘I | Filter bar | nib (hint line, tooltip), docs | open, built |
 | KEY-93 | Apply the current line | Return | Filter bar | nib (tooltip), docs | open, built |
-| KEY-94 | Apply all checked lines with AND | ⌘↩ | Filter bar | nib (menu, hint line), docs | open, unsure: Apply All has the Cmd-Return shortcut in FilterBarView, but WorkspaceWindow.performKeyEquivalent takes Cmd-Return first for Run Current Query, so it may never reach the button; needs a run to settle |
-| KEY-95 | Apply all checked lines with OR | ⇧⌘↩ | Filter bar | nib (menu), docs | open, not built: No apply with OR and no Shift-Cmd-Return in the filter bar |
-| KEY-96 | Line above | ⌘↑ | Filter bar | nib (hint line), docs | open, not built: No key to move to the filter line above |
-| KEY-97 | Line below | ⌘↓ | Filter bar | nib (hint line), docs | open, not built: No key to move to the filter line below |
-| KEY-98 | Include or exclude the line | ⌘B | Filter bar | nib (hint line, tooltip), docs | open, partly: Each filter line has the include checkbox but Cmd-B is not bound |
+| KEY-94 | Apply all checked lines with AND | ⌘↩ | Filter bar | nib (menu, hint line), docs | open, built |
+| KEY-95 | Apply all checked lines with OR | ⇧⌘↩ | Filter bar | nib (menu), docs | open, built |
+| KEY-96 | Line above | ⌘↑ | Filter bar | nib (hint line), docs | open, built |
+| KEY-97 | Line below | ⌘↓ | Filter bar | nib (hint line), docs | open, built |
+| KEY-98 | Include or exclude the line | ⌘B | Filter bar | nib (hint line, tooltip), docs | open, built |
 | KEY-99 | Open the column popup | ⌘← | Filter bar | docs | open, not built: No key opens the column popup of a filter line |
 | KEY-100 | Open the operator popup | ⌘→ | Filter bar | docs | open, not built: No key opens the operator popup of a filter line |
 | KEY-101 | Leave the filter bar | Esc | Filter bar | nib (hint line), docs | open, built |
@@ -1891,11 +1895,11 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-112 | Open or close the suggestion list | Esc | SQL editor | docs | open, built |
 | KEY-113 | Next and previous suggestion | ⌃N and ⌃P | Suggestion list | docs | open, built |
 | KEY-114 | Accept a suggestion | Return or Tab (setting) | Suggestion list | docs | open, built |
-| KEY-115 | Add a caret | ⌘-click | SQL editor | docs | open, not built: No Cmd-click to add a caret in the editor |
-| KEY-116 | Add carets in a column | ⌥-drag; ⌃⇧↑ and ⌃⇧↓ | SQL editor | docs | open, not built: No column carets (Option-drag or Ctrl-Shift-arrows) |
-| KEY-117 | Select the next occurrence of the word | ⌘D | SQL editor | docs | open, not built: Cmd-D in the editor does not select the next occurrence (only Select all Words exists) |
-| KEY-118 | Back to one caret | Esc | SQL editor | docs | open, not built: No multi-caret mode to leave; Esc in the editor opens the suggestion list |
-| KEY-119 | Apply in the Variables window | ⌘↩ | Variables window | nib (button title) | open, not built: No Variables window |
+| KEY-115 | Add a caret | ⌘-click | SQL editor | docs | open, built |
+| KEY-116 | Add carets in a column | ⌥-drag; ⌃⇧↑ and ⌃⇧↓ | SQL editor | docs | open, built |
+| KEY-117 | Select the next occurrence of the word | ⌘D | SQL editor | docs | open, built |
+| KEY-118 | Back to one caret | Esc | SQL editor | docs | open, built |
+| KEY-119 | Apply in the Variables window | ⌘↩ | Variables window | nib (button title) | open, built |
 | KEY-120 | Save in the saved query window | ⌘S | Saved query window | docs | open, partly: Cmd-S writes an opened saved query from its editor tab; there is no separate saved query window |
 
 ### Open Anything, jump bar and other panels

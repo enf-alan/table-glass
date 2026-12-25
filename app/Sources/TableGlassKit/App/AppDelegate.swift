@@ -369,6 +369,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsWindow?.model.pane = .themes
     }
 
+    /// "Change Shortcut Keys..." in the run menu of an editor.
+    @objc func showKeymapSettings(_ sender: Any?) {
+        showPreferences(sender)
+        settingsWindow?.model.search = ""
+        settingsWindow?.model.pane = .keymap
+    }
+
     @objc func openChangelogs(_ sender: Any?) {
         NSWorkspace.shared.open(URL(string: "https://github.com/enf-alan/table-glass/releases")!)
     }

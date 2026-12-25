@@ -207,7 +207,7 @@ struct DatabaseSwitcherView: View {
                         let picked = database.name == model.selectedDatabase
                         HStack(spacing: 8) {
                             Image(systemName: "cylinder")
-                                .foregroundStyle(picked ? Color.white : Color.secondary)
+                                .foregroundStyle(picked ? .white : .secondary)
                             Text(database.name)
                                 .lineLimit(1)
                             if let detail = database.detail {

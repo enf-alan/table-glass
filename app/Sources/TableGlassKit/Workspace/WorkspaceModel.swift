@@ -693,6 +693,8 @@ public final class WorkspaceModel {
                 self?.logStatement(sql, outcome: outcome, kind: .query)
                 self?.library?.record(sql)
             }
+            if let kept = keptRowLimit { made.rowLimit = kept > 0 ? kept : nil }
+            made.onRowLimit = { [weak self] in self?.keptRowLimit = $0 ?? 0 }
             made.timeLimit = { [weak self] in self?.settings?.queryTimeout ?? 0 }
             made.onFailure = { [weak self] in Task { await self?.checkLink() } }
             made.onAutoSave = { [weak self, weak made] in
@@ -716,6 +718,12 @@ public final class WorkspaceModel {
             }
             queries[tab] = made
         }
+    }
+
+    /// The row limit last chosen on this connection; 0 is no limit.
+    private var keptRowLimit: Int? {
+        get { pinDefaults.object(forKey: "query.rowLimit.\(connection.id.uuidString)") as? Int }
+        set { pinDefaults.set(newValue, forKey: "query.rowLimit.\(connection.id.uuidString)") }
     }
 
     @ObservationIgnored private var textKeeping: [UUID: Task<Void, Never>] = [:]
@@ -766,6 +774,8 @@ public final class WorkspaceModel {
             columns: columnNames.merging(otherSchemas.map { ($0.key.lowercased(), $0.value.flatMap(\.items).filter(\.hasRows).map(\.name)) }, uniquingKeysWith: { mine, _ in mine })
         )
         catalog.schemas = otherSchemas.keys.sorted()
+        catalog.databases = databases.map(\.name)
+        catalog.isMongo = backend?.runner?.language == .mongo
         catalog.prefix = EditorSettings.shared.prefixesSchemas && hasSchemas ? currentSchema : nil
         catalog.snippets = library?.snippets ?? []
         return catalog

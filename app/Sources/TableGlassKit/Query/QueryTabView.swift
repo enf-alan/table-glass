@@ -19,7 +19,10 @@ struct QueryTabView: View {
                 catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion,
                 typing: TypingHelp(
                     closesPairs: settings.closesPairs, uppercasesKeywords: settings.uppercasesKeywords, completeKey: settings.completeKey, indent: settings.indent
-                )
+                ),
+                showsGutter: true, showsInvisibles: settings.showsInvisibles, vim: settings.keyBinding == .vim,
+                currentStatement: settings.highlightsStatement ? { model.statementRange(in: $0, selection: $1) } : nil,
+                onVimState: { model.vimState = $0 }, onSave: { NSApp.sendAction(#selector(AppCommands.commitChanges(_:)), to: nil, from: nil) }
             )
                 .frame(minHeight: 80, idealHeight: 220)
                 .overlay(alignment: .topLeading) {
@@ -27,7 +30,7 @@ struct QueryTabView: View {
                         Text(canRun ? model.placeholder : "This kind of database takes no SQL.")
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(style.secondary)
-                            .padding(.leading, 13)
+                            .padding(.leading, 13 + EditorGutter.width(lines: 1, fontSize: settings.fontSize))
                             .padding(.top, 8)
                             .allowsHitTesting(false)
                             .uiID("query.hint")
@@ -58,6 +61,11 @@ struct QueryTabView: View {
             Menu {
                 Toggle("Return on Error", isOn: $model.returnOnError)
                 Toggle("Wrap lines to Editor Width", isOn: Binding(get: { settings.wrapLines }, set: { settings.wrapLines = $0 }))
+                Toggle("Highlight current Query", isOn: setting(\.highlightsStatement))
+                Toggle("Show invisible Characters", isOn: setting(\.showsInvisibles))
+                Picker("Key binding", selection: setting(\.keyBinding)) {
+                    ForEach(EditorSettings.KeyBinding.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Picker("Result view mode", selection: setting(\.resultMode)) {
                     ForEach(EditorSettings.ResultMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -102,6 +110,15 @@ struct QueryTabView: View {
                 .fixedSize()
                 .help("Line, column and offset of the caret")
                 .uiID("query.caret", text: model.caretText)
+            if !model.vimState.isEmpty {
+                Text(model.vimState)
+                    .font(.caption.weight(.semibold))
+                    .monospaced()
+                    .foregroundStyle(style.accent.color)
+                    .fixedSize()
+                    .help("The mode of the Vim key binding")
+                    .uiID("query.vim", text: model.vimState)
+            }
             Text(model.status)
                 .font(.callout)
                 .foregroundStyle(model.statusIsError ? Color.red : style.secondary)
@@ -130,6 +147,9 @@ struct QueryTabView: View {
                 Button("Beautify  ⌘I") { model.perform(.beautify) }
                 Button("Uglify  ⇧⌘I") { model.perform(.uglify) }
                 Divider()
+                Picker("Indent type", selection: setting(\.layout)) {
+                    ForEach(SQLFormatter.Layout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Picker("Indent with", selection: setting(\.indentsWithTabs)) {
                     Text("Spaces").tag(false)
                     Text("Tabs").tag(true)
@@ -137,7 +157,7 @@ struct QueryTabView: View {
                 Picker("Indent width", selection: setting(\.indentWidth)) {
                     ForEach(EditorSettings.indentWidths, id: \.self) { Text("\($0)").tag($0) }
                 }
-                .disabled(settings.indentsWithTabs)
+                .disabled(settings.indentsWithTabs || settings.layout != .standard)
             } label: {
                 Label("Beautify options", systemImage: "chevron.down").labelStyle(.iconOnly)
             }
@@ -173,6 +193,7 @@ struct QueryTabView: View {
                     Picker("Default", selection: $model.defaultScope) {
                         ForEach(QueryTabModel.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    Button("Change Shortcut Keys...") { NSApp.sendAction(#selector(AppCommands.showKeymapSettings(_:)), to: nil, from: nil) }
                     Divider()
                     Button("Explain Current") { Task { await model.run(.current, explain: true) } }
                         .disabled(!model.canExplain)

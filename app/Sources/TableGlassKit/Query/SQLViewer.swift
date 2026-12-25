@@ -51,7 +51,7 @@ struct SQLViewerView: View {
                 SQLTextView(
                     text: .constant(model.text), selection: $model.selection, style: style, backslashEscapes: false,
                     sql: model.text.utf8.count <= SQLViewerModel.colourLimit, completion: CompletionOptions(tables: false, functions: false, keywords: false),
-                    identifier: "viewer.text", readOnly: true
+                    identifier: "viewer.text", readOnly: true, showsGutter: true
                 )
             }
             Divider()

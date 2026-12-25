@@ -81,7 +81,10 @@ public final class QueryTabModel {
     /// The selection of the editor, in UTF-16 units; set by the text view.
     public var selection = NSRange(location: 0, length: 0)
     /// Keep at most this many rows of a statement; `nil` keeps all.
-    public var rowLimit: Int? = 1000
+    public var rowLimit: Int? = 1000 {
+        didSet { if rowLimit != oldValue { onRowLimit?(rowLimit) } }
+    }
+    @ObservationIgnored public var onRowLimit: ((Int?) -> Void)?
     public var defaultScope = Scope.current
     /// Stop at the first statement that fails; off: go on with the next ones.
     public var returnOnError = true
@@ -341,12 +344,7 @@ public final class QueryTabModel {
             switch scope {
             case .all: return ranges.map { whole.substring(with: $0) }
             case .current:
-                // The statement the caret is in or right after, else the next one on its line.
-                let caret = min(selection.location, whole.length)
-                let line = whole.lineRange(for: NSRange(location: caret, length: 0))
-                let found = ranges.last { $0.location <= caret && caret <= $0.location + $0.length }
-                    ?? ranges.last { $0.location + $0.length <= caret && $0.location + $0.length >= line.location }
-                    ?? ranges.first { $0.location >= caret && $0.location < line.location + line.length }
+                let found = Self.statement(at: min(selection.location, whole.length), of: ranges, in: whole)
                 return found.map { [whole.substring(with: $0)] } ?? []
             }
         }
@@ -361,6 +359,28 @@ public final class QueryTabModel {
             return SQLScanner.statement(at: min(selection.location, whole.length), in: text, backslashEscapes: escapes).map { [whole.substring(with: $0)] } ?? []
         }
     }
+
+    /// The part of the text ⌘↩ would run with the caret there.
+    public func statementRange(in text: String, selection: NSRange) -> NSRange? {
+        guard selection.length == 0 else { return nil }
+        let whole = text as NSString
+        let caret = min(selection.location, whole.length)
+        let line = whole.lineRange(for: NSRange(location: caret, length: 0))
+        if runner?.splitsByLine == true { return RedisText.commandLine(at: caret, in: text) == nil ? nil : line }
+        if let ranges = runner?.statementRanges(in: text) { return Self.statement(at: caret, of: ranges, in: whole) }
+        return SQLScanner.statement(at: caret, in: text, backslashEscapes: runner?.usesBackslashEscapes ?? false)
+    }
+
+    /// The statement the caret is in or right after, else the next one on its line.
+    private static func statement(at caret: Int, of ranges: [NSRange], in text: NSString) -> NSRange? {
+        let line = text.lineRange(for: NSRange(location: caret, length: 0))
+        return ranges.last { $0.location <= caret && caret <= $0.location + $0.length }
+            ?? ranges.last { $0.location + $0.length <= caret && $0.location + $0.length >= line.location }
+            ?? ranges.first { $0.location >= caret && $0.location < line.location + line.length }
+    }
+
+    /// What the Vim key binding says: its mode and the command being typed.
+    public var vimState = ""
 
     /// A change the editor's text view is asked to make, so that it can be undone there.
     public private(set) var editRequest: TextEdit?
@@ -385,7 +405,7 @@ public final class QueryTabModel {
     public func perform(_ action: EditorAction) {
         if action == .beautify || action == .uglify, !isSQL { return }
         do {
-            guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false, indent: settings.indent) else { return }
+            guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false, indent: settings.indent, layout: settings.layout) else { return }
             savesNextChange = action == .beautify || action == .uglify
             editRequest = edit
             editRevision += 1

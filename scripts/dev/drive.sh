@@ -6,6 +6,7 @@
 #   scripts/dev/drive.sh windows                    list the open windows
 #   scripts/dev/drive.sh click <target> [index]     click a button, row or field
 #   scripts/dev/drive.sh dclick <target> [index]    double-click
+#   scripts/dev/drive.sh drag <x,y> [<x,y>...] [cmd|option]   press, move and let go; one point is a click
 #   scripts/dev/drive.sh type <target> <text>       click a text field, replace its text
 #   scripts/dev/drive.sh key <name> [modifier...]   press a key: return, escape, tab, delete, down, ...
 #   scripts/dev/drive.sh choose <popup> <value> [index]   pick an item of a popup button
@@ -41,7 +42,7 @@ DIR="$ROOT/build/dev/driver"
 BIN="$ROOT/build/dev"
 SRC="$ROOT/scripts/dev/src"
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -ge 1 ] || usage
 OP="$1"; shift
 
@@ -83,7 +84,7 @@ for pair in sys.argv[1:]:
         out[key] = int(value)
     elif key == "follow":
         out[key] = True
-    elif key in ("modifiers", "path"):
+    elif key in ("modifiers", "path", "points"):
         out[key] = json.loads(value)
     else:
         out[key] = value
@@ -114,6 +115,11 @@ case "$OP" in
         ;;
     tree | windows | keytrace) send "$(json op="$OP")" ;;
     click) [ $# -ge 1 ] || usage; T="$1"; I=0; shift; [[ "${1:-}" =~ ^[0-9]+$ ]] && { I="$1"; shift; }; send "$(json op=click target="$T" index="$I" modifiers="$(list "$@")")" ;;
+    drag)
+        # drag <x,y> [<x,y>...] [cmd|shift|option]: from the window's top left corner
+        [ $# -ge 1 ] || usage; PTS=(); while [[ "${1:-}" =~ ^[0-9.]+,[0-9.]+$ ]]; do PTS+=("$1"); shift; done
+        send "$(json op=drag points="$(list "${PTS[@]}")" modifiers="$(list "$@")")"
+        ;;
     dclick) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}" count=2)" ;;
     type) [ $# -ge 2 ] || usage; send "$(json op=type target="$1" text="$2")" ;;
     key) [ $# -ge 1 ] || usage; K="$1"; shift; send "$(json op=key key="$K" modifiers="$(list "$@")")" ;;
