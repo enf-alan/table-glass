@@ -7,7 +7,7 @@ import Testing
 @Suite("Keymap")
 struct KeymapTests {
     private func store() -> (KeymapStore, UserDefaults) {
-        let defaults = UserDefaults(suiteName: "keymap-tests-\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: testSuite("keymap-tests-\(UUID().uuidString)"))!
         let store = KeymapStore(defaults: defaults)
         store.fixed = { [("Commit", Shortcut("s")), ("Save As...", Shortcut("s", [.command, .shift]))] }
         return (store, defaults)
@@ -136,7 +136,7 @@ struct KeymapTests {
     @MainActor func menuBar() {
         _ = NSApplication.shared
         let menu = MainMenu.make()
-        MainMenu.apply(KeymapStore(defaults: UserDefaults(suiteName: "menu-\(UUID().uuidString)")!), to: menu)
+        MainMenu.apply(KeymapStore(defaults: UserDefaults(suiteName: testSuite("menu-\(UUID().uuidString)"))!), to: menu)
         func item(_ path: String...) -> NSMenuItem? {
             var items = menu.items
             var found: NSMenuItem?

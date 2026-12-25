@@ -37,7 +37,7 @@ private struct AgentConnector: WorkspaceConnector {
 @MainActor
 private final class Agents {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tg-agents-\(UUID().uuidString)")
-    let defaults = UserDefaults(suiteName: "tg-agents-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: testSuite("tg-agents-\(UUID().uuidString)"))!
     let server = AgentServer()
     let shop: SavedConnection, archive: SavedConnection
     let workspace: WorkspaceModel
@@ -351,7 +351,7 @@ struct AgentTests {
         let helper = agents.folder.appendingPathComponent("helper.json")
         #expect(try FileManager.default.attributesOfItem(atPath: helper.path)[.posixPermissions] as? Int == 0o600)
         // The port is taken now: another server goes to the next.
-        let second = MCPCenter(desk: agents.desk, folder: agents.folder.appendingPathComponent("b"), defaults: UserDefaults(suiteName: "tg-agents-\(UUID().uuidString)")!, secrets: MemoryNamedSecrets())
+        let second = MCPCenter(desk: agents.desk, folder: agents.folder.appendingPathComponent("b"), defaults: UserDefaults(suiteName: testSuite("tg-agents-\(UUID().uuidString)"))!, secrets: MemoryNamedSecrets())
         second.port = port
         second.isOn = true
         for _ in 0..<500 { if case .running = second.state { break }; try await Task.sleep(for: .milliseconds(10)) }

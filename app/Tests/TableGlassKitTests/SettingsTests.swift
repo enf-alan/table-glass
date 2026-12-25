@@ -7,8 +7,8 @@ import Testing
 struct SettingsTests {
     private func scratchDefaults() -> UserDefaults {
         let name = "tableglass.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
+        let defaults = UserDefaults(suiteName: testSuite(name))!
+        defaults.removePersistentDomain(forName: testSuite(name))
         return defaults
     }
 

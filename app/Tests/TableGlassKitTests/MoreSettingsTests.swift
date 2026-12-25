@@ -6,7 +6,7 @@ import TableGlassCore
 private func scratch() throws -> (URL, UserDefaults) {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tg-more-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    return (folder, UserDefaults(suiteName: "tg-more-\(UUID().uuidString)")!)
+    return (folder, UserDefaults(suiteName: testSuite("tg-more-\(UUID().uuidString)"))!)
 }
 
 @MainActor

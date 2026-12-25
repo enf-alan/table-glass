@@ -63,8 +63,8 @@ struct SQLEditingTests {
     @Test("Font size steps through the list and is remembered; wrap is on at first")
     func settings() throws {
         let name = "tableglass-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(name)))
+        defer { defaults.removePersistentDomain(forName: testSuite(name)) }
         let settings = EditorSettings(defaults: defaults)
         #expect(settings.fontSize == 13)
         #expect(settings.wrapLines)

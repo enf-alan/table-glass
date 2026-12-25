@@ -84,7 +84,7 @@ struct ExportFormTests {
     init() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("tg-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        settings = AppSettings(defaults: UserDefaults(suiteName: "tg-export-\(UUID().uuidString)")!)
+        settings = AppSettings(defaults: UserDefaults(suiteName: testSuite("tg-export-\(UUID().uuidString)"))!)
     }
 
     private let items = [

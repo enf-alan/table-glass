@@ -80,7 +80,7 @@ struct ServerObjectTests {
 
     @Test("Which sections show is remembered")
     func settings() {
-        let defaults = UserDefaults(suiteName: "tg-sidebar-\(UUID())")!
+        let defaults = UserDefaults(suiteName: testSuite("tg-sidebar-\(UUID())"))!
         let settings = SidebarSettings(defaults: defaults)
         #expect(settings.shows("Functions") && !settings.shows("Sequences") && settings.shows("Tables"))
         settings.showsSequences = true

@@ -62,8 +62,8 @@ private final class CareConnector: WorkspaceConnector, @unchecked Sendable {
 @MainActor
 private func settings() -> AppSettings {
     let name = "tg-care-\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    defaults.removePersistentDomain(forName: name)
+    let defaults = UserDefaults(suiteName: testSuite(name))!
+    defaults.removePersistentDomain(forName: testSuite(name))
     return AppSettings(defaults: defaults)
 }
 
@@ -333,8 +333,8 @@ struct TimeOutTests {
     @Test("The new settings are remembered")
     func remembered() {
         let name = "tg-care-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = UserDefaults(suiteName: testSuite(name))!
+        defer { defaults.removePersistentDomain(forName: testSuite(name)) }
         let first = AppSettings(defaults: defaults)
         #expect(first.queryTimeout == 300)
         #expect(first.keepsAlive)

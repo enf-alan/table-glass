@@ -8,7 +8,7 @@ struct QueryFolderTests {
     private let base = FileManager.default.temporaryDirectory.appendingPathComponent("tg-folders-\(UUID().uuidString)", isDirectory: true)
 
     private func library(_ id: UUID = UUID()) -> QueryLibrary {
-        let library = QueryLibrary(folder: base, connectionID: id, settings: LibrarySettings(defaults: UserDefaults(suiteName: "tg-lib-\(UUID())")!))
+        let library = QueryLibrary(folder: base, connectionID: id, settings: LibrarySettings(defaults: UserDefaults(suiteName: testSuite("tg-lib-\(UUID())"))!))
         library.trash = { url in
             let bin = base.appendingPathComponent("bin")
             try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)

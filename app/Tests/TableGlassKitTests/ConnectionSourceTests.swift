@@ -12,7 +12,7 @@ import Testing
         base = FileManager.default.temporaryDirectory.appendingPathComponent("tg-src-\(UUID().uuidString)").resolvingSymlinksInPath()
         team = base.appendingPathComponent("Team")
         try FileManager.default.createDirectory(at: team, withIntermediateDirectories: true)
-        defaults = UserDefaults(suiteName: "tg-src-\(UUID().uuidString)")!
+        defaults = UserDefaults(suiteName: testSuite("tg-src-\(UUID().uuidString)"))!
     }
 
     deinit {

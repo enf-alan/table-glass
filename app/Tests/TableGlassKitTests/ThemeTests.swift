@@ -11,7 +11,7 @@ struct ThemeTests {
         return url
     }
 
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "themes-\(UUID().uuidString)")! }
+    private func defaults() -> UserDefaults { UserDefaults(suiteName: testSuite("themes-\(UUID().uuidString)"))! }
 
     // MARK: Colours
 
