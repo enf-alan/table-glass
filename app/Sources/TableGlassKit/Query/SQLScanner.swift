@@ -13,6 +13,21 @@ public enum SQLScanner {
         public let range: NSRange
     }
 
+    /// The text on one line where that says the same: after a comment that runs to the end of its line,
+    /// or inside a quoted text, a line break has a meaning and stays.
+    public static func oneLine(_ sql: String) -> String {
+        guard sql.contains(where: \.isNewline) else { return sql }
+        let text = sql as NSString
+        let keeps = tokens(in: sql).contains { token in
+            switch token.kind {
+            case .comment: text.substring(with: token.range).hasPrefix("--")
+            case .string, .quotedName: text.rangeOfCharacter(from: .newlines, range: token.range).location != NSNotFound
+            default: false
+            }
+        }
+        return keeps || sql.contains("#") ? sql : sql.replacingOccurrences(of: "\n", with: " ")
+    }
+
     /// `backslashEscapes`: MySQL reads `\'` inside a string as a quote, and `#` as a comment.
     public static func tokens(in text: String, backslashEscapes: Bool = false) -> [Token] {
         let units = Array(text.utf16)

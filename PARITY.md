@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1115 built, 20 partly, 46 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1120 built, 19 partly, 42 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -135,6 +135,7 @@ Compared so far:
 - 2026-12-24: Cells of the grid. Dragging selects a block of cells with a round handle at two corners; ⇧-click and ⇧ with the arrow keys change it, and copying and pasting work on the block. The jump bar also finds values. Set Value has a date picker and a hex editor. Geometry of PostGIS and MySQL is shown as WKT (a setting) and on a map in Quick Look; JSON has a Table tab there. Editors opened under a cell now stand right under it. Themes have colours for charts and maps. Several rows here were already built earlier and are only corrected now (keys of the grid, the structure search and the row detail search).
 - 2026-12-24: The structure view. Space shows the picked column or index as a form in the right sidebar, for several rows at once too. Single cells are copied in every form and pasted. MySQL columns are dragged to another place. The primary key is a field with tokens, ⌥↩ opens the list of types, a view is renamed by its name field, and "Reset auto increment..." in the item list sets the next number (PostgreSQL, MySQL, MariaDB, SQLite).
 - 2026-12-25: Export, import and the process list. Excel files, gzip for SQL files (written and imported), Structure, Drop and Data per table, "Drop table if exists", "Include table structure" and "Include table content" for one table, file names from a pattern ("Customize"), space as quote character, "All text" for a new table from a file. The process list is a full grid: Quick Look, the copy menus and export. A MySQL statement larger than the server accepts is refused with a message of its own.
+- 2026-12-25: Results. A result can be shown as a line, bar or pie chart, with a comment in the query that asks for it and an export as picture. The rows of a SELECT on one table with its primary key can be changed, replaced, added and deleted, and every result can be copied as INSERT statements. The console lists every statement with its time, also the ones the app sends by itself, and the status area shows network stats.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -566,7 +567,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-17 | Show the tag of the connection in the status area | Toolbar status area | all | open, built |
 | WORK-18 | Show activity while a query runs, as a moving progress bar in the status area | Toolbar status area | all | open, built |
 | WORK-19 | Show a different look for the states normal, error, disconnected and reconnecting | Toolbar status area | all | open, built |
-| WORK-20 | Network stats in the status area (content ?) | Toolbar status area, part with tooltip "Network stats" | all | open, not built: The status area has no network stats part |
+| WORK-20 | Network stats in the status area (content ?) | Toolbar status area, part with tooltip "Network stats" | all | open, built |
 | WORK-21 | Open the connection info popover | Click the status area | all | open, built |
 | WORK-22 | Reconnect by clicking the status area while disconnected | Click the status area when the connection is lost | all | open, built |
 | WORK-23 | Connection info: host, server version, database, user, driver and TLS cipher | Connection info popover: "Host", "Server", "DB", "User", "Driver", "Cipher" | all | open, built |
@@ -654,7 +655,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-78 | Show every statement the app sent to the server, also the ones it sends in the background, with the time of each | Bottom pane; toolbar "Panels" first part; ⌃⌘C; menu "View > Toggle sidebars > Toggle Bottom Sidebar" | all | open, partly: Editor statements, table pages, counts and commits are logged; the reads of names, columns and indexes are not |
+| WORK-78 | Show every statement the app sent to the server, also the ones it sends in the background, with the time of each | Bottom pane; toolbar "Panels" first part; ⌃⌘C; menu "View > Toggle sidebars > Toggle Bottom Sidebar" | all | open, built |
 | WORK-79 | Show a hint while the log is empty | Console log pane | all | open, built |
 | WORK-80 | Keep only the last 1,000 entries | Console log pane | all | open, built |
 | WORK-81 | Show a short note instead of the full text of a very large statement | Console log pane | all | open, built |
@@ -1261,7 +1262,7 @@ The pane under the editor.
 | --- | --- | --- | --- | --- |
 | RES-01 | Show the rows a statement returned in a grid | Result pane, segment "Data" | all | open, built |
 | RES-02 | Show the message the statement produced, such as an error | Result pane, segment "Message" | all | open, built |
-| RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open, not built: There is no Chart segment and no chart code |
+| RES-03 | Draw a chart from the result (see Extras) | Result pane, segment "Chart" | SQL | open, partly: Line, bar and pie charts with their options, the comment in the query and the export are built; "Add to Metrics Board" waits for the board |
 | RES-04 | Show the number of rows and how long the statement took, network time included | Result pane, status text | all | open, built |
 | RES-05 | One result tab per statement when several statements run | Editor settings button > "Result view mode > Split results into Tabs" | all | open, built |
 | RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open, built |
@@ -1270,15 +1271,15 @@ The pane under the editor.
 | RES-09 | Keep a result tab when the next query runs | Pin button of the result tab | all | open, built |
 | RES-10 | Load the next block of rows when the row limit cut the result | Button "Load more" | all | open, built |
 | RES-11 | Search inside the result: any column or one column; contains, does not contain, has prefix, has suffix; match case | Magnifier button of the result pane > search bar | all | open, built |
-| RES-12 | Replace inside the result: one by one or all | Result search bar: "Replace", "All" | all | open, not built: A result can be searched but its cells cannot be changed, so there is no Replace |
+| RES-12 | Replace inside the result: one by one or all | Result search bar: "Replace", "All" | all | open, built |
 | RES-13 | Close the result search bar | Button "Done" | all | open, built |
 | RES-14 | Export the current result | Result pane "Export..." > "Export Result"; right-click > "Export result..." | all | open, built |
 | RES-15 | Export the results of all tabs at once | Result pane "Export..." > "Export Results from All Tabs"; in append mode "Export All..." | all | open, built |
-| RES-16 | Copy rows, as plain text, JSON, HTML, Markdown table, CSV, CSV with field names, or INSERT statements | Right-click > "Copy Rows" ⌘C, "Copy Rows As" | all | open, partly: Copy Rows and Copy Rows As work on a result except INSERT Statement which is refused for query results |
-| RES-17 | Copy selected cells, in the same formats | Right-click > "Copy Selected Cells" ⇧⌘C, "Copy Selected Cells As" | all | open, partly: Copy Selected Cells and its formats work on a result except INSERT Statement which is refused for query results |
+| RES-16 | Copy rows, as plain text, JSON, HTML, Markdown table, CSV, CSV with field names, or INSERT statements | Right-click > "Copy Rows" ⌘C, "Copy Rows As" | all | open, built |
+| RES-17 | Copy selected cells, in the same formats | Right-click > "Copy Selected Cells" ⇧⌘C, "Copy Selected Cells As" | all | open, built |
 | RES-18 | Copy every value of the clicked column | Right-click > "Copy All Column Values" | all | open, built |
 | RES-19 | Open Quick Look on a result cell | Right-click > "Quick Look Editor"; ⌘↩ | all | open, built |
-| RES-20 | Edit result rows: set value, paste, duplicate, delete (conditions ?) | Right-click > "Set Value", "Paste", "Paste to Selected Cells", "Duplicate", "Delete" | SQL; Redis ?; Mongo ? | open, not built: A query result is read only: Set Value Paste Duplicate and Delete are disabled on it |
+| RES-20 | Edit result rows: set value, paste, duplicate, delete (conditions ?) | Right-click > "Set Value", "Paste", "Paste to Selected Cells", "Duplicate", "Delete" | SQL; Redis ?; Mongo ? | open, partly: Rows of a SELECT on one table can be changed when its primary key is in the result; results of MongoDB and Redis are read only. TablePlus's own condition is not confirmed |
 | RES-21 | Sort a result by clicking a column header ? | ? | all | open, built |
 | RES-22 | Show line numbers in results (setting) | Settings > Table > "Show line numbers in query results" | all | open, built |
 | RES-23 | Show the selected result row in the row detail sidebar ? | Space ? | all | open, built |

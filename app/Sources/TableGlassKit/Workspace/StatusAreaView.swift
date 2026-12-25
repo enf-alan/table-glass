@@ -54,7 +54,8 @@ struct StatusAreaView: View {
                     .truncationMode(.tail)
                     .foregroundStyle(style.foreground.color)
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, model.networkStats.lastMs == nil ? 12 : 58)
             .frame(maxWidth: .infinity)
             .frame(height: 26)
             .background(fill, in: Capsule())
@@ -75,6 +76,9 @@ struct StatusAreaView: View {
         .buttonStyle(.plain)
         .help(isOff ? "\(stateLabel). Click to connect again." : "\(stateLabel). Click for the connection info.")
         .uiID("status", text: text)
+        .overlay(alignment: .trailing) {
+            if model.link == .connected, model.networkStats.lastMs != nil { NetworkStatsButton(model: model, style: style) }
+        }
     }
 
     private var progress: ProgressStyle { model.settings?.progressStyle ?? .line }
@@ -106,6 +110,67 @@ struct StatusAreaView: View {
         case .failed: "Connection failed"
         case .notConnected: "Not connected"
         }
+    }
+}
+
+/// The time of the last statement, and under a click what all of them took.
+private struct NetworkStatsButton: View {
+    @Bindable var model: WorkspaceModel
+    let style: AppStyle
+
+    var body: some View {
+        let stats = model.networkStats
+        Button { model.showsNetworkStats.toggle() } label: {
+            Text(NetworkStats.text(stats.lastMs))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(style.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Network stats")
+        .accessibilityLabel("Network stats")
+        .uiID("status.network", text: NetworkStats.text(stats.lastMs))
+        .popover(isPresented: $model.showsNetworkStats, arrowEdge: .bottom) { NetworkStatsView(model: model) }
+    }
+}
+
+private struct NetworkStatsView: View {
+    let model: WorkspaceModel
+
+    var body: some View {
+        let stats = model.networkStats
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Network stats").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                row("Round trip", NetworkStats.text(stats.roundTripMs), "network.roundTrip")
+                row("Last statement", NetworkStats.text(stats.lastMs), "network.last")
+                row("Average", NetworkStats.text(stats.averageMs), "network.average")
+                row("Slowest", NetworkStats.text(stats.count == 0 ? nil : stats.slowestMs), "network.slowest")
+                row("Statements", stats.count.formatted(), "network.count")
+                row("Failed", stats.failures.formatted(), "network.failures")
+            }
+            Text("Since this connection was opened. The times include the network.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 250, alignment: .leading)
+        .task {
+            // Measured again while the window is open.
+            while !Task.isCancelled {
+                await model.measureRoundTrip()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func row(_ title: String, _ value: String, _ id: String) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).monospacedDigit().gridColumnAlignment(.trailing).uiID(id, text: value)
+        }
+        .font(.callout)
     }
 }
 

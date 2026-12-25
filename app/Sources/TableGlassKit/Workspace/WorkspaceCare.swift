@@ -24,6 +24,10 @@ extension WorkspaceModel {
     /// The changes in these tabs, and those marked in the item list, by name.
     func unsaved(in tabs: [WorkspaceTab], items: Bool) -> [String] {
         let inTabs = tabs.filter(\.hasPendingChanges).map { tab in
+            if let changed = queries[tab.id]?.changedResults, !changed.isEmpty {
+                let rows = changed.map(\.changeCount).reduce(0, +)
+                return "\(tab.title): \(rows) \(rows == 1 ? "row" : "rows") of a result"
+            }
             guard tab.kind != .query, let grid = grids[tab.id], grid.hasChanges else { return tab.title }
             return "\(tab.title): \(grid.changeCount) \(grid.changeCount == 1 ? "row" : "rows")"
         }

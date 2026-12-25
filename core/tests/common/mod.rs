@@ -2105,3 +2105,53 @@ pub async fn check_checks(f: &Flavor) {
     assert_eq!(facts.created.is_some(), f.name != "PostgreSQL");
     conn.disconnect().await;
 }
+
+struct Watcher(std::sync::Mutex<Vec<SentStatement>>);
+
+impl StatementWatcher for Watcher {
+    fn sent(&self, statement: SentStatement) {
+        self.0.lock().unwrap().push(statement);
+    }
+}
+
+/// Every statement is told with its time, also the core's own; those the app lists itself are not.
+pub async fn check_statement_log(f: &Flavor) {
+    let conn = f.connect().await;
+    let watcher = Arc::new(Watcher(std::sync::Mutex::new(Vec::new())));
+    conn.watch_statements(Some(watcher.clone()));
+    let taken = || std::mem::take(&mut *watcher.0.lock().unwrap());
+
+    conn.list_objects(None).await.unwrap();
+    let names = taken();
+    assert!(
+        !names.is_empty() && names.iter().all(|s| !s.failed),
+        "{names:?}"
+    );
+    assert!(names[0].sql.starts_with("SELECT"), "{names:?}");
+    assert!(names[0].sent_at_ms > 1.7e12 && names[0].elapsed_ms > 0.0);
+
+    conn.fetch_page(page_of(f.table("customers"), vec![], vec![], 2, 0))
+        .await
+        .unwrap();
+    let page = taken();
+    assert!(
+        page.iter()
+            .any(|s| s.sql.contains("SELECT *") && s.sql.contains("LIMIT 2")),
+        "{page:?}"
+    );
+    conn.table_structure(f.table("customers")).await.unwrap();
+    assert!(!taken().is_empty());
+
+    conn.run_typed("SELECT 1".into(), None).await;
+    conn.ping().await.unwrap();
+    assert_eq!(taken(), vec![]);
+    let run = conn.run_query("SELECT nothing_here".into(), None).await;
+    assert!(run.failure.is_some());
+    let failed = taken();
+    assert_eq!(failed.len(), 1);
+    assert!(failed[0].failed && failed[0].sql == "SELECT nothing_here");
+    conn.watch_statements(None);
+    run_ok(&conn, "SELECT 1").await;
+    assert_eq!(taken(), vec![]);
+    conn.disconnect().await;
+}

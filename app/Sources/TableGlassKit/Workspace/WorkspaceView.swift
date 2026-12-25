@@ -71,7 +71,7 @@ struct WorkspaceView: View {
                 }
             }
         } message: {
-            Text(model.closeToConfirm.flatMap { model.queries[$0] } != nil
+            Text(model.closeToConfirm.flatMap { model.queries[$0] }.map(\.changedResults.isEmpty) == true
                 ? "The changes in this file are not saved yet. Save them with ⌘S first to keep them."
                 : "The changes in this tab are not committed yet. Commit them with ⌘S first to keep them.")
         }
@@ -886,7 +886,7 @@ struct ConsoleLogView: View {
                 .controlSize(.small)
                 .labelsHidden()
                 .fixedSize()
-                .help("Queries: sent by you. Background: sent by TableGlass to show rows.")
+                .help("Queries: sent by you. Background: sent by TableGlass itself, to show rows, names and structure.")
                 .uiID("console.filter", text: model.consoleFilter.rawValue)
                 Spacer()
                 if let settings = model.settings {
@@ -921,7 +921,8 @@ struct ConsoleLogView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
                             ForEach(model.shownConsole) { entry in
-                                (Text("-- \(Self.time.string(from: entry.time))\n").foregroundStyle(style.secondary)
+                                (Text("-- \(Self.time.string(from: entry.time))\(entry.elapsedMs.map { " · " + NetworkStats.text($0) } ?? "")").foregroundStyle(style.secondary)
+                                    + Text(entry.failed ? " · failed\n" : "\n").foregroundStyle(style[.failure])
                                     + Text(ConsoleColors.text(entry, style: model.settings?.consoleColors == false ? nil : style, sql: model.queryLanguage == .sql)))
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(style[.commandLog])
@@ -932,6 +933,7 @@ struct ConsoleLogView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                     }
+                    .defaultScrollAnchor(.bottom, for: .initialOffset)
                     .onChange(of: model.shownConsole.last?.id) { _, last in
                         if let last {
                             proxy.scrollTo(last, anchor: .bottom)

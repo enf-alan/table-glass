@@ -10,6 +10,7 @@ use rusqlite::{Batch, Connection, InterruptHandle, OpenFlags};
 
 use crate::config::ConnectionConfig;
 use crate::error::{CoreError, Result};
+use crate::log::Log;
 use crate::sql::SqlDriver;
 use crate::sql::run::{Collector, affected_result, rows_result};
 use crate::sqlgen::{self, Dialect, Statement, quote_ident};
@@ -22,6 +23,7 @@ use crate::types::{
 pub(crate) struct SqliteDriver {
     conn: Arc<Mutex<Option<Connection>>>,
     interrupt: InterruptHandle,
+    log: Log,
 }
 
 fn map_err(e: rusqlite::Error) -> CoreError {
@@ -363,7 +365,18 @@ impl SqliteDriver {
         Ok(SqliteDriver {
             conn: Arc::new(Mutex::new(Some(conn))),
             interrupt,
+            log: Log::default(),
         })
+    }
+
+    /// The same, told to the log as one statement.
+    async fn sending<T, F>(&self, sql: &str, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        let sending = self.log.sending(sql);
+        sending.ended(self.with_conn(work).await)
     }
 
     async fn with_conn<T, F>(&self, work: F) -> Result<T>
@@ -391,8 +404,12 @@ impl SqlDriver for SqliteDriver {
         Dialect::Sqlite
     }
 
+    fn log(&self) -> &Log {
+        &self.log
+    }
+
     async fn server_version(&self) -> Result<String> {
-        self.with_conn(|conn| {
+        self.sending("SELECT sqlite_version()", |conn| {
             conn.query_row("SELECT sqlite_version()", [], |r| r.get::<_, String>(0))
                 .map(|v| format!("SQLite {v}"))
                 .map_err(map_err)
@@ -401,7 +418,7 @@ impl SqlDriver for SqliteDriver {
     }
 
     async fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
-        self.with_conn(|conn| {
+        self.sending("PRAGMA database_list", |conn| {
             let mut statement = conn.prepare("PRAGMA database_list").map_err(map_err)?;
             statement
                 .query_map([], |r| {
@@ -423,18 +440,17 @@ impl SqlDriver for SqliteDriver {
     }
 
     async fn list_objects(&self, schema: Option<String>) -> Result<Vec<DbObject>> {
-        self.with_conn(move |conn| {
-            let schema = schema
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "main".into());
-            let mut statement = conn
-                .prepare(&format!(
-                    "SELECT name, type FROM {}.sqlite_master \
-                     WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' \
-                     ORDER BY name",
-                    quote_ident(Dialect::Sqlite, &schema)
-                ))
-                .map_err(map_err)?;
+        let schema = schema
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "main".into());
+        let sql = format!(
+            "SELECT name, type FROM {}.sqlite_master \
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' \
+             ORDER BY name",
+            quote_ident(Dialect::Sqlite, &schema)
+        );
+        self.sending(&sql.clone(), move |conn| {
+            let mut statement = conn.prepare(&sql).map_err(map_err)?;
             statement
                 .query_map([], |r| {
                     let kind: String = r.get(1)?;
@@ -459,7 +475,13 @@ impl SqlDriver for SqliteDriver {
 
     async fn table_structure(&self, table: &TableRef) -> Result<TableStructure> {
         let table = table.clone();
-        self.with_conn(move |conn| {
+        // Five questions to the file that belong together.
+        let name = quote_ident(Dialect::Sqlite, &table.name);
+        let asked = format!(
+            "PRAGMA table_xinfo({name}); PRAGMA index_list({name}); PRAGMA index_info(...); \
+             PRAGMA foreign_key_list({name}); SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+        );
+        self.sending(&asked, move |conn| {
             let found = structure(conn, &table).map_err(map_err)?;
             if found.columns.is_empty() {
                 return Err(CoreError::database(format!(
@@ -474,6 +496,7 @@ impl SqlDriver for SqliteDriver {
 
     async fn run(&self, sql: &str, max_rows: Option<u64>) -> QueryRun {
         let sql = sql.to_string();
+        let sending = self.log.sending(&sql);
         let outcome = self
             .with_conn(move |conn| {
                 let mut out = Collector::new();
@@ -496,19 +519,31 @@ impl SqlDriver for SqliteDriver {
             })
             .await;
         match outcome {
-            Ok(run) => run,
+            Ok(run) => {
+                if run.failure.is_none() {
+                    sending.done();
+                }
+                run
+            }
             Err(e) => Collector::new().finish(Some((0, e))),
         }
     }
 
     async fn page(&self, request: &PageRequest) -> Result<ResultSet> {
         let statement = sqlgen::page_query(Dialect::Sqlite, request, None)?;
-        self.with_conn(move |conn| query(conn, &statement)).await
+        self.sending(&statement.preview.clone(), move |conn| {
+            query(conn, &statement)
+        })
+        .await
     }
 
     async fn count(&self, table: &TableRef, filters: &[Filter]) -> Result<u64> {
         let statement = sqlgen::count_query(Dialect::Sqlite, table, filters)?;
-        let result = self.with_conn(move |conn| query(conn, &statement)).await?;
+        let result = self
+            .sending(&statement.preview.clone(), move |conn| {
+                query(conn, &statement)
+            })
+            .await?;
         match result.rows.first().and_then(|r| r.first()) {
             Some(Value::Int { value }) => Ok(*value as u64),
             _ => Err(CoreError::internal("COUNT(*) returned no number")),
@@ -517,7 +552,8 @@ impl SqlDriver for SqliteDriver {
 
     async fn apply(&self, statements: &[Statement], commit: bool) -> Result<Vec<u64>> {
         let statements = statements.to_vec();
-        self.with_conn(move |conn| {
+        let shown: Vec<&str> = statements.iter().map(|s| s.preview.as_str()).collect();
+        self.sending(&shown.join("; "), move |conn| {
             conn.execute_batch("BEGIN IMMEDIATE").map_err(map_err)?;
             let mut affected = Vec::with_capacity(statements.len());
             let mut outcome = Ok(());

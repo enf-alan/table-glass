@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use crate::config::ConnectionConfig;
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
+use crate::log::{Log, StatementWatcher, quietly};
 use crate::pg_objects::{self, SequenceInfo, TypeInfo};
 use crate::sqlgen::{self, Dialect, Statement};
 use crate::structure::{self, ItemOperation, StructureChange};
@@ -23,6 +24,9 @@ use crate::types::{ObjectKind, TableFacts, Value};
 #[async_trait]
 pub(crate) trait SqlDriver: Send + Sync {
     fn dialect(&self) -> Dialect;
+
+    /// Where the statements are told.
+    fn log(&self) -> &Log;
 
     /// A short line such as "PostgreSQL 18.1".
     async fn server_version(&self) -> Result<String>;
@@ -165,6 +169,17 @@ impl SqlConnection {
         self.driver.run(&sql, max_rows).await
     }
 
+    /// The same for a statement the app lists itself: the watcher is not told.
+    pub async fn run_typed(&self, sql: String, max_rows: Option<u64>) -> QueryRun {
+        quietly(self.driver.run(&sql, max_rows)).await
+    }
+
+    /// From now on every statement is told to `watcher`, also the ones the core sends on its own.
+    /// Not told: `run_typed`, `apply_edits_typed` and signs of life.
+    pub fn watch_statements(&self, watcher: Option<Arc<dyn StatementWatcher>>) {
+        self.driver.log().watch(watcher);
+    }
+
     /// Stops the query that is running on this connection. Safe to call when
     /// nothing is running.
     pub async fn cancel(&self) -> Result<()> {
@@ -271,6 +286,11 @@ impl SqlConnection {
     /// change exactly one row, nothing is saved.
     pub async fn apply_edits(&self, edits: EditSet) -> Result<ApplyResult> {
         self.apply(edits, true).await
+    }
+
+    /// The same for a commit the app lists itself: the watcher is not told.
+    pub async fn apply_edits_typed(&self, edits: EditSet) -> Result<ApplyResult> {
+        quietly(self.apply(edits, true)).await
     }
 
     /// Runs the edits in a transaction and rolls it back: tells whether they

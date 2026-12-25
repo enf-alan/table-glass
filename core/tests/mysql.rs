@@ -825,3 +825,13 @@ async fn a_statement_larger_than_the_server_takes() {
         assert_eq!(scalar(&conn, "SELECT 1").await, Value::Int { value: 1 });
     }
 }
+
+#[tokio::test]
+async fn tells_every_statement() {
+    for engine in [Engine::Mysql, Engine::Mariadb] {
+        let Some(f) = ready(engine).await else {
+            continue;
+        };
+        check_statement_log(&f).await;
+    }
+}

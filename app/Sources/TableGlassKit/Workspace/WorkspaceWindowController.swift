@@ -423,11 +423,11 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.pasteToSelectedCells(_:)) where model.currentStructure != nil:
             return model.currentStructure.map { $0.isEditable && $0.currentCell != nil } ?? false
         case #selector(AppCommands.copySelectedCells(_:)):
-            return model.currentGrid.map { !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
+            return model.detailGrid.map { !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
         case #selector(paste(_:)):
-            return model.currentGrid.map { $0.isEditable && !$0.isQueryResult } ?? false
+            return model.detailGrid?.isEditable ?? false
         case #selector(AppCommands.pasteToSelectedCells(_:)):
-            return model.currentGrid.map { $0.isEditable && !$0.isQueryResult && !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
+            return model.detailGrid.map { $0.isEditable && !$0.selectedRows.isEmpty && $0.currentColumn != nil } ?? false
         case #selector(AppCommands.importCSV(_:)), #selector(AppCommands.importJSON(_:)):
             return model.canImportRows
         case #selector(AppCommands.importSQLDump(_:)):
@@ -441,7 +441,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             if item.tag == NSTextFinder.Action.showReplaceInterface.rawValue {
                 return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
             }
-            return item.tag == NSTextFinder.Action.showFindInterface.rawValue && (model.currentStructure != nil || model.currentGrid?.columns.isEmpty == false)
+            return item.tag == NSTextFinder.Action.showFindInterface.rawValue && (model.currentStructure != nil || model.detailGrid?.columns.isEmpty == false)
         default:
             break
         }
@@ -453,7 +453,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         if let object = model.currentObject { return object.hasChanges }
         if let definition = model.currentDefinition { return definition.hasChanges }
         if let structure = model.currentStructure { return structure.hasChanges }
-        return model.currentGrid?.hasChanges == true
+        return model.detailGrid?.hasChanges == true
     }
 
     private func isAvailable(_ action: Selector) -> Bool {
@@ -482,7 +482,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return model.currentQuery != nil
         case #selector(AppCommands.deleteSelection(_:)):
             if window?.firstResponder is NSText || isInItemList { return true }
-            return model.currentGrid.map { $0.isEditable && !$0.selectedRows.isEmpty } ?? false
+            return model.detailGrid.map { $0.isEditable && !$0.selectedRows.isEmpty } ?? false
         case #selector(AppCommands.showUserManagement(_:)):
             return model.managesUsers
         case #selector(AppCommands.runCurrentQuery(_:)) where model.showsAnything:
@@ -511,7 +511,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.decreaseFontSize(_:)):
             return EditorSettings.shared.canDecrease
         case #selector(AppCommands.duplicateRows(_:)):
-            return model.currentStructure == nil && model.currentGrid?.isEditable == true && model.currentGrid?.selectedRows.isEmpty == false
+            return model.currentStructure == nil && model.detailGrid?.isEditable == true && model.detailGrid?.selectedRows.isEmpty == false
         case #selector(AppCommands.runCurrentQuery(_:)), #selector(AppCommands.runAllQueries(_:)):
             return model.selectedTab?.kind == .query && model.currentQuery?.isRunning == false
         case #selector(AppCommands.toggleFilterBar(_:)):
@@ -596,7 +596,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             text.delete(sender)
         } else if isInItemList {
             model.askSelected(.delete)
-        } else if let grid = model.currentGrid, grid.isEditable, !grid.selectedRows.isEmpty {
+        } else if let grid = model.detailGrid, grid.isEditable, !grid.selectedRows.isEmpty {
             if let documents = grid.documentView, documents.shown != .data { documents.deleteSelection() } else { grid.deleteSelectedRows() }
         }
     }
@@ -709,6 +709,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return
         }
         if let documents = model.currentGrid?.documentView, documents.shown != .data { return documents.focusSearch() }
+        // A result has no filters: ⌘F searches in its rows.
+        if model.currentGrid == nil, let result = model.currentQuery?.shownGrid { return result.find.isShown ? result.find.close() : result.find.open() }
         model.currentGrid?.toggleFilterBar()
     }
 
@@ -789,7 +791,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             NSPasteboard.general.setString(structure.copyText(cellsFor: cell), forType: .string)
             return
         }
-        guard let grid = model.currentGrid else { return }
+        guard let grid = model.detailGrid else { return }
         do {
             if let text = try grid.selectedCellsText() {
                 NSPasteboard.general.clearContents()
@@ -806,7 +808,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             structure.pasteRows(NSPasteboard.general.string(forType: .string) ?? "")
             return
         }
-        guard let grid = model.currentGrid else { return }
+        guard let grid = model.detailGrid else { return }
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             grid.pasteRows(text)
         } else {
@@ -821,7 +823,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             structure.paste(NSPasteboard.general.string(forType: .string) ?? "", into: cell)
             return
         }
-        guard let grid = model.currentGrid else { return }
+        guard let grid = model.detailGrid else { return }
         if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
             grid.pasteToSelectedCells(text)
         } else {
@@ -855,7 +857,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             Task { await model.commitItemOperations() }
             if model.currentQuery != nil { return }
         }
-        if model.currentQuery != nil {
+        if let query = model.currentQuery {
+            // The changed rows of the result in front go first; without any, ⌘S saves the text.
+            if let grid = model.detailGrid, grid.hasChanges {
+                window?.makeFirstResponder(nil)
+                Task { await grid.commitChanges() }
+                return
+            }
             if !model.saveCurrentQuery() { saveAs(sender) }
             return
         }
@@ -886,7 +894,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             definition.discard()
         } else if let structure = model.currentStructure {
             structure.discard()
-        } else if let grid = model.currentGrid, grid.hasChanges, let window {
+        } else if let grid = model.detailGrid, grid.hasChanges, let window {
             let alert = NSAlert()
             alert.messageText = grid.changeCount == 1 ? "Discard the changes of 1 row?" : "Discard the changes of \(grid.changeCount) rows?"
             alert.informativeText = "They are not in the database yet and cannot be brought back."
@@ -900,7 +908,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
                 }
             }
         } else {
-            model.currentGrid?.discardChanges()
+            model.detailGrid?.discardChanges()
         }
     }
 
@@ -913,7 +921,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         } else if let structure = model.currentStructure {
             structure.showPreview()
         } else {
-            model.currentGrid?.previewChanges()
+            model.detailGrid?.previewChanges()
         }
     }
 
@@ -938,7 +946,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func decreaseFontSize(_ sender: Any?) { EditorSettings.shared.decreaseFontSize() }
 
     @objc func duplicateRows(_ sender: Any?) {
-        model.currentGrid?.duplicateSelectedRows()
+        model.detailGrid?.duplicateSelectedRows()
     }
 
     @objc func toggleFilterBar(_ sender: Any?) {

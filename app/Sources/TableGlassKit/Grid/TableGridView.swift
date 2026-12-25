@@ -644,7 +644,7 @@ struct TableGridView: NSViewRepresentable {
                 return
             }
             guard let table, row < table.numberOfRows, tableColumn < table.numberOfColumns,
-                  let index = columnIndex(table.tableColumns[tableColumn]), model.canEdit(row: row, column: index),
+                  let index = columnIndex(table.tableColumns[tableColumn]), !model.refusedAsFixed(index), model.canEdit(row: row, column: index),
                   let cell = table.view(atColumn: tableColumn, row: row, makeIfNecessary: true) as? NSTableCellView,
                   let field = cell.textField
             else { return }

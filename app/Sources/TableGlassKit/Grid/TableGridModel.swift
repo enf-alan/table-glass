@@ -132,7 +132,17 @@ public final class TableGridModel {
     @ObservationIgnored private var countIsStale = false
 
     /// Why the rows cannot be changed (a view), or `nil` when they can.
-    public let readOnlyReason: String?
+    public private(set) var readOnlyReason: String?
+    /// Columns that are not the table's own (the expressions of a query result): shown, never changed.
+    public private(set) var fixedColumns: Set<Int> = []
+
+    /// The rows turned out to be those of a table: from now on they can be changed.
+    func allowEditing(info: [GridColumnInfo], columns editable: Set<Int>, of count: Int) {
+        columnInfo = info
+        fixedColumns = Set(0..<count).subtracting(editable)
+        readOnlyReason = nil
+        editRevision += 1
+    }
 
     /// The rows of a query result, not of a table: no filter bar, no new rows, no table tools.
     public let isQueryResult: Bool
@@ -191,6 +201,13 @@ public final class TableGridModel {
     private func refusedAsReadOnly() -> Bool {
         guard let readOnlyReason else { return false }
         editProblem = readOnlyReason
+        return true
+    }
+
+    /// Whether a column is one the query works out; then it says so.
+    func refusedAsFixed(_ column: Int) -> Bool {
+        guard fixedColumns.contains(column), column < columns.count else { return false }
+        editProblem = "\"\(columns[column].name)\" is not a column of the table: the query works it out."
         return true
     }
 
@@ -262,8 +279,9 @@ public final class TableGridModel {
         error = nil
         if columnInfo.isEmpty {
             // Without it rows are found by all their values, which is slower but still right.
-            columnInfo = (try? await browser.columnInfo(table: table, schema: schema)) ?? []
+            let read = (try? await browser.columnInfo(table: table, schema: schema)) ?? []
             guard mine == attempt else { return }
+            if columnInfo.isEmpty { columnInfo = read }
         }
         do {
             let page = try await browser.fetchPage(table: table, schema: schema, filters: appliedFilters, sorts: effectiveSorts, limit: limit, offset: offset)
@@ -271,6 +289,7 @@ public final class TableGridModel {
             clearEdits()
             columns = page.columns
             rows = page.rows
+            if isQueryResult, readOnlyReason == nil { resultRowCount = page.rows.count }
             let same = page.documents.map { $0.fields?.first?.value } == documents.map { $0.fields?.first?.value }
             documents = page.documents
             documentView?.rowsWereRead(same: same)
@@ -373,7 +392,8 @@ public final class TableGridModel {
     var effectiveSorts: [GridSort] {
         guard sorts.isEmpty else { return sorts }
         // "Default Table Sort" of the filter settings; a query result has no such order.
-        let order = isQueryResult ? .ascending : filterSettings.tableSort
+        if isQueryResult { return [] }
+        let order = filterSettings.tableSort
         if order == .none { return [] }
         return columnInfo.filter(\.isPrimaryKey).map { GridSort(column: $0.name, descending: order == .descending) }
     }
@@ -504,7 +524,7 @@ public final class TableGridModel {
 
     /// Binary data is not edited as text in a cell.
     public func canEdit(row: Int, column: Int) -> Bool {
-        guard readOnlyReason == nil, row < displayRowCount, column < columns.count, rowState(row) != .deleted else { return false }
+        guard readOnlyReason == nil, row < displayRowCount, column < columns.count, !fixedColumns.contains(column), rowState(row) != .deleted else { return false }
         if case .binary = displayValue(row: row, column: column) { return false }
         return true
     }
@@ -512,6 +532,7 @@ public final class TableGridModel {
     /// Puts a value in a cell. Back at its old value, the cell no longer counts as changed.
     public func setValue(_ value: GridValue?, row: Int, column: Int) {
         guard !refusedAsReadOnly(), row < displayRowCount, column < columns.count, rowState(row) != .deleted else { return }
+        if refusedAsFixed(column) { return }
         if row >= rows.count {
             let new = row - rows.count
             // A step to undo can be from before a column was added.
@@ -611,7 +632,7 @@ public final class TableGridModel {
 
     /// Whether "Add a file..." can fill the cell. Unlike typing, it also fills a cell of bytes.
     public func canSetFile(row: Int, column: Int) -> Bool {
-        readOnlyReason == nil && row < displayRowCount && column < columns.count && rowState(row) != .deleted
+        readOnlyReason == nil && row < displayRowCount && column < columns.count && !fixedColumns.contains(column) && rowState(row) != .deleted
     }
 
     /// "Set Value > Add a file...": the file's content becomes the cell's value, as bytes in a
@@ -638,7 +659,7 @@ public final class TableGridModel {
 
     /// Puts typed text in a cell, as the kind of value the column holds.
     public func setText(_ text: String, row: Int, column: Int) {
-        guard !refusedAsReadOnly(), canEdit(row: row, column: column) else { return }
+        guard !refusedAsReadOnly(), !refusedAsFixed(column), canEdit(row: row, column: column) else { return }
         setValue(value(for: text, row: row, column: column), row: row, column: column)
     }
 
@@ -703,7 +724,7 @@ public final class TableGridModel {
         let copies = selectedRows.filter { $0 < displayRowCount && rowState($0) != .deleted }.map { row in
             columns.indices.map { index -> GridValue? in
                 // A field the document does not have is not in its copy either.
-                if keys.contains(columns[index].name) || (row < documents.count && document(row: row)?[columns[index].name] == nil) { return nil }
+                if keys.contains(columns[index].name) || fixedColumns.contains(index) || (row < documents.count && document(row: row)?[columns[index].name] == nil) { return nil }
                 return displayValue(row: row, column: index)
             }
         }
@@ -789,7 +810,8 @@ public final class TableGridModel {
         let sent = onCommitted == nil ? [] : (try? browser.previewEdits(table: table, schema: schema, edits: editSet())) ?? []
         let originals = onCommitted == nil ? [] : originalValues()
         do {
-            try await browser.applyEdits(table: table, schema: schema, edits: editSet())
+            // The commit is listed with its statements.
+            try await StatementLog.$isTyped.withValue(true) { try await browser.applyEdits(table: table, schema: schema, edits: editSet()) }
         } catch {
             editProblem = error.localizedDescription
             onFailure?()
@@ -1259,7 +1281,7 @@ public final class TableGridModel {
         for line in lines {
             insertedRows.append(Array(repeating: nil, count: columns.count))
             let row = displayRowCount - 1
-            for (place, field) in line.enumerated() where field != "DEFAULT" {
+            for (place, field) in line.enumerated() where field != "DEFAULT" && !fixedColumns.contains(shown[place]) {
                 insertedRows[row - rows.count][shown[place]] = field == "NULL" ? .null : value(for: field, row: row, column: shown[place])
             }
         }
