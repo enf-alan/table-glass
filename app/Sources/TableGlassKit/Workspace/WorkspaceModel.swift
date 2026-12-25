@@ -579,6 +579,10 @@ public final class WorkspaceModel {
     private func syncQueries() {
         let wanted = Set(tabs.filter { $0.kind == .query }.map(\.id))
         guard wanted != Set(queries.keys) else { return }
+        for (tab, closed) in queries where !wanted.contains(tab) {
+            closed.variables?.cancel()
+            keepText(of: closed)
+        }
         queries = queries.filter { wanted.contains($0.key) }
         for tab in wanted where queries[tab] == nil {
             let made = QueryTabModel(runner: backend?.runner)
@@ -593,8 +597,42 @@ public final class WorkspaceModel {
                 self.tabs[index].fileName = made.fileURL?.lastPathComponent
                 self.tabs[index].hasPendingChanges = made.hasUnsavedChanges
             }
+            showKeptText(in: made)
+            made.onTextChanged = { [weak self, weak made] in
+                // Not at every key: a moment after the last one.
+                self?.textKeeping[tab]?.cancel()
+                self?.textKeeping[tab] = Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard !Task.isCancelled, let made else { return }
+                    self?.keepText(of: made)
+                }
+            }
             queries[tab] = made
         }
+    }
+
+    @ObservationIgnored private var textKeeping: [UUID: Task<Void, Never>] = [:]
+
+    /// A new editor tab shows the text the tab at its place had the last time, when the setting says so.
+    private func showKeptText(in query: QueryTabModel) {
+        guard let library, query.settings.keptTabs != .none else { return }
+        let taken = Set(queries.values.compactMap(\.keptPosition))
+        let position = (0...).first { !taken.contains($0) }!
+        guard position == 0 || query.settings.keptTabs == .all else { return }
+        query.keptPosition = position
+        query.text = library.keptText(ofTab: position)
+        query.selection = NSRange(location: (query.text as NSString).length, length: 0)
+    }
+
+    /// The text of a file is in its file.
+    private func keepText(of query: QueryTabModel) {
+        guard let position = query.keptPosition, query.fileURL == nil, query.settings.keptTabs != .none else { return }
+        library?.keep(query.text, ofTab: position)
+    }
+
+    /// Before the window closes: what was typed in the last moment is kept too.
+    public func keepAllTexts() {
+        for query in queries.values { keepText(of: query) }
     }
 
     public var currentQuery: QueryTabModel? {
@@ -682,6 +720,8 @@ public final class WorkspaceModel {
     public func openQuery(text: String) -> QueryTabModel? {
         let tab = newTab(.query)
         guard let query = queries[tab] else { return nil }
+        // This text was asked for; it does not take the place of the kept one.
+        query.keptPosition = nil
         query.text = text
         query.selection = NSRange(location: (text as NSString).length, length: 0)
         return query

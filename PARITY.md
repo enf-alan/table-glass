@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 767 built, 112 partly, 301 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 797 built, 110 partly, 273 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -81,6 +81,12 @@ Compared so far:
   numbers, shaded rows and scroll bars as settings; column order and widths kept per table. Own choices: undo
   keeps 200 steps, layouts of 300 tables are kept, and a width set by "Expand columns" is kept too. Built from the
   documentation, not compared with the running TablePlus.
+- 2026-12-24, the query editor and its results: named parameters in six formats are asked for in a "Variables"
+  window and remembered; closing brackets and quotes, upper case keywords, the accept key and the indent are
+  settings; editor tabs show their last text again; results can be pinned, loaded further, listed in one tab
+  (also when more than 100 come back) and exported all at once. Own choices: a value is put in as typed;
+  "Load more" runs a statement again and is offered only when it reads and writes nothing; an export never
+  replaces a file that is there. Built from the documentation, not compared with the running TablePlus.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1107,7 +1113,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | SQL-01 | Open a SQL editor tab | ⌘E; toolbar "SQL File"; ⌘T when the setting says so | all | open, built |
-| SQL-02 | Reopen the last query text when an editor tab is opened, according to the auto save setting | Open the editor; setting "Auto Save SQL Query Tab" | all | open, not built: Query text is not kept between runs of the app and there is no Auto Save SQL Query Tab setting |
+| SQL-02 | Reopen the last query text when an editor tab is opened, according to the auto save setting | Open the editor; setting "Auto Save SQL Query Tab" | all | open, built |
 | SQL-03 | Run the statement at the caret, or the selected text (how the statement is bounded ?) | ⌘↩; menu "Connection > Run Current Query"; run button menu "Run Current" | all | open, built |
 | SQL-04 | Run all statements | ⇧⌘↩; menu "Connection > Run All Queries"; run button menu "Run All" | all | open, built |
 | SQL-05 | Run with the main button; its label shows the default action and its key | Run button in the bar under the editor | all | open, built |
@@ -1143,8 +1149,8 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-30 | Go back to one caret | Esc | all | open, not built: Esc opens or closes the suggestion list and does not go back to one caret |
 | SQL-31 | Select the word at the caret | Menu "Edit > Select Word" | all | open, built |
 | SQL-32 | Change the case of the selection: upper, lower, capitalized | Menu "Edit > Transformations" | all | open, built |
-| SQL-33 | Insert the closing bracket or quote automatically | Setting "Automatically insert closing braces and quotes" | all | open, not built: Closing brackets and quotes are not inserted and there is no such setting |
-| SQL-34 | Indent with tabs or spaces, 2, 4, 6 or 8 wide | Beautify menu > "Indent with", "Indent width"; Settings > Editor | all | open, not built: There is no indent with tabs or spaces setting and no indent width; Beautify always indents with two spaces |
+| SQL-33 | Insert the closing bracket or quote automatically | Setting "Automatically insert closing braces and quotes" | all | open, built |
+| SQL-34 | Indent with tabs or spaces, 2, 4, 6 or 8 wide | Beautify menu > "Indent with", "Indent width"; Settings > Editor | all | open, built |
 | SQL-35 | Key binding: Sublime style (default) or Vim (supported Vim commands ?) | Editor settings button > "Key binding" > "Sublime (Default)", "Vim" | all | open, not built: There is no key binding choice and no Vim mode |
 | SQL-36 | Context menu of the editor text (items ?) | Right-click in the editor | all | open, unsure: The editor has no context menu of its own; only the standard text menu of macOS shows |
 | SQL-37 | Show or hide the result pane | `` ⌃` ``; menu "View > Toggle sidebars > Toggle Query Results Pane" | all | open, built |
@@ -1156,7 +1162,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-38 | Reformat the SQL so it is easy to read | Button "Beautify"; ⌘I | SQL; Redis ?; Mongo ? | open, built |
 | SQL-39 | Squeeze the SQL onto as few characters as possible | Beautify menu > "Uglify"; ⇧⌘I | SQL; Redis ?; Mongo ? | open, built |
 | SQL-40 | Formatting style: standard, or keywords lined up in a column, left or right aligned | Beautify menu > "Indent type" > "Standard", "Tabular Left", "Tabular Right" | SQL; Redis ?; Mongo ? | open, not built: The Beautify menu has no Indent type; only one layout exists |
-| SQL-41 | Write keywords in upper case automatically | Editor settings button > "Autocomplete options > Automatically uppercase keywords"; Settings > Editor | SQL | open, not built: Keywords are not put in upper case while typing and there is no such setting (only Beautify writes them in capitals) |
+| SQL-41 | Write keywords in upper case automatically | Editor settings button > "Autocomplete options > Automatically uppercase keywords"; Settings > Editor | SQL | open, built |
 | SQL-42 | Say when the text cannot be formatted | Message after ⌘I on text that cannot be parsed | SQL | open, built |
 
 ### Autocomplete
@@ -1169,7 +1175,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-46 | Suggest collections and shell methods | Type in the editor | Mongo | open, not built: Suggestions are off when the editor is not SQL so no collections or shell methods are suggested |
 | SQL-47 | Open or close the suggestion list by hand | Esc | SQL; Mongo; Redis ? | open, built |
 | SQL-48 | Move in the suggestion list | ⌃N and ⌃P | SQL; Mongo; Redis ? | open, built |
-| SQL-49 | Accept a suggestion with Return, Tab or either, as set | Return or Tab; Settings > Editor > "Complete Key" | SQL; Mongo; Redis ? | open, partly: Return and Tab both accept a suggestion but there is no Complete Key setting to choose one of them |
+| SQL-49 | Accept a suggestion with Return, Tab or either, as set | Return or Tab; Settings > Editor > "Complete Key" | SQL; Mongo; Redis ? | open, built |
 | SQL-50 | Choose what is suggested: tables, functions, keywords; or nothing at all | Editor settings button > "Autocomplete options" > "Tables", "Functions", "Keywords", "Disable all suggestions" | SQL; Mongo; Redis ? | open, built |
 | SQL-51 | Add a space after an accepted suggestion | Editor settings button > "Autocomplete options > Automatically add a whitespace" | SQL; Mongo; Redis ? | open, built |
 | SQL-52 | Put the schema name before suggested tables | Editor settings button > "Autocomplete options > Automatically prefix schemas" | PG | open, not built: There is no option to put the schema name before suggested tables |
@@ -1178,12 +1184,12 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SQL-53 | Find named parameters in a statement and ask for their values before it runs | Run a statement that has parameters; editor settings button > "Query params options > Enable query params" | SQL; Redis ?; Mongo ? | open, not built: Named parameters are not found and no values are asked before a statement runs |
-| SQL-54 | Variables window: one line per parameter; apply, cancel, or clear the remembered values | Window "Variables": "Apply" ⌘↩, "Cancel", "Cleanup" | SQL; Redis ?; Mongo ? | open, not built: There is no Variables window |
-| SQL-55 | Remember the last value of each parameter | Variables window | SQL; Redis ?; Mongo ? | open, not built: Parameter values are not remembered as there are no parameters |
-| SQL-56 | Parameter format: colon `:name`, percent `%name%`, question mark `?`, dollar braces `${name}`, dollar `$name`, double braces `{{name}}` | Editor settings button > "Query params options > Change query params format"; Settings > Editor > "Variable format" | SQL; Redis ?; Mongo ? | open, not built: There is no parameter format setting |
-| SQL-57 | Show an example statement for the chosen format | Query params options window; Settings > Editor > "Example" | SQL; Redis ?; Mongo ? | open, not built: There is no example statement for a parameter format |
-| SQL-58 | Also look for parameters inside quoted text, on or off (off by default) | Editor settings button > "Query params options > Allow searching for variables in Quoted String" | SQL; Redis ?; Mongo ? | open, not built: There is no option to look for parameters inside quoted text |
+| SQL-53 | Find named parameters in a statement and ask for their values before it runs | Run a statement that has parameters; editor settings button > "Query params options > Enable query params" | SQL; Redis ?; Mongo ? | open, built |
+| SQL-54 | Variables window: one line per parameter; apply, cancel, or clear the remembered values | Window "Variables": "Apply" ⌘↩, "Cancel", "Cleanup" | SQL; Redis ?; Mongo ? | open, built |
+| SQL-55 | Remember the last value of each parameter | Variables window | SQL; Redis ?; Mongo ? | open, built |
+| SQL-56 | Parameter format: colon `:name`, percent `%name%`, question mark `?`, dollar braces `${name}`, dollar `$name`, double braces `{{name}}` | Editor settings button > "Query params options > Change query params format"; Settings > Editor > "Variable format" | SQL; Redis ?; Mongo ? | open, built |
+| SQL-57 | Show an example statement for the chosen format | Query params options window; Settings > Editor > "Example" | SQL; Redis ?; Mongo ? | open, built |
+| SQL-58 | Also look for parameters inside quoted text, on or off (off by default) | Editor settings button > "Query params options > Allow searching for variables in Quoted String" | SQL; Redis ?; Mongo ? | open, built |
 
 ### Files and saving
 
@@ -1193,7 +1199,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-60 | Reopen a recent file | Menu "File > Open Recent" | all | open, not built: The Open Recent menu holds only Clear Menu; opened files are never added to it |
 | SQL-61 | Save the editor text to a file | ⇧⌘S; menu "File > Save As..."; run button menu "Save SQL as..." | all | open, built |
 | SQL-62 | Save the editor text as a saved query | Run button menu > "Add to Queries" | all | open, built |
-| SQL-63 | Which editor tabs keep their text for next time: none, only the first one (default), or all | Editor settings button > "Auto Save SQL Query Tab" | all | open, not built: Editor tabs do not keep their text for next time and there is no setting for it |
+| SQL-63 | Which editor tabs keep their text for next time: none, only the first one (default), or all | Editor settings button > "Auto Save SQL Query Tab" | all | open, built |
 | SQL-64 | Save query files automatically after running, formatting or closing the tab (setting), with a notice that explains it | Settings > Editor > "Automatically save queries while editing"; Queries tab + menu > "Settings > Auto save Queries" | all | open, not built: Query files are not saved automatically and there is no such setting or notice |
 | SQL-65 | When the open file changed on disk, ask whether to load it again or to overwrite it | Prompt when the file changes outside the app | all | open, not built: A change of the open file on disk is not watched so nothing is asked |
 | SQL-66 | When the open file was deleted on disk, ask whether to save it again | Prompt when the file is removed outside the app | all | open, not built: The removal of the open file on disk is not watched so nothing is asked |
@@ -1211,15 +1217,15 @@ The pane under the editor.
 | RES-04 | Show the number of rows and how long the statement took, network time included | Result pane, status text | all | open, built |
 | RES-05 | One result tab per statement when several statements run | Editor settings button > "Result view mode > Split results into Tabs" | all | open, built |
 | RES-06 | Name result tabs Query 1, Query 2 and so on, or by a comment written before the statement (comment syntax ?) | Run several statements | all | open, built |
-| RES-07 | Put all results into one tab when more than 100 statements run | Run more than 100 statements | all | open, not built: More than 100 statements still get one tab each |
-| RES-08 | Show all results one under the other in a single list, each under its statement | Editor settings button > "Result view mode > Append all results in one Tab" | all | open, not built: There is no Result view mode and no append mode that lists all results in one tab |
-| RES-09 | Keep a result tab when the next query runs | Pin button of the result tab | all | open, not built: Result tabs cannot be pinned; every run clears the results |
-| RES-10 | Load the next block of rows when the row limit cut the result | Button "Load more" | all | open, not built: There is no Load more button; a cut result only says it was cut at the row limit |
+| RES-07 | Put all results into one tab when more than 100 statements run | Run more than 100 statements | all | open, built |
+| RES-08 | Show all results one under the other in a single list, each under its statement | Editor settings button > "Result view mode > Append all results in one Tab" | all | open, built |
+| RES-09 | Keep a result tab when the next query runs | Pin button of the result tab | all | open, built |
+| RES-10 | Load the next block of rows when the row limit cut the result | Button "Load more" | all | open, built |
 | RES-11 | Search inside the result: any column or one column; contains, does not contain, has prefix, has suffix; match case | Magnifier button of the result pane > search bar | all | open, built |
 | RES-12 | Replace inside the result: one by one or all | Result search bar: "Replace", "All" | all | open, not built: A result can be searched but its cells cannot be changed, so there is no Replace |
 | RES-13 | Close the result search bar | Button "Done" | all | open, built |
-| RES-14 | Export the current result | Result pane "Export..." > "Export Result"; right-click > "Export result..." | all | open, partly: A result can be exported only through the grid context menu item Export current page (CSV or JSON); there is no Export button in the result pane and no Export result item |
-| RES-15 | Export the results of all tabs at once | Result pane "Export..." > "Export Results from All Tabs"; in append mode "Export All..." | all | open, not built: There is no export of the results of all tabs at once |
+| RES-14 | Export the current result | Result pane "Export..." > "Export Result"; right-click > "Export result..." | all | open, built |
+| RES-15 | Export the results of all tabs at once | Result pane "Export..." > "Export Results from All Tabs"; in append mode "Export All..." | all | open, built |
 | RES-16 | Copy rows, as plain text, JSON, HTML, Markdown table, CSV, CSV with field names, or INSERT statements | Right-click > "Copy Rows" ⌘C, "Copy Rows As" | all | open, partly: Copy Rows and Copy Rows As work on a result except INSERT Statement which is refused for query results |
 | RES-17 | Copy selected cells, in the same formats | Right-click > "Copy Selected Cells" ⇧⌘C, "Copy Selected Cells As" | all | open, partly: Copy Selected Cells and its formats work on a result except INSERT Statement which is refused for query results |
 | RES-18 | Copy every value of the clicked column | Right-click > "Copy All Column Values" | all | open, built |
@@ -1608,13 +1614,13 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PREF-15 | Hide the scroll bars of grids until scrolling | Table > "Auto hide table scrollers" | all | open, not built: No setting; grid scrollers always auto-hide (hard-coded) |
-| PREF-16 | Shade every second row | Table > "Alternating row background colors" | all | open, not built: No setting; alternating row colours are always off (hard-coded) |
+| PREF-15 | Hide the scroll bars of grids until scrolling | Table > "Auto hide table scrollers" | all | open, built |
+| PREF-16 | Shade every second row | Table > "Alternating row background colors" | all | open, built |
 | PREF-17 | Estimate the row count instead of counting when a table has more rows than a given number (default number ?) | Table > "Estimate count when table has more than" | all | open, not built: No estimate-count setting |
 | PREF-18 | Warn that turning an option off can slow down the loading of rows (which option ?) | Message when the option is turned off | all | open, not built: No such warning; the option it belongs to does not exist |
 | PREF-19 | Show PostGIS geometry as readable text | Table > "Automatically convert PostGIS geometry to WKT" | PG | open, not built: No PostGIS to WKT setting |
-| PREF-20 | Show line numbers in table data | Table > "Show line numbers in table view" | all | open, not built: No line number setting for table data |
-| PREF-21 | Show line numbers in query results | Table > "Show line numbers in query results" | all | open, not built: No line number setting for query results |
+| PREF-20 | Show line numbers in table data | Table > "Show line numbers in table view" | all | open, built |
+| PREF-21 | Show line numbers in query results | Table > "Show line numbers in query results" | all | open, built |
 | PREF-22 | Offer to open the folder after an export | Table > "Show open containing folder popup after exporting data" | all | open, not built: No setting; the export windows always offer Open containing folder themselves |
 
 ### Editor
@@ -1622,16 +1628,16 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | PREF-23 | Save query files automatically while editing | Editor > "Automatically save queries while editing" | all | open, not built: No auto-save setting for query files |
-| PREF-24 | Write keywords in upper case automatically | Editor > "Automatically UPPERCASE keywords" | all | open, not built: No automatic UPPERCASE keywords setting (only Beautify uppercases) |
-| PREF-25 | Insert closing brackets and quotes automatically | Editor > "Automatically insert closing braces and quotes" | all | open, not built: No setting or code for automatic closing brackets and quotes |
-| PREF-26 | Key that accepts a suggestion: Enter or Tab, Enter only, Tab only | Editor > "Complete Key" | all | open, not built: No Complete Key setting; Return and Tab both always accept |
-| PREF-27 | Indent with spaces or tabs | Editor > "Indent with": "Spaces", "Tabs" | all | open, not built: No Indent with setting |
-| PREF-28 | Indent width: 2, 4, 6 or 8 spaces | Editor > indent width popup | all | open, not built: No indent width setting |
+| PREF-24 | Write keywords in upper case automatically | Editor > "Automatically UPPERCASE keywords" | all | open, built |
+| PREF-25 | Insert closing brackets and quotes automatically | Editor > "Automatically insert closing braces and quotes" | all | open, built |
+| PREF-26 | Key that accepts a suggestion: Enter or Tab, Enter only, Tab only | Editor > "Complete Key" | all | open, built |
+| PREF-27 | Indent with spaces or tabs | Editor > "Indent with": "Spaces", "Tabs" | all | open, built |
+| PREF-28 | Indent width: 2, 4, 6 or 8 spaces | Editor > indent width popup | all | open, built |
 | PREF-29 | Formatting style: Standard, Tabular Left, Tabular Right; a note says the tabular styles use a fixed width and ignore the indent settings | Editor > "Indent type" | all | open, not built: No Indent type (formatting style) setting |
 | PREF-30 | Key binding: Sublime (default) or Vim | Editor > "Key binding" | all | open, not built: No Key binding setting and no Vim mode |
-| PREF-31 | Query parameters on or off | Editor > "Query params" > "Enable query params" | all | open, not built: No query params feature or setting |
-| PREF-32 | Look for parameters inside quoted text | Editor > "Query params" > "Allow searching for variables in quoted strings" | all | open, not built: No query params feature or setting |
-| PREF-33 | Parameter format, one of six, with an example line | Editor > "Variable format", "Example" | all | open, not built: No variable format setting |
+| PREF-31 | Query parameters on or off | Editor > "Query params" > "Enable query params" | all | open, built |
+| PREF-32 | Look for parameters inside quoted text | Editor > "Query params" > "Allow searching for variables in quoted strings" | all | open, built |
+| PREF-33 | Parameter format, one of six, with an example line | Editor > "Variable format", "Example" | all | open, built |
 
 ### Security pane (settings that are not the passcode)
 

@@ -21,12 +21,14 @@ public final class QueryTabModel {
             case failed(String)
         }
 
-        public let id = UUID()
+        public fileprivate(set) var id = UUID()
         /// Counted from 1 over the statements of this run.
         public let number: Int
         public let sql: String
         public let outcome: Outcome
         public let elapsedMs: Double
+        /// The row limit it ran with, when the statement can be run again for more rows.
+        public fileprivate(set) var block: Int?
 
         public var grid: TableGridModel? {
             if case .rows(let grid) = outcome { return grid }
@@ -53,7 +55,12 @@ public final class QueryTabModel {
     public static let rowLimits: [Int?] = [nil, 100, 500, 1000, 5000, 10000, 50000, 100_000, 500_000]
 
     public var text = "" {
-        didSet { if text != oldValue { noteFileState() } }
+        didSet {
+            if text != oldValue {
+                noteFileState()
+                onTextChanged?()
+            }
+        }
     }
     /// The file the text was opened from or saved to.
     public private(set) var fileURL: URL?
@@ -86,6 +93,15 @@ public final class QueryTabModel {
     /// Told every statement that runs, for the console log and the history.
     @ObservationIgnored public var onStatement: ((String, String) -> Void)?
     @ObservationIgnored private var cancelRequested = false
+    @ObservationIgnored public var settings = EditorSettings.shared
+    /// Told every change of the text, to keep it for the next time.
+    @ObservationIgnored public var onTextChanged: (() -> Void)?
+    /// Its place among the editor tabs whose text is kept; `nil`: not kept.
+    @ObservationIgnored public var keptPosition: Int?
+    /// The Variables window, while it is open.
+    public private(set) var variables: QueryVariables?
+    /// "Export Results from All Tabs", while its window is open.
+    public var resultsExport: ResultsExportModel?
 
     public init(runner: QueryRunning?) {
         self.runner = runner
@@ -149,7 +165,123 @@ public final class QueryTabModel {
     }
 
     /// The result in front, `nil` while the messages are.
-    public var shownGrid: TableGridModel? { entries.first { $0.id == shownEntry }?.grid }
+    public var shownGrid: TableGridModel? { shown?.grid }
+
+    private var shown: Entry? { resultTabs.first { $0.id == shownEntry }?.entry }
+
+    // MARK: Result tabs
+
+    /// The value of `shownEntry` for the tab that lists every result.
+    public static let togetherID = UUID()
+    /// More statements than this and their results share one tab.
+    public static let mostResultTabs = 100
+
+    public struct ResultTab: Identifiable {
+        public let title: String
+        public fileprivate(set) var entry: Entry
+        public let isPinned: Bool
+        public var id: UUID { entry.id }
+    }
+
+    private var pinned: [ResultTab] = []
+    /// The results of the last run are listed in one tab, not in a tab each.
+    public private(set) var showsTogether = false
+
+    /// The results of the last run, titled; the pinned ones among them too.
+    public var lastResults: [ResultTab] {
+        resultEntries.enumerated().map { position, entry in
+            ResultTab(title: Self.resultTitle(entry.sql, position: position + 1), entry: entry, isPinned: false)
+        }
+    }
+
+    /// The tabs with one result: the pinned ones, then those of the last run.
+    public var resultTabs: [ResultTab] {
+        pinned + (showsTogether ? [] : lastResults.filter { tab in !pinned.contains { $0.id == tab.id } })
+    }
+
+    /// A pinned result stays when the next query runs.
+    public func togglePin(_ id: UUID) {
+        if let index = pinned.firstIndex(where: { $0.id == id }) {
+            pinned.remove(at: index)
+            // One of an earlier run is gone now.
+            if shownEntry == id, !resultTabs.contains(where: { $0.id == id }) {
+                shownEntry = showsTogether ? Self.togetherID : resultTabs.last?.id
+            }
+        } else if let tab = resultTabs.first(where: { $0.id == id }) {
+            pinned.append(ResultTab(title: tab.title, entry: tab.entry, isPinned: true))
+        }
+    }
+
+    /// Whether the result in front was cut at the row limit and its statement only reads.
+    public var canLoadMore: Bool { !isRunning && runner != nil && shown?.grid?.resultWasCut == true && shown?.block != nil }
+
+    /// Runs the statement of the result in front again, for as many rows more as the limit was, and shows the first new one.
+    public func loadMore() async {
+        guard canLoadMore, let runner, let old = shown, let grid = old.grid, let block = old.block else { return }
+        isRunning = true
+        cancelRequested = false
+        defer { isRunning = false }
+        let before = grid.resultRowCount
+        let outcome = await runner.run(sql: old.sql, maxRows: before + block)
+        guard outcome.failure == nil, let result = outcome.results.first else {
+            fail(outcome.cancelled ? "Cancelled." : outcome.failure ?? "The server sent no rows.")
+            onStatement?(old.sql, status)
+            return
+        }
+        onStatement?(old.sql, summary(of: result))
+        var new = entry(old.number, old.sql, result)
+        new.id = old.id
+        new.block = block
+        guard let shownNow = new.grid else { return }
+        await shownNow.load()
+        if let index = entries.firstIndex(where: { $0.id == old.id }) { entries[index] = new }
+        if let index = pinned.firstIndex(where: { $0.id == old.id }) { pinned[index].entry = new }
+        shownNow.showCell(row: before, column: 0)
+        status = new.summary
+        statusIsError = false
+    }
+
+    /// A statement that can run twice without doing anything twice.
+    static func onlyReads(_ sql: String, backslashEscapes: Bool = false) -> Bool {
+        let text = sql as NSString
+        let words = SQLScanner.tokens(in: sql, backslashEscapes: backslashEscapes).filter { $0.kind == .word }.map { text.substring(with: $0.range).lowercased() }
+        guard let first = words.first, ["select", "with", "table", "values", "show"].contains(first) else { return false }
+        let writes: Set<String> = ["insert", "update", "delete", "merge", "into", "call", "nextval", "setval"]
+        return !words.contains(where: writes.contains)
+    }
+
+    public func exportAllResults() {
+        let tabs = pinned + lastResults.filter { tab in !pinned.contains { $0.id == tab.id } }
+        resultsExport = ResultsExportModel(results: tabs.compactMap { tab in tab.entry.grid.map { (tab.title, $0) } })
+    }
+
+    // MARK: Parameters
+
+    /// Asks for the values of the parameters in the statements; `nil` when the user cancelled.
+    private func filled(_ statements: [String]) async -> [String]? {
+        guard isSQL, settings.asksParameters else { return statements }
+        let format = settings.parameterFormat
+        // A question mark has no name: it is counted through all statements.
+        var counted = 0
+        let places = statements.map { sql in
+            let found = QueryParameters.places(
+                in: sql, format: format, insideQuotes: settings.parametersInQuotes, backslashEscapes: runner?.usesBackslashEscapes ?? false
+            )
+            guard format == .question else { return found }
+            defer { counted += found.count }
+            return found.enumerated().map { QueryParameters.Place(range: $1.range, name: "\(counted + $0 + 1)") }
+        }
+        var names: [String] = []
+        for place in places.joined() where !names.contains(place.name) { names.append(place.name) }
+        guard !names.isEmpty else { return statements }
+        let values: [String: String]? = await withCheckedContinuation { waiting in
+            variables = QueryVariables(names: names, remembered: settings.parameterValues) { waiting.resume(returning: $0) }
+        }
+        variables = nil
+        guard let values else { return nil }
+        settings.parameterValues.merge(values) { _, new in new }
+        return zip(statements, places).map { QueryParameters.fill($0, places: $1, values: values) }
+    }
 
     /// The names of the result tabs: the comment written before the statement ("-- Orders of May"), else "Query 1" and so on.
     public static func resultTitle(_ sql: String, position: Int) -> String {
@@ -227,7 +359,7 @@ public final class QueryTabModel {
     public func perform(_ action: EditorAction) {
         if action == .beautify || action == .uglify, !isSQL { return }
         do {
-            guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false) else { return }
+            guard let edit = try SQLEditing.edit(action, text: text, selection: selection, backslashEscapes: runner?.usesBackslashEscapes ?? false, indent: settings.indent) else { return }
             editRequest = edit
             editRevision += 1
             if statusIsError { status = "" }
@@ -244,7 +376,7 @@ public final class QueryTabModel {
     @ObservationIgnored public var confirm: (([String]) async -> Bool)?
 
     public func run(_ scope: Scope, explain: Bool = false) async {
-        guard !isRunning else { return }
+        guard !isRunning, variables == nil else { return }
         guard let runner else {
             fail("Not connected. Press ⇧⌘R to connect again.")
             return
@@ -261,6 +393,12 @@ public final class QueryTabModel {
             fail(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Type a query first." : "There is no statement to run here.")
             return
         }
+        guard let ready = await filled(statements) else {
+            status = "Not sent."
+            statusIsError = false
+            return
+        }
+        statements = ready
         // Alert Mode and Safe Mode ask first.
         if let confirm {
             isRunning = true
@@ -279,13 +417,16 @@ public final class QueryTabModel {
         status = statements.count == 1 ? "Running..." : "Running \(statements.count) statements..."
         statusIsError = false
         let began = Date()
+        let limit = rowLimit
         var failures = 0
         var stopped = false
         for (position, sql) in statements.enumerated() {
             if cancelRequested { stopped = true; break }
-            let outcome = await runner.run(sql: sql, maxRows: rowLimit)
+            let outcome = await runner.run(sql: sql, maxRows: limit)
             for result in outcome.results {
-                entries.append(entry(position + 1, sql, result))
+                var made = entry(position + 1, sql, result)
+                if result.truncated, outcome.results.count == 1, isSQL, Self.onlyReads(sql, backslashEscapes: runner.usesBackslashEscapes) { made.block = limit }
+                entries.append(made)
             }
             if let failure = outcome.failure {
                 failures += 1
@@ -300,7 +441,8 @@ public final class QueryTabModel {
         isRunning = false
         let elapsed = Date().timeIntervalSince(began) * 1000
         let sets = resultEntries
-        shownEntry = failures > 0 ? nil : sets.last?.id
+        showsTogether = sets.count > Self.mostResultTabs || (settings.resultMode == .together && sets.count > 1)
+        shownEntry = failures > 0 ? nil : showsTogether ? Self.togetherID : sets.last?.id
         if let failed = entries.last(where: \.isFailure) {
             statusIsError = true
             status = failed.summary + (stopped && statements.count > 1 ? " · Stopped at statement \(failed.number) of \(statements.count)." : "")
