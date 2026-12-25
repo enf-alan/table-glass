@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1099 built, 28 partly, 54 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1115 built, 20 partly, 46 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -134,6 +134,7 @@ Compared so far:
 - 2026-12-24: Workspaces of one window. A strip at the left edge has one icon per open workspace, with the database's and the connection's name under it as chosen in its menu; each entry can be closed, kept alone or moved to a window of its own. ⇧⌘K opens the saved connections in a sheet, and a connection or a database can open beside the one in front or in a new window. ⇧⌘\ shows a card for every open workspace. New databases take an encoding and a collation, and databases can be renamed (on MySQL and MariaDB by moving the tables, only when nothing else is in them). Disconnect closes the workspace. A table that loads longer than the time-out asks whether to wait, try again or stop. Open Anything also finds schemas, the overview and the diagram.
 - 2026-12-24: Cells of the grid. Dragging selects a block of cells with a round handle at two corners; ⇧-click and ⇧ with the arrow keys change it, and copying and pasting work on the block. The jump bar also finds values. Set Value has a date picker and a hex editor. Geometry of PostGIS and MySQL is shown as WKT (a setting) and on a map in Quick Look; JSON has a Table tab there. Editors opened under a cell now stand right under it. Themes have colours for charts and maps. Several rows here were already built earlier and are only corrected now (keys of the grid, the structure search and the row detail search).
 - 2026-12-24: The structure view. Space shows the picked column or index as a form in the right sidebar, for several rows at once too. Single cells are copied in every form and pasted. MySQL columns are dragged to another place. The primary key is a field with tokens, ⌥↩ opens the list of types, a view is renamed by its name field, and "Reset auto increment..." in the item list sets the next number (PostgreSQL, MySQL, MariaDB, SQLite).
+- 2026-12-25: Export, import and the process list. Excel files, gzip for SQL files (written and imported), Structure, Drop and Data per table, "Drop table if exists", "Include table structure" and "Include table content" for one table, file names from a pattern ("Customize"), space as quote character, "All text" for a new table from a file. The process list is a full grid: Quick Look, the copy menus and export. A MySQL statement larger than the server accepts is refused with a message of its own.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1023,7 +1024,7 @@ The popover that shows one value in full, and the editors inside it.
 | QL-12 | JSON tree: remove a key | Type menu of a tree row > "REMOVE" | SQL; Redis ?; Mongo ? | open, built |
 | QL-13 | JSON tree: add a row | Add button; ⌘I | SQL; Redis ?; Mongo ? | open, built |
 | QL-14 | Write the edited value back to the cell as a pending change | Edit the value in Quick Look | SQL; Redis ?; Mongo ? | open, built |
-| QL-15 | Open Quick Look on rows of other grids: item overview, process list, query result | Their context menus > "Quick Look Editor"; ⌘↩ | SQL | open, partly: Item overview and query results use the same grid and have it but the process list has no Quick Look Editor |
+| QL-15 | Open Quick Look on rows of other grids: item overview, process list, query result | Their context menus > "Quick Look Editor"; ⌘↩ | SQL | open, built |
 
 ## Structure (STRUC)
 
@@ -1292,21 +1293,21 @@ Windows are quoted from the export and import wizard nibs.
 | --- | --- | --- | --- | --- |
 | IMEX-01 | Open the export window for the selected tables | Menu "File > Export > Export Tables..."; ⇧⌘E; item list context menu | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-02 | Tick which items are exported in a list of all items | Export window, list "Items" | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-03 | Per item, choose what goes into the file: structure, a drop statement, data (for which formats ?) | Export window, columns "Structure", "Drop", "Data" | SQL; Redis ?; Mongo ? | open, not built: The export window has no Structure Drop and Data columns; only rows are written |
-| IMEX-04 | Choose the format: CSV, JSON, SQL or Excel | Export window, tabs "CSV", "JSON", "SQL", "EXCEL" | SQL; Redis ?; Mongo ? | open, partly: CSV JSON and SQL are there; Excel is missing |
+| IMEX-03 | Per item, choose what goes into the file: structure, a drop statement, data (for which formats ?) | Export window, columns "Structure", "Drop", "Data" | SQL; Redis ?; Mongo ? | open, built |
+| IMEX-04 | Choose the format: CSV, JSON, SQL or Excel | Export window, tabs "CSV", "JSON", "SQL", "EXCEL" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-05 | CSV: field delimiter comma, semicolon, tab or a custom one | CSV tab, popup "Delimiter" with "Custom delimiter..." | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-06 | CSV: quote character double quote, single quote, space, or quote only when needed | CSV tab, popup "Swap" | SQL; Redis ?; Mongo ? | open, partly: Double quote single quote and quote if needed are there; the space quote is missing |
+| IMEX-06 | CSV: quote character double quote, single quote, space, or quote only when needed | CSV tab, popup "Swap" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-07 | CSV: line break LF, CRLF or CR | CSV tab, popup "Line break" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-08 | CSV: decimal mark point or comma | CSV tab, popup "Decimal" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-09 | CSV: write NULL as an empty field | CSV tab, checkbox "Convert NULL to EMPTY" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-10 | CSV: turn line breaks inside values into spaces | CSV tab, checkbox "Convert line break to space" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-11 | CSV: write the field names as the first line | CSV tab, checkbox "Put field names in the first row" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-12 | CSV: refuse the same character as delimiter and as decimal mark | Message on "Export..." | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-13 | JSON and Excel export (options and output shape ?) | Tabs "JSON" and "EXCEL" | SQL; Redis ?; Mongo ? | open, partly: JSON export is there (one array of objects); Excel export is missing |
-| IMEX-14 | SQL: compress the file with gzip | SQL tab, checkbox "Compress the file using Gzip" | SQL | open, not built: There is no gzip option for a SQL export |
+| IMEX-13 | JSON and Excel export (options and output shape ?) | Tabs "JSON" and "EXCEL" | SQL; Redis ?; Mongo ? | open, built |
+| IMEX-14 | SQL: compress the file with gzip | SQL tab, checkbox "Compress the file using Gzip" | SQL | open, built |
 | IMEX-15 | SQL: start the file with a comment block that names the database and the time | Exported `.sql` file | SQL | open, built |
-| IMEX-16 | Set the file name from a pattern | Export window, "File name:" and button "Customize" | SQL; Redis ?; Mongo ? | open, not built: The file name is fixed (table or database name); there is no pattern field and no Customize button in the export windows |
-| IMEX-17 | File name pattern window: build the name from tokens (connection name, database name, schema name, table name, tag, year, month, month as a word, day, hour, minute, second) and separators (hyphen, underscore, slash, space) | Window "Customize file name": "Patterns", "Available patterns", preview, "OK" | SQL; Redis ?; Mongo ? | open, not built: There is no Customize file name window with tokens |
+| IMEX-16 | Set the file name from a pattern | Export window, "File name:" and button "Customize" | SQL; Redis ?; Mongo ? | open, built |
+| IMEX-17 | File name pattern window: build the name from tokens (connection name, database name, schema name, table name, tag, year, month, month as a word, day, hour, minute, second) and separators (hyphen, underscore, slash, space) | Window "Customize file name": "Patterns", "Available patterns", preview, "OK" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-18 | Start the export, or leave the window | Buttons "Export..." and "Cancel" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-19 | Say so when no table is ticked | Message on "Export..." | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-20 | Run the export in the background and show its progress under the toolbar bell | Toolbar bell | SQL; Redis ?; Mongo ? | open, built |
@@ -1318,9 +1319,9 @@ Windows are quoted from the export and import wizard nibs.
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | IMEX-23 | Export the current table with a choice of fields | Menu "File > Export > Export this Table with Column Selection..."; field "Select fields to export" | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-24 | One-table SQL export: add a drop statement, the table structure, the table content | SQL tab: "Drop table if exists", "Include table structure", "Include table content" | SQL | open, not built: The one-table SQL export writes only INSERT statements; there are no options for drop table and table structure |
+| IMEX-24 | One-table SQL export: add a drop statement, the table structure, the table content | SQL tab: "Drop table if exists", "Include table structure", "Include table content" | SQL | open, built |
 | IMEX-25 | Tell the user that a SQL export does not cover every database feature and that a backup does | SQL tab, note | SQL | open, built |
-| IMEX-26 | Export a query result with a choice of fields | Result pane "Export..." > "Export Result"; window "Export result" | SQL; Redis ?; Mongo ? | open, partly: A result is exported with a choice of fields only through the grid context menu item Export current page; there is no Export button in the result pane and the window is not titled Export result |
+| IMEX-26 | Export a query result with a choice of fields | Result pane "Export..." > "Export Result"; window "Export result" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-27 | Export the results of all result tabs | Result pane "Export..." > "Export Results from All Tabs"; window "Export multiple results" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-28 | Export the rows that match the current filter; the window shows the condition | Filter bar button "Export"; window "Export filter result" with "Conditions" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-29 | Export the rows of the current page | Grid context menu > "Export current page..." | SQL; Redis ?; Mongo ? | open, built |
@@ -1332,7 +1333,7 @@ Windows are quoted from the export and import wizard nibs.
 | --- | --- | --- | --- | --- |
 | IMEX-31 | Pick a CSV file and open the import wizard; the title shows the file name and size | Menu "File > Import > From CSV..."; item list and grid context menus | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-32 | Choose the target table | Wizard popup "Table" | SQL; Redis ?; Mongo ? | open, built |
-| IMEX-33 | Create a new table from the file: detect the column types, or make every column text (how the table is named ?) | Wizard checkbox "Create new table" | SQL; Redis ?; Mongo ? | open, partly: Create new table detects the column types but there is no choice to make every column text |
+| IMEX-33 | Create a new table from the file: detect the column types, or make every column text (how the table is named ?) | Wizard checkbox "Create new table" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-34 | Delimiter: comma, semicolon, tab or custom | Wizard popup "Delimiter" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-35 | Quote: double quote, single quote, space or custom | Wizard popup "Quote" | SQL; Redis ?; Mongo ? | open, built |
 | IMEX-36 | File encoding: UTF-8, Windows CP1252 or Mac OS Roman | Wizard popup "Encoding" | SQL; Redis ?; Mongo ? | open, built |
@@ -1365,7 +1366,7 @@ Windows are quoted from the export and import wizard nibs.
 | IMEX-53 | Say so when the import finished with errors | Alert after the import | SQL | open, built |
 | IMEX-54 | When the file cannot be read in the chosen encoding, say so and point to the restore function for dump tool files | Error message | SQL | open, built |
 | IMEX-55 | Say that client meta commands of the command line tool are not supported in a dump | Error message | PG | open, built |
-| IMEX-56 | Say so when a statement is larger than the server accepts | Error message | MySQL | open, not built: There is no message of its own for a statement larger than the server accepts; only the server's error text is shown |
+| IMEX-56 | Say so when a statement is larger than the server accepts | Error message | MySQL | open, built |
 
 ## Backup and restore (BAK)
 
@@ -1380,7 +1381,7 @@ The legacy windows that run the dump and restore tools shipped inside the app. S
 | BAK-05 | Backup: add command line options of the dump tool as tokens (full option list ?) | Backup window, options field and menu "Add option..." | PG, MySQL | open, built |
 | BAK-06 | Backup: compress the file with gzip | Backup window, checkbox "Compress file using Gzip" | PG, MySQL | open, built |
 | BAK-07 | Backup: advise the custom format instead of gzip where the tool has one | Message in the backup window | PG | open, built |
-| BAK-08 | Backup: set the file name from a pattern | Backup window, "File name:" and "Customize" | PG, MySQL | open, partly: The file name pattern is a text field with four parts (database connection date time); there is no Customize button or window |
+| BAK-08 | Backup: set the file name from a pattern | Backup window, "File name:" and "Customize" | PG, MySQL | open, built |
 | BAK-09 | Backup: start it (what follows ?) | Button "Start backup..." | PG, MySQL | open, built |
 | BAK-10 | Open the restore window | Menu "Tools > Restore database (Legacy)..."; welcome window "Sync database" button; Open Anything command (menu place ?) | PG, MySQL | open, built |
 | BAK-11 | Restore: pick the connection and the target database, each with a search field | Restore window, lists | PG, MySQL | open, built |
@@ -1434,15 +1435,15 @@ One window per engine, opened for the connection in front.
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| PROC-01 | Open a sheet titled "Running queries" that lists what the server is doing | Menu "Tools > Process List"; ⌘.; Open Anything command "Cancel Running Queries"; cancel button of the editor | PG, MySQL | open, partly: Tools > Process List and Command . open it but Open Anything names it Process List and the editor's cancel button cancels the query without the sheet |
+| PROC-01 | Open a sheet titled "Running queries" that lists what the server is doing | Menu "Tools > Process List"; ⌘.; Open Anything command "Cancel Running Queries"; cancel button of the editor | PG, MySQL | open, partly: The menu, Command . and the Open Anything command open it; the cancel button of the editor stops the query itself and does not open the sheet |
 | PROC-02 | Show the processes in a grid (columns per engine ?) | Process list sheet | PG, MySQL | open, built |
 | PROC-03 | Narrow the list to one database, with a search field for the database list | Process list sheet, left list | MySQL; PG ? | open, built |
 | PROC-04 | Load the list again | Button "Refresh" | PG, MySQL | open, built |
 | PROC-05 | Stop the selected processes | Button "Kill" | PG, MySQL | open, built |
 | PROC-06 | Close the sheet | Button "Dismiss"; Esc | PG, MySQL | open, built |
-| PROC-07 | Quick Look on a process row | Right-click > "Quick Look Editor"; ⌘↩ | PG, MySQL | open, not built: A process row has no Quick Look |
-| PROC-08 | Copy rows and cells in the usual formats; copy a whole column | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As", "Copy All Column Values" | PG, MySQL | open, partly: The row menu has only Copy Query and Copy Row and no formats or cells or column copy |
-| PROC-09 | Export the listed rows | Right-click > "Export current page..." | PG, MySQL | open, not built: The process rows cannot be exported |
+| PROC-07 | Quick Look on a process row | Right-click > "Quick Look Editor"; ⌘↩ | PG, MySQL | open, built |
+| PROC-08 | Copy rows and cells in the usual formats; copy a whole column | Right-click > "Copy Rows", "Copy Rows As", "Copy Selected Cells", "Copy Selected Cells As", "Copy All Column Values" | PG, MySQL | open, built |
+| PROC-09 | Export the listed rows | Right-click > "Export current page..." | PG, MySQL | open, built |
 
 ## Safe mode and alert mode (SAFE)
 

@@ -42,7 +42,7 @@ extension WorkspaceModel {
         guard listsProcesses else { return }
         processDatabase = nil
         processDatabaseSearch = ""
-        selectedProcesses = []
+        processGrid?.selectedRows = []
         processProblem = nil
         showsProcesses = true
         Task { await loadProcesses() }
@@ -55,15 +55,49 @@ extension WorkspaceModel {
         defer { isLoadingProcesses = false }
         do {
             let table = try await lister.listProcesses()
+            let picked = selectedProcesses
             processes = table
             processProblem = nil
             // Sessions that ended are no longer picked.
             let alive = Set(table.rows.map { $0[table.idColumn] })
-            selectedProcesses = selectedProcesses.intersection(alive)
-            if let picked = processDatabase, !allProcessDatabases.contains(picked) { processDatabase = nil }
+            if let database = processDatabase, !allProcessDatabases.contains(database) { processDatabase = nil }
+            await showProcesses(picking: picked.intersection(alive))
         } catch {
             processProblem = error.localizedDescription
         }
+    }
+
+    /// The sessions picked in the list: the rows selected in its grid.
+    public var selectedProcesses: Set<String> {
+        guard let grid = processGrid, let column = processes?.idColumn else { return [] }
+        return Set(grid.selectedRows.compactMap { $0 < grid.displayRowCount ? grid.displayValue(row: $0, column: column)?.copyText : nil })
+    }
+
+    /// Puts the visible sessions in the grid. The grid stays the same one, so a refresh keeps its columns and its place.
+    func showProcesses(picking ids: Set<String>) async {
+        guard let table = processes else { return }
+        let rows = ResultRows(
+            columns: table.columns.map { GridColumn(name: $0, typeName: "text") },
+            rows: visibleProcesses.map { row in row.map { $0.isEmpty ? .null : .text($0) } }
+        )
+        let grid: TableGridModel
+        if let open = processGrid, open.columns.map(\.name) == table.columns {
+            grid = open
+            grid.use(rows)
+        } else {
+            grid = TableGridModel(table: "processes", schema: nil, browser: rows, readOnlyReason: "This is a list of what the server is doing. Nothing in it can be changed.", isQueryResult: true, limit: 5000)
+            grid.exportPlace = { [weak self] in self?.exportPlace(nil) ?? .init() }
+            grid.rowActions = [("Kill", { [weak self] in Task { await self?.killSelectedProcesses() } })]
+            processGrid = grid
+        }
+        grid.resultRowCount = rows.rows.count
+        await grid.reload()
+        pick(ids)
+    }
+
+    private func pick(_ ids: Set<String>) {
+        guard let grid = processGrid, let column = processes?.idColumn else { return }
+        grid.selectedRows = IndexSet((0..<grid.displayRowCount).filter { ids.contains(grid.displayValue(row: $0, column: column)?.copyText ?? "") })
     }
 
     private var allProcessDatabases: [String] {
@@ -89,19 +123,15 @@ extension WorkspaceModel {
         return row[table.idColumn]
     }
 
-    /// A click picks one row; with ⌘ it adds the row to the picked ones or takes it out.
+    /// Picks one session; `adding` adds it to the picked ones or takes it out.
     public func pickProcess(_ id: String, adding: Bool = false) {
-        if adding {
-            selectedProcesses.formSymmetricDifference([id])
-        } else {
-            selectedProcesses = [id]
-        }
+        pick(adding ? selectedProcesses.symmetricDifference([id]) : [id])
     }
 
-    public func pickDatabaseOfProcesses(_ name: String?) {
+    public func pickDatabaseOfProcesses(_ name: String?) async {
+        let picked = selectedProcesses
         processDatabase = name
-        let shown = Set(visibleProcesses.map { processID(of: $0) })
-        selectedProcesses = selectedProcesses.intersection(shown)
+        await showProcesses(picking: picked)
     }
 
     /// "Kill": stops the picked sessions, then reads the list again.
@@ -131,7 +161,7 @@ extension WorkspaceModel {
                 failures.append("\(id): \(error.localizedDescription)")
             }
         }
-        selectedProcesses = []
+        processGrid?.selectedRows = []
         await loadProcesses()
         if !failures.isEmpty {
             processProblem = failures.count == 1 ? "Could not stop session \(failures[0])" : "Could not stop \(failures.count) sessions. \(failures.joined(separator: "; "))"
@@ -142,19 +172,7 @@ extension WorkspaceModel {
 /// The sheet "Running queries".
 struct ProcessListView: View {
     @Bindable var model: WorkspaceModel
-
-    private func width(of column: String) -> CGFloat? {
-        switch column.lowercased() {
-        case "pid", "id": 64
-        case "user": 96
-        case "host", "client": 118
-        case "database", "db": 104
-        case "command": 76
-        case "time", "seconds": 64
-        case "state": 84
-        default: nil
-        }
-    }
+    let style: AppStyle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -197,7 +215,11 @@ struct ProcessListView: View {
                     .disabled(model.selectedProcesses.isEmpty || model.isKillingProcesses)
                     .help(model.selectedProcesses.isEmpty ? "Pick a session first" : "Stop the picked sessions")
                     .uiID("processes.kill")
-                Button("Dismiss") { model.showsProcesses = false }
+                Button("Dismiss") {
+                    // Esc closes Quick Look first, and the list when pressed again.
+                    if model.processGrid?.closePopover() == true { return }
+                    model.showsProcesses = false
+                }
                     .keyboardShortcut(.cancelAction)
                     .uiID("processes.dismiss")
             }
@@ -230,7 +252,7 @@ struct ProcessListView: View {
     private func databaseRow(_ name: String?) -> some View {
         let picked = model.processDatabase == name
         return Button {
-            model.pickDatabaseOfProcesses(name)
+            Task { await model.pickDatabaseOfProcesses(name) }
         } label: {
             Label(name ?? "All databases", systemImage: name == nil ? "square.stack.3d.up" : "cylinder")
                 .font(.callout)
@@ -245,81 +267,26 @@ struct ProcessListView: View {
         .uiID("processes.database.\(name ?? "*")", text: picked ? "picked" : "")
     }
 
-    private var grid: some View {
-        let columns = model.processes?.columns ?? []
-        return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                    cell(column, width(of: column))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(height: 24)
-            .background(Color.primary.opacity(0.05))
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    // Each session keeps its line while the list changes around it.
-                    ForEach(model.visibleProcesses, id: \.self) { row in
-                        line(row, columns: columns)
-                        Divider().opacity(0.5)
-                    }
-                }
-            }
-            .overlay {
-                if model.visibleProcesses.isEmpty, !model.isLoadingProcesses, model.processProblem == nil {
-                    let text = model.processDatabase == nil ? "No other session is connected" : "No session uses this database now"
-                    Text(text)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .uiID("processes.empty", text: text)
-                }
+    @ViewBuilder private var grid: some View {
+        Group {
+            if let grid = model.processGrid {
+                TableContentView(model: grid, style: style)
+                    .id(ObjectIdentifier(grid))
+            } else {
+                Color.clear
             }
         }
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if model.visibleProcesses.isEmpty, model.processes != nil, !model.isLoadingProcesses, model.processProblem == nil {
+                let text = model.processDatabase == nil ? "No other session is connected" : "No session uses this database now"
+                Text(text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .uiID("processes.empty", text: text)
+            }
+        }
+        .background(style.background.color)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .uiID("processes.ids", text: model.visibleProcesses.map { model.processID(of: $0) }.joined(separator: ", "))
-    }
-
-    private func line(_ row: [String], columns: [String]) -> some View {
-        let id = model.processID(of: row)
-        let picked = model.selectedProcesses.contains(id)
-        let last = row.last ?? ""
-        return HStack(spacing: 0) {
-            ForEach(Array(row.enumerated()), id: \.offset) { position, value in
-                cell(value, position < columns.count ? width(of: columns[position]) : nil)
-                    .font(.system(.callout, design: position == row.count - 1 ? .monospaced : .default))
-            }
-        }
-        .frame(height: 26)
-        .background(picked ? Color.accentColor.opacity(0.25) : .clear)
-        .contentShape(Rectangle())
-        .onTapGesture { model.pickProcess(id, adding: NSEvent.modifierFlags.contains(.command)) }
-        .help(last)
-        .uiID("processes.row.\(id)", text: "\(picked ? "picked" : "open") \(row.joined(separator: " | "))")
-        .contextMenu {
-            Button("Copy Query") { copy(last) }
-            Button("Copy Row") { copy(row.joined(separator: "\t")) }
-            Divider()
-            Button("Kill") {
-                model.pickProcess(id)
-                Task { await model.killSelectedProcesses() }
-            }
-        }
-    }
-
-    private func cell(_ text: String, _ width: CGFloat?) -> some View {
-        Text(text.replacingOccurrences(of: "\n", with: " "))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .frame(width: width, alignment: .leading)
-            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-    }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 }

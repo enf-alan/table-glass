@@ -6,10 +6,15 @@ import Observation
 @Observable
 public final class TablesExportModel {
     public struct Item: Identifiable, Equatable {
-        public let name: String
-        public let schema: String?
+        public let item: SidebarItem
+        public var name: String { item.name }
+        public var schema: String? { item.schema }
         public var isOn: Bool
-        public var id: String { name }
+        /// What a SQL file holds of the item.
+        public var structure = true
+        public var drop = false
+        public var data = true
+        public var id: String { item.id }
     }
 
     public var items: [Item]
@@ -26,9 +31,29 @@ public final class TablesExportModel {
     @ObservationIgnored private let browser: TableBrowsing
     @ObservationIgnored private let database: String
     @ObservationIgnored private var cancelled = false
+    @ObservationIgnored private var madeFolders: [URL] = []
+    /// The window "Customize file name", while it is open.
+    public var nameEditor: FileNameEditor?
+    @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let place: FileNamePattern.Place
+    /// Whether the database can say how its tables are made.
+    public let offersStructure: Bool
+    public private(set) var tablePattern: String
+    public private(set) var bundlePattern: String
 
-    init(items: [SidebarItem], ticked: Set<String>, browser: TableBrowsing, database: String) {
-        self.items = items.map { Item(name: $0.name, schema: $0.schema, isOn: ticked.contains($0.name)) }
+    init(items: [SidebarItem], ticked: Set<String>, browser: TableBrowsing, database: String, place: FileNamePattern.Place = .init(), settings: AppSettings = .shared) {
+        let offers = ExportScript.isOffered(browser)
+        offersStructure = offers
+        self.settings = settings
+        var place = place
+        if place.database.isEmpty { place.database = database.isEmpty ? "export" : database }
+        self.place = place
+        tablePattern = settings.exportName
+        bundlePattern = settings.exportBundleName
+        self.items = items.map {
+            // The rows of a view belong to its tables: with its structure in the file they cannot be put in.
+            Item(item: $0, isOn: ticked.contains($0.name), structure: offers, data: !(offers && $0.kind == .view))
+        }
         self.browser = browser
         self.database = database
     }
@@ -39,20 +64,64 @@ public final class TablesExportModel {
         for index in items.indices { items[index].isOn = on }
     }
 
-    /// The files a run writes: one per table for CSV and JSON, one for all tables for SQL.
-    public var fileNames: [String] {
-        let ticked = items.filter(\.isOn).map(\.name)
-        if options.format == .sql { return ticked.isEmpty ? [] : [sqlFileName(ticked)] }
-        return ticked.map { $0 + "." + options.format.fileExtension }
+    /// Ticks or clears one of the SQL columns "Structure", "Drop" and "Data" for every item.
+    public func setAll(_ part: WritableKeyPath<Item, Bool>, _ on: Bool) {
+        for index in items.indices { items[index][keyPath: part] = on }
     }
 
-    private func sqlFileName(_ ticked: [String]) -> String {
-        (ticked.count == 1 ? ticked[0] : (database.isEmpty ? "export" : database)) + ".sql"
+    /// SQL and Excel put all tables in one file; CSV and JSON have one for each.
+    public var isOneFile: Bool { options.format == .sql || options.format == .excel }
+
+    private var usesTablePattern: Bool { !isOneFile || tickedCount == 1 }
+    public var pattern: String { usesTablePattern ? tablePattern : bundlePattern }
+
+    /// The files a run writes, without their folders' numbers for names that are taken.
+    public var fileNames: [String] {
+        let ticked = items.filter(\.isOn)
+        if isOneFile { return ticked.isEmpty ? [] : [fileName(ticked.count == 1 ? ticked[0].item : nil)] }
+        return ticked.map { fileName($0.item) }
+    }
+
+    private func place(of item: SidebarItem?) -> FileNamePattern.Place {
+        var place = place
+        place.table = item?.name ?? ""
+        place.schema = item?.schema ?? items.first?.schema ?? ""
+        return place
+    }
+
+    private func fileName(_ item: SidebarItem?) -> String {
+        let name = FileNamePattern.fill(item == nil ? bundlePattern : tablePattern, place(of: item), date: Date(), folders: true)
+        return (name.isEmpty ? item?.name ?? place.database : name) + "." + options.fileExtension
+    }
+
+    public func customizeName() {
+        let item = (items.first(where: \.isOn) ?? items.first)?.item
+        nameEditor = FileNameEditor(
+            pattern: pattern, standard: usesTablePattern ? AppSettings.standardExportName : AppSettings.standardBundleName,
+            place: place(of: usesTablePattern ? item : nil), hasTable: usesTablePattern, folders: true
+        )
+    }
+
+    /// OK in that window keeps the pattern for the next export; Cancel (`nil`) changes nothing.
+    public func finishName(_ new: String?) {
+        nameEditor = nil
+        guard let new else { return }
+        if usesTablePattern {
+            tablePattern = new
+            settings.exportName = new
+        } else {
+            bundlePattern = new
+            settings.exportBundleName = new
+        }
     }
 
     public func check() -> Bool {
         if tickedCount == 0 {
             problem = "No table is selected. Tick the tables to export."
+            return false
+        }
+        if options.format == .sql, !items.contains(where: { $0.isOn && ($0.data || (offersStructure && ($0.structure || $0.drop))) }) {
+            problem = "Nothing goes into the file. Tick Structure, Drop or Data for a table."
             return false
         }
         problem = options.problem
@@ -81,70 +150,103 @@ public final class TablesExportModel {
             progress: { [weak self] in self.map { "\($0.current) · \($0.written.formatted()) rows" } ?? "" }, stop: { [weak self] in self?.cancel() }
         )
         defer { BackgroundTasks.shared.end(task, result: result, problem: problem, stopped: cancelled, folder: folder) }
-        var files: [URL] = []
+        var files: [ExportFile] = []
+        madeFolders = []
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let stamp = Date().formatted(.iso8601)
-            var shared: FileHandle?
-            if options.format == .sql {
-                let url = folder.appendingPathComponent(sqlFileName(ticked.map(\.name)))
-                shared = try open(url, &files)
-                try write(shared, "-- Database: \(database)\n-- Exported by TableGlass: \(stamp)\n")
-            }
-            defer { try? shared?.close() }
-            for item in ticked {
-                if cancelled { break }
-                current = item.name
-                let grid = TableGridModel(table: item.name, schema: item.schema, browser: browser)
-                var handle = shared
-                if handle == nil {
-                    handle = try open(folder.appendingPathComponent(item.name + "." + options.format.fileExtension), &files)
+            if isOneFile {
+                let file = try open(fileNames[0], in: folder, &files)
+                if options.format == .sql { try await writeScript(ticked, to: file) } else {
+                    for item in ticked where !cancelled { try await writeRows(of: item, to: file) }
                 }
-                defer { if shared == nil { try? handle?.close() } }
-                var offset = 0
-                var names: [String] = []
-                var rowsOfTable = 0
-                while !cancelled {
-                    let page = try await grid.exportTablePage(offset: offset, limit: RowExportModel.pageSize)
-                    if offset == 0 {
-                        names = page.columns.map(\.name)
-                        try write(handle, options.format == .sql ? "\n-- Table: \(item.name)\n" : ExportWriter.start(columns: names, options: options))
-                    }
-                    if page.rows.isEmpty { break }
-                    let rows = page.rows.map { $0.map { Optional($0) } }
-                    let statements = options.format == .sql ? try grid.insertStatements(columns: names, rows: rows) : []
-                    try write(handle, ExportWriter.rows(columns: names, rows: rows, options: options, first: rowsOfTable == 0, statements: statements))
-                    rowsOfTable += rows.count
-                    written += rows.count
-                    offset += rows.count
-                    if rows.count < RowExportModel.pageSize { break }
-                }
-                try write(handle, ExportWriter.end(options: options, wroteRows: rowsOfTable > 0))
-                if !cancelled { tablesDone += 1 }
+            } else {
+                for item in ticked where !cancelled { try await writeRows(of: item, to: try open(fileName(item.item), in: folder, &files)) }
             }
             if cancelled {
-                try? shared?.close()
-                for file in files { try? FileManager.default.removeItem(at: file) }
+                discard(files)
                 problem = "The export was stopped. No file was kept."
                 return
             }
+            for file in files { try file.close() }
             self.folder = folder
             let tables = "\(tablesDone) table\(tablesDone == 1 ? "" : "s")"
-            result = "Exported \(tables), \(written.formatted()) row\(written == 1 ? "" : "s"), to \(files.count) file\(files.count == 1 ? "" : "s") in \(folder.lastPathComponent)."
+            let place = files.count == 1 ? files[0].url.lastPathComponent : "\(files.count) files"
+            result = "Exported \(tables), \(written.formatted()) row\(written == 1 ? "" : "s"), to \(place) in \(folder.lastPathComponent).\(files.map(\.note).joined())"
         } catch {
-            for file in files { try? FileManager.default.removeItem(at: file) }
-            problem = "The export stopped at \(current): \(error.localizedDescription) No file was kept."
+            discard(files)
+            problem = "The export stopped\(current.isEmpty ? "" : " at \(current)"): \(error.localizedDescription) No file was kept."
         }
     }
 
-    private func open(_ url: URL, _ files: inout [URL]) throws -> FileHandle {
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        files.append(url)
-        return try FileHandle(forWritingTo: url)
+    /// The SQL file: what is dropped, then each table with its rows, the ones others point at first.
+    private func writeScript(_ ticked: [Item], to file: ExportFile) async throws {
+        let mark = ExportScript.comment(browser)
+        try file.write("\(mark) Database: \(database)\n\(mark) Exported by TableGlass: \(Date().formatted(.iso8601))\n\n")
+        let parts = Dictionary(uniqueKeysWithValues: ticked.map { ($0.id, $0) })
+        let ordered = try await ExportScript.ordered(ticked.map(\.item), browser: browser).compactMap { parts[$0.id] }
+        if offersStructure { try file.write(ExportScript.start(browser)) }
+        for item in ordered.reversed() where offersStructure && item.drop { try file.write(ExportScript(item: item.item, browser: browser).drop) }
+        for item in ordered where !cancelled {
+            current = item.name
+            let script = ExportScript(item: item.item, browser: browser)
+            try file.write("\n\(mark) \(item.item.kind == .view ? "View" : "Table"): \(item.name)\n")
+            if offersStructure, item.structure { try file.write(try await script.structure()) }
+            if item.data {
+                let rules = try await script.rules()
+                try await writeRows(of: item, to: file, rules: rules)
+                if offersStructure, item.structure { try file.write(try await script.counter()) }
+            } else {
+                tablesDone += 1
+            }
+        }
+        if offersStructure { try file.write(ExportScript.end(browser)) }
     }
 
-    private func write(_ handle: FileHandle?, _ text: String) throws {
-        if !text.isEmpty { try handle?.write(contentsOf: Data(text.utf8)) }
+    /// The rows of one table, fetched page by page.
+    private func writeRows(of item: Item, to file: ExportFile, rules: InsertRules = InsertRules()) async throws {
+        current = item.name
+        let grid = TableGridModel(table: item.name, schema: item.schema, browser: browser)
+        var offset = 0
+        var names: [String] = []
+        while !cancelled {
+            let page = try await grid.exportTablePage(offset: offset, limit: RowExportModel.pageSize)
+            let taken = page.columns.indices.filter { !rules.computed.contains(page.columns[$0].name) }
+            if offset == 0 {
+                names = taken.map { page.columns[$0].name }
+                try file.startTable(item.name, columns: names)
+            }
+            if page.rows.isEmpty { break }
+            let rows = page.rows.map { row in taken.map { Optional(row[$0]) } }
+            let statements = options.format == .sql ? ExportScript.inserts(try grid.insertStatements(columns: names, rows: rows), rules) : []
+            try file.add(rows, statements: statements)
+            written += rows.count
+            offset += rows.count
+            if rows.count < RowExportModel.pageSize { break }
+        }
+        if offset > 0 || !cancelled { try file.endTable() }
+        if !cancelled { tablesDone += 1 }
+    }
+
+    /// Takes away the files of a run that did not end, and the folders made for them.
+    private func discard(_ files: [ExportFile]) {
+        files.forEach { $0.discard() }
+        for folder in madeFolders.sorted(by: { $0.path.count > $1.path.count })
+        where (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// A file that is there already is never replaced: the new one gets a number.
+    private func open(_ name: String, in folder: URL, _ files: inout [ExportFile]) throws -> ExportFile {
+        let url = ResultsExportModel.freeFile(named: name, ending: options.fileExtension, in: folder)
+        var parent = url.deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: parent.path) {
+            madeFolders.append(parent)
+            parent.deleteLastPathComponent()
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let file = try ExportFile(url, options: options)
+        files.append(file)
+        return file
     }
 
     public func openFolder() {

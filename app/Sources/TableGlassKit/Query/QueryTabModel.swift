@@ -112,6 +112,8 @@ public final class QueryTabModel {
     public private(set) var variables: QueryVariables?
     /// "Export Results from All Tabs", while its window is open.
     public var resultsExport: ResultsExportModel?
+    /// What the parts of an export's file name stand for.
+    @ObservationIgnored var exportPlace: () -> FileNamePattern.Place = { .init() }
 
     public init(runner: QueryRunning?) {
         self.runner = runner
@@ -613,6 +615,7 @@ public final class QueryTabModel {
             table: "Result \(number)", schema: nil, browser: ResultRows(columns: result.columns, rows: result.rows),
             readOnlyReason: ResultRows.readOnlyReason, isQueryResult: true, limit: max(result.rows.count, 1)
         )
+        grid.exportPlace = { [weak self] in self?.exportPlace() ?? .init() }
         grid.resultRowCount = result.rows.count
         grid.resultWasCut = result.truncated
         return Entry(number: number, sql: sql, outcome: .rows(grid), elapsedMs: result.elapsedMs)

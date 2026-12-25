@@ -800,3 +800,28 @@ async fn check_column_order(f: &Flavor) {
     run_ok(&conn, &format!("DROP TABLE {name}")).await;
     conn.disconnect().await;
 }
+
+#[tokio::test]
+async fn a_statement_larger_than_the_server_takes() {
+    for engine in [Engine::Mysql, Engine::Mariadb] {
+        let Some(f) = ready(engine).await else {
+            continue;
+        };
+        let conn = f.connect().await;
+        let limit = match scalar(&conn, "SELECT @@max_allowed_packet").await {
+            Value::UInt { value } => value as usize,
+            Value::Int { value } => value as usize,
+            other => panic!("{other:?}"),
+        };
+        let sql = format!("SELECT LENGTH('{}')", "x".repeat(limit));
+        let outcome = conn.run_query(sql, None).await;
+        let message = format!("{outcome:?}");
+        assert!(
+            message.contains("larger than the server accepts"),
+            "{}",
+            &message[..message.len().min(300)]
+        );
+        // The connection is still there.
+        assert_eq!(scalar(&conn, "SELECT 1").await, Value::Int { value: 1 });
+    }
+}

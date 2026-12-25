@@ -63,11 +63,11 @@ struct ProcessListTests {
         #expect(model.processDatabases == ["shop"])
         model.processDatabaseSearch = ""
         model.pickProcess("12")
-        model.pickDatabaseOfProcesses("shop")
+        await model.pickDatabaseOfProcesses("shop")
         #expect(model.visibleProcesses.map { model.processID(of: $0) } == ["11", "13"])
         // A picked session that is no longer on screen is not picked any more.
         #expect(model.selectedProcesses.isEmpty)
-        model.pickDatabaseOfProcesses(nil)
+        await model.pickDatabaseOfProcesses(nil)
         #expect(model.visibleProcesses.count == 3)
     }
 
@@ -110,7 +110,7 @@ struct ProcessListTests {
         let (model, _) = await connected()
         model.openProcessList()
         await model.loadProcesses()
-        model.pickDatabaseOfProcesses("logs")
+        await model.pickDatabaseOfProcesses("logs")
         model.pickProcess("12")
         await model.killSelectedProcesses()
         #expect(model.processDatabase == nil)

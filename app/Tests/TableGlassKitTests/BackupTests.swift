@@ -118,7 +118,7 @@ struct BackupTests {
     func names() {
         let date = Date(timeIntervalSince1970: 1_798_000_000)
         func name(_ pattern: String, _ family: DumpFamily = .postgres, _ options: [String] = [], gzip: Bool = false) -> String {
-            DumpPlan.fileName(pattern: pattern, connection: "Shop live", database: "shop", date: date, family: family, options: options, gzip: gzip, timeZone: TimeZone(identifier: "UTC")!)
+            DumpPlan.fileName(pattern: pattern, place: .init(connection: "Shop live", database: "shop"), date: date, family: family, options: options, gzip: gzip, timeZone: TimeZone(identifier: "UTC")!)
         }
         #expect(name("{database}_{date}_{time}") == "shop_2026-12-23_042640.sql")
         #expect(name("", gzip: true) == "shop_2026-12-23_042640.sql.gz")

@@ -56,6 +56,12 @@ public final class AppSettings {
         didSet { defaults.set(max(0, estimatesRowsOver), forKey: "table.estimatesRowsOver") }
     }
 
+    /// The file name of an export of one table or result, and of one file for several tables.
+    public var exportName: String { didSet { defaults.set(exportName, forKey: "export.fileName") } }
+    public var exportBundleName: String { didSet { defaults.set(exportBundleName, forKey: "export.bundleName") } }
+    public static let standardExportName = "{table}"
+    public static let standardBundleName = "{database}"
+
     /// What a CSV export starts with.
     public var csvDelimiter: ExportOptions.Delimiter {
         didSet { defaults.set(csvDelimiter.rawValue, forKey: "csv.delimiter") }
@@ -104,6 +110,8 @@ public final class AppSettings {
         queryTimeout = defaults.object(forKey: "general.queryTimeout") as? Int ?? 300
         keepsAlive = defaults.object(forKey: "general.keepsAlive") as? Bool ?? true
         estimatesRowsOver = defaults.object(forKey: "table.estimatesRowsOver") as? Int ?? 1_000_000
+        exportName = defaults.string(forKey: "export.fileName") ?? Self.standardExportName
+        exportBundleName = defaults.string(forKey: "export.bundleName") ?? Self.standardBundleName
         csvDelimiter = defaults.string(forKey: "csv.delimiter").flatMap(ExportOptions.Delimiter.init(rawValue:)) ?? .comma
         csvQuote = defaults.string(forKey: "csv.quote").flatMap(ExportOptions.Quote.init(rawValue:)) ?? .double
         csvLineBreak = defaults.string(forKey: "csv.lineBreak").flatMap(ExportOptions.LineBreak.init(rawValue:)) ?? .lf

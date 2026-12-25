@@ -284,12 +284,16 @@ struct BackupView: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     heading("File name")
-                    TextField(DumpPlan.defaultPattern, text: $model.pattern)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                        .disabled(model.isRunning)
-                        .uiID("\(prefix).pattern", text: model.pattern)
-                    Text("\(model.fileName)   ·   parts: {database} {connection} {date} {time}")
+                    HStack {
+                        TextField(DumpPlan.defaultPattern, text: $model.pattern)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.body, design: .monospaced))
+                            .uiID("\(prefix).pattern", text: model.pattern)
+                        Button("Customize") { model.customizeName() }.uiID("\(prefix).customize")
+                    }
+                    .disabled(model.isRunning)
+                    .sheet(item: $model.nameEditor) { editor in FileNameSheet(model: editor) { model.finishName($0) } }
+                    Text(model.fileName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

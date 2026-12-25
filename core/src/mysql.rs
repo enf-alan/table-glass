@@ -48,6 +48,8 @@ fn map_err(e: mysql_async::Error) -> CoreError {
     match &e {
         mysql_async::Error::Server(server) => match server.code {
             1317 => CoreError::cancelled(),
+            1153 | 1301 => too_large(&server.message),
+            _ if server.message.contains("max_allowed_packet") => too_large(&server.message),
             code => CoreError::database(format!("{} (error {code})", server.message)),
         },
         mysql_async::Error::Io(_) => CoreError::database(format!(
@@ -55,6 +57,36 @@ fn map_err(e: mysql_async::Error) -> CoreError {
             root_cause(&e)
         )),
         _ => CoreError::database(e.to_string()),
+    }
+}
+
+/// What to do about a statement longer than the server takes.
+fn too_large(why: &str) -> CoreError {
+    CoreError::database(format!(
+        "This statement is larger than the server accepts: {}. Split it into smaller statements, \
+         or raise max_allowed_packet on the server and connect again.",
+        why.trim_end_matches('.')
+    ))
+}
+
+/// Refuses a statement the server would not take. A server that gets one closes the
+/// connection, often before its reason can be read, so a long one is measured first.
+async fn check_size(conn: &mut Conn, sql: &str) -> Result<()> {
+    const SMALLEST_DEFAULT: usize = 1 << 20;
+    if sql.len() < SMALLEST_DEFAULT {
+        return Ok(());
+    }
+    let limit: Option<u64> = conn
+        .query_first("SELECT @@max_allowed_packet")
+        .await
+        .map_err(map_err)?;
+    match limit {
+        // One byte of the packet names the command.
+        Some(limit) if sql.len() as u64 + 1 > limit => Err(too_large(&format!(
+            "it has {} bytes, and the server takes {limit}",
+            sql.len()
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -523,6 +555,7 @@ impl MysqlDriver {
                 )))
             });
         }
+        check_size(conn, sql).await?;
         let mut result = conn.query_iter(sql).await.map_err(map_err)?;
         while let Some(columns) = result.columns() {
             let affected = result.affected_rows();

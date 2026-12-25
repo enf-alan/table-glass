@@ -280,24 +280,11 @@ public enum DumpPlan {
 
     /// The file name for a backup: the pattern with its parts filled in, and the ending that fits the format.
     public static func fileName(
-        pattern: String, connection: String, database: String, date: Date, family: DumpFamily, options: [String], gzip: Bool,
+        pattern: String, place: FileNamePattern.Place, date: Date, family: DumpFamily, options: [String], gzip: Bool,
         timeZone: TimeZone = .current
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        let day = formatter.string(from: date)
-        formatter.dateFormat = "HHmmss"
-        let time = formatter.string(from: date)
-        var name = (pattern.trimmingCharacters(in: .whitespaces).isEmpty ? defaultPattern : pattern)
-            .replacingOccurrences(of: "{database}", with: database)
-            .replacingOccurrences(of: "{connection}", with: connection)
-            .replacingOccurrences(of: "{date}", with: day)
-            .replacingOccurrences(of: "{time}", with: time)
-        // Nothing in a name may walk to another folder.
-        name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        if name.hasPrefix(".") { name = "_" + name.dropFirst() }
+        let filled = FileNamePattern.fill(pattern, place, date: date, timeZone: timeZone)
+        let name = filled.isEmpty ? FileNamePattern.fill(defaultPattern, place, date: date, timeZone: timeZone) : filled
         let format = family == .postgres ? postgresFormat(in: options) : nil
         let ending = format == "custom" ? "dump" : format == "tar" ? "tar" : format == "directory" ? "" : gzip ? "sql.gz" : "sql"
         return ending.isEmpty ? name : "\(name).\(ending)"

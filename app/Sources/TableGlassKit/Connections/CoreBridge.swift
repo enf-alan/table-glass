@@ -900,6 +900,24 @@ extension SQLBackend: ProcessListing {
     }
 }
 
+extension SQLBackend: InsertRuling {
+    func insertRules(table: String, schema: String?) async throws -> InsertRules {
+        if link.engine() == .postgres {
+            let place = quotedName(of: SidebarItem(name: table, kind: .table, group: "Tables", schema: schema)).replacingOccurrences(of: "'", with: "''")
+            // Read through to_jsonb: servers before 12 have no computed columns, and before 10 no identity.
+            let found = try await rows("SELECT attname, COALESCE(to_jsonb(a)->>'attgenerated', ''), COALESCE(to_jsonb(a)->>'attidentity', '') FROM pg_attribute a WHERE attrelid = '\(place)'::regclass AND attnum > 0 AND NOT attisdropped")
+            return InsertRules(computed: Set(found.filter { $0.count > 2 && !$0[1].isEmpty }.map { $0[0] }), overridesIdentity: found.contains { $0.last == "a" })
+        }
+        if link.engine() == .sqlite {
+            let place = [schema, table].compactMap { $0 }.map { "'" + $0.replacingOccurrences(of: "'", with: "''") + "'" }
+            let found = try await rows("SELECT name, hidden FROM pragma_table_xinfo(\(place.reversed().joined(separator: ", ")))")
+            return InsertRules(computed: Set(found.filter { $0.last == "2" || $0.last == "3" }.map { $0[0] }))
+        }
+        let columns = try await definition(table: table, schema: schema).columns
+        return InsertRules(computed: Set(columns.filter { ($0.extra ?? "").uppercased().contains(" GENERATED") }.map(\.name)))
+    }
+}
+
 extension SQLBackend: UserManaging {
     var userDialect: UserDialect? {
         switch link.engine() {

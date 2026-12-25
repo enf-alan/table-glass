@@ -310,6 +310,8 @@ public final class WorkspaceModel {
                 readOnlyReason: item.kind == .view ? "The rows of a view cannot be changed here. Change them in the tables the view reads from." : nil
             )
             grid.filterPlace = localListsPlace + "/" + item.id
+            grid.item = item
+            grid.exportPlace = { [weak self] in self?.exportPlace(item) ?? .init() }
             // The tab has changes while its rows or its structure have some.
             let pendingChanged: (Bool) -> Void = { [weak self, weak grid] _ in
                 guard let self, let grid, let index = self.tabs.firstIndex(where: { $0.id == tab }) else { return }
@@ -417,7 +419,14 @@ public final class WorkspaceModel {
         } else if case .item(let name)? = selectedTab?.kind {
             ticked = [name]
         }
-        tablesExport = TablesExportModel(items: exportableItems, ticked: ticked, browser: browser, database: statusDatabase)
+        tablesExport = TablesExportModel(items: exportableItems, ticked: ticked, browser: browser, database: statusDatabase, place: exportPlace(nil))
+    }
+
+    /// What the parts of an export's file name stand for here.
+    func exportPlace(_ item: SidebarItem?) -> FileNamePattern.Place {
+        FileNamePattern.Place(
+            connection: connection.title, database: statusDatabase, schema: item?.schema ?? "", table: item?.name ?? "", tag: connection.tag
+        )
     }
 
     /// The CSV import wizard, while it is open.
@@ -527,7 +536,7 @@ public final class WorkspaceModel {
     /// The database the list is narrowed to; `nil` for all.
     public internal(set) var processDatabase: String?
     public var processDatabaseSearch = ""
-    public internal(set) var selectedProcesses: Set<String> = []
+    public internal(set) var processGrid: TableGridModel?
     public internal(set) var processProblem: String?
     public internal(set) var isLoadingProcesses = false
     public internal(set) var isKillingProcesses = false
@@ -729,6 +738,7 @@ public final class WorkspaceModel {
         queries = queries.filter { wanted.contains($0.key) }
         for tab in wanted where queries[tab] == nil {
             let made = QueryTabModel(runner: backend?.runner)
+            made.exportPlace = { [weak self] in self?.exportPlace(nil) ?? .init() }
             made.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             made.onStatement = { [weak self] sql, outcome in
                 self?.logStatement(sql, outcome: outcome, kind: .query)

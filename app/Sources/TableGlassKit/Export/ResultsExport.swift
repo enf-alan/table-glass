@@ -25,19 +25,26 @@ public final class ResultsExportModel: Identifiable {
     public func run(into folder: URL) async {
         guard check() else { return }
         files = []
+        var notes = ""
         do {
             for (title, grid) in results {
                 if grid.columns.isEmpty { await grid.load() }
                 let names = grid.columns.map(\.name)
                 let rows = try await grid.exportRows(.page, columns: names, offset: 0, limit: .max)
-                let text = ExportWriter.start(columns: names, options: options)
-                    + ExportWriter.rows(columns: names, rows: rows, options: options, first: true)
-                    + ExportWriter.end(options: options, wroteRows: !rows.isEmpty)
-                let url = Self.freeFile(title, options.format.fileExtension, in: folder)
-                try Data(text.utf8).write(to: url, options: .withoutOverwriting)
-                files.append(url)
+                let file = try ExportFile(Self.freeFile(title, options.fileExtension, in: folder), options: options)
+                do {
+                    try file.startTable(title, columns: names)
+                    try file.add(rows)
+                    try file.endTable()
+                    try file.close()
+                } catch {
+                    file.discard()
+                    throw error
+                }
+                notes += file.note
+                files.append(file.url)
             }
-            result = "Exported \(files.count) result\(files.count == 1 ? "" : "s") to \(folder.lastPathComponent)."
+            result = "Exported \(files.count) result\(files.count == 1 ? "" : "s") to \(folder.lastPathComponent).\(notes)"
         } catch {
             problem = "The export stopped after \(files.count) of \(results.count) files: \(error.localizedDescription)"
         }
@@ -46,7 +53,12 @@ public final class ResultsExportModel: Identifiable {
     static func freeFile(_ title: String, _ ending: String, in folder: URL) -> URL {
         var name = String(title.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 })
         if name.hasPrefix(".") { name = "_" + name.dropFirst() }
-        var url = folder.appendingPathComponent("\(name).\(ending)")
+        return freeFile(named: "\(name).\(ending)", ending: ending, in: folder)
+    }
+
+    static func freeFile(named full: String, ending: String, in folder: URL) -> URL {
+        let name = String(full.dropLast(ending.count + 1))
+        var url = folder.appendingPathComponent(full)
         var number = 2
         while FileManager.default.fileExists(atPath: url.path) {
             url = folder.appendingPathComponent("\(name) \(number).\(ending)")
@@ -65,7 +77,7 @@ struct ResultsExportSheet: View {
             Text("Export \(model.count) result\(model.count == 1 ? "" : "s")").font(.headline).uiID("exportAll.title", text: "\(model.count)")
             Text("Each result goes into a file of its own, named like its tab, in the folder you choose.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            ExportFormatView(options: $model.options, formats: [.csv, .json])
+            ExportFormatView(options: $model.options, formats: [.csv, .json, .excel])
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true).uiID("exportAll.problem", text: problem)

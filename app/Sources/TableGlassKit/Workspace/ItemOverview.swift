@@ -91,6 +91,7 @@ extension WorkspaceModel {
             table: "Item overview", schema: nil, browser: ResultRows(columns: result.columns, rows: result.rows),
             readOnlyReason: "The overview is a list to read. Change an item in its own tab.", isQueryResult: true, limit: max(result.rows.count, 1)
         )
+        grid.exportPlace = { [weak self] in self?.exportPlace(nil) ?? .init() }
         grid.resultRowCount = result.rows.count
         await grid.reload()
         overviewGrid = grid
