@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1024 built, 55 partly, 102 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1037 built, 55 partly, 89 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -126,6 +126,11 @@ Compared so far:
 - 2026-12-24, split panes: ⇧⌘D shows a second pane with its own tab bar; ⌥⌘] and ⌥⌘[ or a click move between them.
   Chosen here: at most two panes; a pane closes with its last tab or with its × button, which moves its tabs to the other
   pane, so nothing is lost. How TablePlus closes a pane, and whether it allows more than two, is still to be compared.
+- 2026-12-24, passcode: Settings > Security turns it on; the app is locked at start and after the chosen time in the
+  background or with the screen off. Chosen here: while locked every window is hidden and the menus are only Hide, Quit,
+  Paste and Select All; Cancel closes the passcode window and the app stays locked; after five wrong tries the next one
+  waits 30 seconds; Change and Turn off want the current passcode. What TablePlus shows while locked, and what it says
+  about a wrong passcode, is still to be compared.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -1452,8 +1457,8 @@ Five levels per connection. The level names are quoted from the toolbar menu.
 | SAFE-08 | Ask for the password before the level is lowered from a safe mode | Toolbar "Safe Mode" menu while a safe mode is on | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
 | SAFE-09 | Alert window: title that alert mode is on, the statements in a read-only viewer, send or cancel | Window with "Send" and "Cancel" | all | open, built |
 | SAFE-10 | Safe window: title that safe mode is on, the statements in a read-only viewer, password entry, send or cancel | Window with "Send" and "Cancel" | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
-| SAFE-11 | Safe window: unlock with Touch ID instead of typing the password, when the setting is on | Safe window; Settings > Security > "Unlock Safe Mode with Touch ID" | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, not built: There is no Touch ID unlock and no setting for it |
-| SAFE-12 | Safe window: tell the user that Touch ID can be turned on in the settings | Safe window hint | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, not built: The safe window has no hint about Touch ID |
+| SAFE-11 | Safe window: unlock with Touch ID instead of typing the password, when the setting is on | Safe window; Settings > Security > "Unlock Safe Mode with Touch ID" | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
+| SAFE-12 | Safe window: tell the user that Touch ID can be turned on in the settings | Safe window hint | PG, MySQL; SQLite ?; Redis ?; Mongo ? | open, built |
 | SAFE-13 | Ask in the same way before a commit of grid or structure changes | ⌘S while a level other than Silent Mode is on | all | open, built |
 | SAFE-14 | Which other actions ask (imports, deleting objects, reloads) ? | ? | all | open, unsure: The row does not say which actions and here imports and item delete or truncate or clone and definitions and database create or drop and Kill ask while a reload does not |
 | SAFE-15 | Default level for new connections | Settings > Security > "Default Safe Mode for new connection" | all | open, built |
@@ -1683,7 +1688,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | PREF-34 | Default safe mode level for new connections | Security > "Default Safe Mode for new connection" | all | open, built |
-| PREF-35 | Allow Touch ID in the safe mode prompt | Security > "Unlock Safe Mode with Touch ID" | all | open, not built: No Touch ID unlock for Safe Mode (no LocalAuthentication code) |
+| PREF-35 | Allow Touch ID in the safe mode prompt | Security > "Unlock Safe Mode with Touch ID" | all | open, built |
 | PREF-36 | Warn before UPDATE or DELETE without WHERE | Security > "Warn before UPDATE or DELETE without WHERE" | SQL | open, built |
 
 ### Connections pane
@@ -1732,16 +1737,16 @@ The app passcode and the handling of secrets. Safe mode has its own area.
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SEC-01 | Turn on a passcode for the app | Settings > Security > "Enable Passcode" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-02 | Set the passcode: type it twice | Window with "New Passcode" and "Re-enter new Passcode", "OK", "Cancel" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-03 | Warn that a forgotten passcode can only be reset by removing all connections | Text in the new passcode window | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-04 | Allow Touch ID instead of the passcode | New passcode window and Settings > Security: "Unlock Passcode with Touch ID" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-05 | Change the passcode | Settings > Security > "Change Passcode..." | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-06 | Lock the app after it was away for 1 minute, 5 minutes, 1 hour or 5 hours | Settings > Security > "Auto lock if away for" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-07 | Ask for the passcode when the app starts and after the lock time (what stays visible while locked ?) | Passcode window | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-08 | Passcode window: type the passcode and unlock, or use Touch ID | Passcode window: "Passcode", "Unlock" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-09 | Passcode window: give up | Passcode window: "Cancel" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
-| SEC-10 | Passcode window: reset the passcode, which removes all saved connections | Passcode window: "Reset…" | all | open, not built: No passcode, Touch ID or lock code anywhere in the app |
+| SEC-01 | Turn on a passcode for the app | Settings > Security > "Enable Passcode" | all | open, built |
+| SEC-02 | Set the passcode: type it twice | Window with "New Passcode" and "Re-enter new Passcode", "OK", "Cancel" | all | open, built |
+| SEC-03 | Warn that a forgotten passcode can only be reset by removing all connections | Text in the new passcode window | all | open, built |
+| SEC-04 | Allow Touch ID instead of the passcode | New passcode window and Settings > Security: "Unlock Passcode with Touch ID" | all | open, built |
+| SEC-05 | Change the passcode | Settings > Security > "Change Passcode..." | all | open, built |
+| SEC-06 | Lock the app after it was away for 1 minute, 5 minutes, 1 hour or 5 hours | Settings > Security > "Auto lock if away for" | all | open, built |
+| SEC-07 | Ask for the passcode when the app starts and after the lock time (what stays visible while locked ?) | Passcode window | all | open, built |
+| SEC-08 | Passcode window: type the passcode and unlock, or use Touch ID | Passcode window: "Passcode", "Unlock" | all | open, built |
+| SEC-09 | Passcode window: give up | Passcode window: "Cancel" | all | open, built |
+| SEC-10 | Passcode window: reset the passcode, which removes all saved connections | Passcode window: "Reset…" | all | open, built |
 | SEC-11 | Store database and SSH passwords in the macOS Keychain | Password mode "Store in keychain" | all | open, built |
 | SEC-12 | Never write SSH or SSL private keys into an export file | Export connections | all | open, built |
 | SEC-13 | Protect an export file with a password | Export connections window | all | open, built |

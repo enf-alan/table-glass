@@ -198,6 +198,11 @@ final class DebugDriver: NSObject {
             return try drag(command["points"] as? [String] ?? [], modifiers: try flags(command["modifiers"] as? [String] ?? []))
         case "type":
             return try type(command["text"] as? String ?? "", into: target.isEmpty ? nil : try find(target, index: index))
+        case "app":
+            // As if the user went to another app, and came back.
+            let back = target == "back"
+            NotificationCenter.default.post(name: back ? NSApplication.didBecomeActiveNotification : NSApplication.didResignActiveNotification, object: NSApp)
+            return back ? "came back" : "went away"
         case "key":
             return try key(command["key"] as? String ?? "", modifiers: command["modifiers"] as? [String] ?? [])
         case "choose":

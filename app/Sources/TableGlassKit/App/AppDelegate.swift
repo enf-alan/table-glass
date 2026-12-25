@@ -24,7 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         MainMenu.apply(keymap, to: menu)
         appearanceStore.onMode = { NSApp.appearance = $0.appearance }
         NSApp.appearance = appearanceStore.mode.appearance
-        showWelcomeWindow()
+        startLock()
+        if !lock.isLocked { showWelcomeWindow() }
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
         switch UserDefaults.standard.string(forKey: "debug.appearance") {
@@ -42,10 +43,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if lock.isLocked {
+            curtain.showPasscode()
+            return true
+        }
         if !hasVisibleWindows {
             showWelcomeWindow()
         }
         return true
+    }
+
+    // MARK: Passcode
+
+    private lazy var lock: PasscodeLock = {
+        #if DEBUG
+        // With `-connections.file <path>` the passcode is kept next to that file, away from the real one.
+        if let file = UserDefaults.standard.string(forKey: "connections.file") {
+            return PasscodeLock(vault: PlainPasscodeVault(file: URL(fileURLWithPath: file).deletingLastPathComponent().appendingPathComponent("passcode.json")))
+        }
+        #endif
+        return PasscodeLock(vault: KeychainPasscodeVault())
+    }()
+    private let reset = PasscodeReset()
+    private lazy var curtain = LockCurtain(passcodeWindow: PasscodeWindowController(lock: lock, reset: reset))
+    private var awayTimer: Timer?
+
+    private func startLock() {
+        lock.onLock = { [weak self] locked in self?.lockChanged(locked) }
+        reset.connections = { [weak self] in self?.welcomeModel.store.allConnections.map(\.title) ?? [] }
+        reset.run = { [weak self] in try self?.resetPasscode() }
+        lock.start()
+        let center = NotificationCenter.default, screens = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(wentAway), name: NSApplication.didResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(cameBack), name: NSApplication.didBecomeActiveNotification, object: nil)
+        screens.addObserver(self, selector: #selector(wentAway), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        screens.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+    }
+
+    @objc private func wentAway() {
+        lock.wentAway()
+        awayTimer?.invalidate()
+        guard lock.isEnabled, !lock.isLocked else { return }
+        let timer = Timer(timeInterval: min(5, lock.awaySeconds / 2), repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkAway() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        awayTimer = timer
+    }
+
+    private func checkAway() {
+        lock.checkAway()
+        if lock.isLocked { stopAwayTimer() }
+    }
+
+    private func stopAwayTimer() {
+        awayTimer?.invalidate()
+        awayTimer = nil
+    }
+
+    @objc private func cameBack() {
+        stopAwayTimer()
+        lock.cameBack()
+        // Also after Cancel closed it.
+        if lock.isLocked { curtain.showPasscode() }
+        askFinger()
+    }
+
+    @objc private func screensWoke() {
+        // With another app in front it is still away.
+        if NSApp.isActive { cameBack() } else { checkAway() }
+    }
+
+    private func lockChanged(_ locked: Bool) {
+        if locked {
+            curtain.drop()
+            fingerWasAsked = false
+            if NSApp.isActive { askFinger() }
+            return
+        }
+        curtain.lift()
+        let files = lockedFiles
+        lockedFiles = []
+        if workspaces.isEmpty { showWelcomeWindow() }
+        if !files.isEmpty { application(NSApp, open: files) }
+        // Unlocked with another app in front: the time starts again.
+        if !NSApp.isActive { wentAway() }
+    }
+
+    private var fingerWasAsked = false
+
+    /// Touch ID is offered at once, one time, when the passcode window is in front of the user; then its button asks.
+    private func askFinger() {
+        guard lock.isLocked, lock.offersTouchID, !fingerWasAsked else { return }
+        fingerWasAsked = true
+        Task { await lock.unlockWithTouchID() }
+    }
+
+    private func resetPasscode() throws {
+        for workspace in workspaces { workspace.window?.close() }
+        try welcomeModel.removeEverything()
+        try lock.forget()
     }
 
     /// Quitting was agreed to although changes are lost.
@@ -54,6 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let waiting = workspaces.filter { !$0.model.unsavedNames.isEmpty }
         guard !quitsAnyway, let first = waiting.first else { return .terminateNow }
+        if lock.isLocked {
+            // The question names tables and tabs: not while locked.
+            curtain.showPasscode()
+            return .terminateCancel
+        }
         // One question for all windows, in the first of them.
         let names = waiting.flatMap { workspace in
             workspace.model.unsavedNames.map { waiting.count == 1 ? $0 : "\(workspace.model.connection.title), \($0)" }
@@ -219,7 +321,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var waitingFiles: [URL] = []
     private var recentFiles: RecentFiles?
 
+    /// Files that were opened while the app was locked.
+    private var lockedFiles: [URL] = []
+
     func application(_ application: NSApplication, open urls: [URL]) {
+        if lock.isLocked {
+            lockedFiles += urls
+            curtain.showPasscode()
+            return
+        }
         // From the Finder: a SQL file, for an editor of the workspace in front, or a connection file.
         for url in urls where url.isFileURL {
             if url.pathExtension.lowercased() == "sql" {
@@ -240,6 +350,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Brings a window forward; to the very front only when the app is in front.
     private func show(_ window: NSWindow?) {
+        if lock.isLocked {
+            curtain.keep(window)
+            return
+        }
         if NSApp.isActive {
             window?.makeKeyAndOrderFront(nil)
         } else {
@@ -376,7 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func showPreferences(_ sender: Any?) {
         if settingsWindow == nil {
-            settingsWindow = SettingsWindowController(appearanceStore: appearanceStore)
+            settingsWindow = SettingsWindowController(appearanceStore: appearanceStore, lock: lock)
         }
         show(settingsWindow?.window)
     }

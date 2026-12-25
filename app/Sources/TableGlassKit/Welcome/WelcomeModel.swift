@@ -208,6 +208,15 @@ public final class WelcomeModel {
         }
     }
 
+    /// Reset of the passcode: every connection and group goes, with the passwords.
+    func removeEverything() throws {
+        sheet = nil
+        selection = nil
+        for item in store.items {
+            for removed in try store.delete(item.id) { try secrets.removeAll(for: removed) }
+        }
+    }
+
     /// "Copy as URL". Asks first when the connection is in a safe mode, because
     /// the URL holds its passwords.
     public func copyAsURL(_ id: UUID) {
