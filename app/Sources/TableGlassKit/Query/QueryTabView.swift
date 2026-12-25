@@ -79,6 +79,7 @@ struct QueryTabView: View {
                     Toggle("Keywords", isOn: Binding(get: { settings.suggestKeywords }, set: { settings.suggestKeywords = $0 }))
                     Divider()
                     Toggle("Automatically add a whitespace", isOn: Binding(get: { settings.spaceAfterSuggestion }, set: { settings.spaceAfterSuggestion = $0 }))
+                    Toggle("Automatically prefix schemas", isOn: setting(\.prefixesSchemas))
                     Divider()
                     Toggle("Disable all suggestions", isOn: Binding(get: { settings.suggestsNothing }, set: { settings.setSuggestions(off: $0) }))
                 }

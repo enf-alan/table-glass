@@ -60,6 +60,9 @@ struct SQLTextView: NSViewRepresentable {
         view.isAutomaticLinkDetectionEnabled = false
         view.isAutomaticDataDetectionEnabled = false
         view.smartInsertDeleteEnabled = false
+        // The system would write its guess at the next word into the text.
+        view.isAutomaticTextCompletionEnabled = false
+        view.inlinePredictionType = .no
         view.setAccessibilityIdentifier(identifier)
         view.string = text
         context.coordinator.view = view
@@ -192,7 +195,13 @@ struct SQLTextView: NSViewRepresentable {
                 hideSuggestions()
                 return
             }
-            let text = item + (parent.spaceAfterSuggestion ? " " : "")
+            let text: String
+            if let file = found.snippets[item] {
+                guard let query = try? QueryLibrary.text(of: file) else { return hideSuggestions() }
+                text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                text = item + (parent.spaceAfterSuggestion ? " " : "")
+            }
             hideSuggestions()
             guard view.shouldChangeText(in: found.range, replacementString: text) else { return }
             storage.replaceCharacters(in: found.range, with: text)

@@ -93,7 +93,7 @@ struct SchemaListTests {
         let (model, _) = await connected()
         await model.schemaLoad?.value
         #expect(model.completionCatalog.columns["sales"] == ["notes", "orders"])
-        #expect(model.completionCatalog.tables.contains("sales"))
+        #expect(model.completionCatalog.schemas == ["sales"])
     }
 
     @Test("The search is loose at first, with the closest names in front; its options narrow it")

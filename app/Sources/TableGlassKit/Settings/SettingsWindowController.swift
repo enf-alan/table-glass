@@ -60,6 +60,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
     case completeKey, uppercasesKeywords, closesPairs, indentsWithTabs, indentWidth, keptTabs, resultMode
     case asksParameters, parametersInQuotes, parameterFormat, parameterExample
+    case autoSavesQueries, prefixesSchemas
     case lightStyle, darkStyle, opacity, blur
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
@@ -72,6 +73,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
+        case .autoSavesQueries, .prefixesSchemas: .editor
         case .lightStyle, .darkStyle, .opacity, .blur: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
@@ -99,6 +101,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .indentWidth: "Indent width"
         case .keptTabs: "Auto Save SQL Query Tab"
         case .resultMode: "Result view mode"
+        case .autoSavesQueries: "Automatically save queries while editing"
+        case .prefixesSchemas: "Automatically prefix schemas"
         case .asksParameters: "Enable query params"
         case .parametersInQuotes: "Allow searching for variables in quotes"
         case .parameterFormat: "Variable format"
@@ -130,6 +134,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .indentsWithTabs, .indentWidth: "spaces tabs beautify"
         case .keptTabs: "remember text reopen"
         case .resultMode: "append tabs"
+        case .autoSavesQueries: "auto save file"
+        case .prefixesSchemas: "autocomplete table suggestion"
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: "parameters variables placeholder"
         case .lightStyle, .darkStyle: "theme color colour"
         case .opacity, .blur: "transparent transparency glass background"
@@ -298,6 +304,8 @@ struct SettingsView: View {
             .uiID("settings.indentWidth", text: "\(editor.indentWidth)")
         case .keptTabs: choice($editor.keptTabs, id: "settings.keptTabs")
         case .resultMode: choice($editor.resultMode, id: "settings.resultMode")
+        case .autoSavesQueries: toggle(Bindable(LibrarySettings.shared).autoSaves, id: "settings.autoSavesQueries")
+        case .prefixesSchemas: toggle($editor.prefixesSchemas, id: "settings.prefixesSchemas")
         case .asksParameters: toggle($editor.asksParameters, id: "settings.asksParameters")
         case .parametersInQuotes: toggle($editor.parametersInQuotes, id: "settings.parametersInQuotes")
         case .parameterFormat:

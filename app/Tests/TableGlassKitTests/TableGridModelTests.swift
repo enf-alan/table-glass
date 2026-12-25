@@ -494,6 +494,21 @@ struct TableGridEditTests {
         #expect(model.displayValue(row: 0, column: 1) == .null)
     }
 
+    @Test("The values from before a commit are comments; a value of two lines stays inside its comment")
+    func originals() async {
+        let (model, _) = await grid()
+        model.setText("one\r\nDROP TABLE x;\u{2028}y", row: 0, column: 1)
+        await model.commitChanges()
+        var told: [String] = []
+        model.onCommitted = { _, originals in told = originals }
+        model.setText("two", row: 0, column: 1)
+        #expect(model.originalValues().count == 1)
+        #expect(model.originalValues()[0].hasPrefix("-- Original values of the changed row: id = 1, label = "))
+        #expect(model.originalValues().allSatisfy { line in !line.contains(where: \.isNewline) })
+        await model.commitChanges()
+        #expect(told.count == 1)
+    }
+
     @Test("Updates find the row by its primary key and carry only the changed cells")
     func updateByKey() async {
         let (model, table) = await grid()

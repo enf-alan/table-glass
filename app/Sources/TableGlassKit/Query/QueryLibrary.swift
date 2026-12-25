@@ -17,6 +17,8 @@ public struct HistoryEntry: Identifiable, Codable, Equatable, Sendable {
 /// A query saved as a `.sql` file in the queries folder.
 public struct SavedQuery: Identifiable, Equatable, Sendable {
     public let url: URL
+    public var created = Date.distantPast
+    public var modified = Date.distantPast
     public var id: String { url.path }
     public var name: String { url.deletingPathExtension().lastPathComponent }
 }
@@ -30,17 +32,32 @@ public final class QueryLibrary {
     public let connectionID: UUID
     /// Newest first.
     public private(set) var history: [HistoryEntry] = []
-    /// By name.
+    /// The queries of every folder, by name.
     public private(set) var saved: [SavedQuery] = []
+    /// What each folder holds, by its path (see QueryFolders.swift).
+    var tree: [String: Contents] = [:]
+    public internal(set) var shared: [QueryFolder] = []
+    var keywords: [String: QueryKeywords] = [:]
+    @ObservationIgnored public let settings: LibrarySettings
+    /// Puts a file into the Trash; tests put it elsewhere.
+    @ObservationIgnored var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
-    public static let historyLimit = 5000
+    /// With more entries than this the list asks how long to keep them.
+    public static let largeHistory = 10_000
 
-    public init(folder: URL, connectionID: UUID) {
+    public init(folder: URL, connectionID: UUID, settings: LibrarySettings = .shared) {
         self.folder = folder
         self.connectionID = connectionID
-        if let data = try? Data(contentsOf: historyFile), let entries = try? Self.decoder.decode([HistoryEntry].self, from: data) {
-            history = entries
+        self.settings = settings
+        if let data = try? Data(contentsOf: historyFile) {
+            history = Self.entries(in: data).reversed()
+        } else if let data = try? Data(contentsOf: oldHistoryFile) {
+            // The file of earlier versions, which was written anew for every query.
+            history = Self.entries(in: data)
+            if writeHistory() { try? FileManager.default.removeItem(at: oldHistoryFile) }
         }
+        readShared()
+        readKeywords()
         reloadSaved()
     }
 
@@ -50,7 +67,8 @@ public final class QueryLibrary {
     }
 
     public var queriesFolder: URL { folder.appendingPathComponent("queries", isDirectory: true) }
-    public var historyFile: URL { folder.appendingPathComponent("history", isDirectory: true).appendingPathComponent("\(connectionID.uuidString).json") }
+    public var historyFile: URL { folder.appendingPathComponent("history", isDirectory: true).appendingPathComponent("\(connectionID.uuidString).jsonl") }
+    private var oldHistoryFile: URL { historyFile.deletingPathExtension().appendingPathExtension("json") }
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -65,16 +83,87 @@ public final class QueryLibrary {
         return encoder
     }()
 
+    /// One entry on each line, the oldest first, so that a new one is only added at the end.
+    private static let lineEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
+
+    /// The entries of a history file, in the order of the file: one on each line, or a list. A line that cannot
+    /// be read (the app was stopped while writing it) is left out.
+    static func entries(in data: Data) -> [HistoryEntry] {
+        if let list = try? decoder.decode([HistoryEntry].self, from: data) { return list }
+        return data.split(separator: 10).compactMap { try? decoder.decode(HistoryEntry.self, from: Data($0)) }
+    }
+
+    private static func lines(_ entries: [HistoryEntry]) -> Data {
+        var data = Data()
+        for entry in entries.reversed() {
+            guard let line = try? lineEncoder.encode(entry) else { continue }
+            data.append(line)
+            data.append(10)
+        }
+        return data
+    }
+
     // MARK: History
 
     public func record(_ sql: String, at time: Date = Date()) {
         let text = sql.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        history.insert(HistoryEntry(time: time, sql: text), at: 0)
-        if history.count > Self.historyLimit {
-            history.removeLast(history.count - Self.historyLimit)
+        let entry = HistoryEntry(time: time, sql: text)
+        history.insert(entry, at: 0)
+        // The end of the file is enough, however long the history is.
+        if let file = try? FileHandle(forWritingTo: historyFile) {
+            defer { try? file.close() }
+            if (try? file.seekToEnd()) != nil, (try? file.write(contentsOf: Self.lines([entry]))) != nil { return }
         }
         writeHistory()
+    }
+
+    /// The entries from before this time go to the Trash as a file, and out of the list.
+    /// When the file cannot be put there, they stay.
+    @discardableResult
+    public func moveToTrash(olderThan limit: Date) throws -> Int {
+        let old = history.filter { $0.time < limit }
+        guard !old.isEmpty else { return 0 }
+        let day = limit.formatted(.iso8601.year().month().day())
+        let file = historyFile.deletingLastPathComponent().appendingPathComponent("TableGlass history before \(day) \(connectionID.uuidString.prefix(8)).jsonl")
+        do {
+            try Self.lines(old).write(to: file, options: .atomic)
+            try trash(file)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw ConnectionFailure("The older history could not be moved to the Trash: \(error.localizedDescription)")
+        }
+        history.removeAll { $0.time < limit }
+        writeHistory()
+        return old.count
+    }
+
+    public func countOlder(than limit: Date) -> Int { history.count { $0.time < limit } }
+
+    /// Adds the entries of a history file, or the statements of a SQL file. Returns how many are new.
+    @discardableResult
+    public func importHistory(_ file: URL) throws -> Int {
+        let new: [HistoryEntry]
+        if ["json", "jsonl"].contains(file.pathExtension.lowercased()) {
+            guard let data = try? Data(contentsOf: file) else { throw ConnectionFailure("\(file.lastPathComponent) could not be read.") }
+            let known = Set(history.map(\.id))
+            var seen = Set<UUID>()
+            let found = Self.entries(in: data)
+            guard !found.isEmpty else { throw ConnectionFailure("\(file.lastPathComponent) holds no history of TableGlass.") }
+            new = found.filter { !known.contains($0.id) && seen.insert($0.id).inserted }
+        } else {
+            let text = try Self.text(of: file)
+            let now = Date()
+            new = SQLScanner.statements(in: text).map { HistoryEntry(time: now, sql: (text as NSString).substring(with: $0)) }.reversed()
+            guard !new.isEmpty else { throw ConnectionFailure("\(file.lastPathComponent) holds no statement.") }
+        }
+        history = (new + history).sorted { $0.time > $1.time }
+        writeHistory()
+        return new.count
     }
 
     public func deleteHistory(_ id: UUID) {
@@ -98,12 +187,11 @@ public final class QueryLibrary {
         return history.filter { matcher.matches($0.sql) }
     }
 
-    private func writeHistory() {
+    @discardableResult
+    private func writeHistory() -> Bool {
         // History is a convenience: a disk that cannot be written does not stop a query.
         try? FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? Self.encoder.encode(history) {
-            try? data.write(to: historyFile, options: .atomic)
-        }
+        return (try? Self.lines(history).write(to: historyFile, options: .atomic)) != nil
     }
 
     // MARK: The text of the editor tabs
@@ -133,10 +221,16 @@ public final class QueryLibrary {
     // MARK: Saved queries
 
     public func reloadSaved() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: queriesFolder, includingPropertiesForKeys: nil)) ?? []
-        saved = files.filter { $0.pathExtension.lowercased() == "sql" }
-            .map { SavedQuery(url: $0) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var found: [String: Contents] = [:]
+        var count = 0
+        read(queriesFolder, count: &count, into: &found)
+        for folder in shared {
+            // Each has its own limit, so that a large one does not hide the others.
+            count = 0
+            read(folder.url, count: &count, into: &found)
+        }
+        tree = found
+        saved = found.values.flatMap(\.queries).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     public func saved(matching search: String) -> [SavedQuery] {
@@ -151,13 +245,9 @@ public final class QueryLibrary {
     }
 
     /// The file a query of this name is kept in; throws when the name cannot be a file name or is taken.
-    private func file(named name: String, replacing old: URL? = nil) throws -> URL {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw ConnectionFailure("Give the query a name.") }
-        guard !clean.contains("/"), !clean.contains(":"), !clean.hasPrefix(".") else {
-            throw ConnectionFailure("A name cannot contain \"/\" or \":\" and cannot start with a dot.")
-        }
-        let url = queriesFolder.appendingPathComponent(clean.lowercased().hasSuffix(".sql") ? clean : clean + ".sql")
+    private func file(named name: String, in folder: URL?, replacing old: URL? = nil) throws -> URL {
+        let clean = try Self.clean(name, what: "query")
+        let url = (folder ?? queriesFolder).appendingPathComponent(clean.lowercased().hasSuffix(".sql") ? clean : clean + ".sql")
         if FileManager.default.fileExists(atPath: url.path), url.path.lowercased() != old?.path.lowercased() {
             throw ConnectionFailure("There is already a saved query named \"\(url.deletingPathExtension().lastPathComponent)\".")
         }
@@ -165,10 +255,10 @@ public final class QueryLibrary {
     }
 
     @discardableResult
-    public func save(name: String, text: String) throws -> SavedQuery {
-        let url = try file(named: name)
+    public func save(name: String, text: String, in folder: URL? = nil) throws -> SavedQuery {
+        let url = try file(named: name, in: folder)
         do {
-            try FileManager.default.createDirectory(at: queriesFolder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
         } catch {
             throw ConnectionFailure("The query could not be saved: \(error.localizedDescription)")
@@ -179,13 +269,14 @@ public final class QueryLibrary {
 
     @discardableResult
     public func rename(_ query: SavedQuery, to name: String) throws -> SavedQuery {
-        let url = try file(named: name, replacing: query.url)
+        let url = try file(named: name, in: query.url.deletingLastPathComponent(), replacing: query.url)
         guard url != query.url else { return query }
         do {
             try FileManager.default.moveItem(at: query.url, to: url)
         } catch {
             throw ConnectionFailure("The query could not be renamed: \(error.localizedDescription)")
         }
+        keywordsMoved(from: query.url, to: url)
         reloadSaved()
         return SavedQuery(url: url)
     }
@@ -194,7 +285,7 @@ public final class QueryLibrary {
     public func delete(_ query: SavedQuery) throws {
         do {
             do {
-                try FileManager.default.trashItem(at: query.url, resultingItemURL: nil)
+                try trash(query.url)
             } catch {
                 try FileManager.default.removeItem(at: query.url)
             }

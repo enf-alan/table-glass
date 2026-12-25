@@ -149,6 +149,9 @@ public final class EditorSettings {
         didSet { defaults.set(spaceAfterSuggestion, forKey: "editor.spaceAfterSuggestion") }
     }
 
+    /// Write the schema before a suggested table (PostgreSQL).
+    public var prefixesSchemas: Bool { didSet { defaults.set(prefixesSchemas, forKey: "editor.prefixesSchemas") } }
+
     /// The key that takes a suggestion.
     public enum CompleteKey: String, CaseIterable, Sendable {
         case either = "Enter or Tab"
@@ -206,6 +209,7 @@ public final class EditorSettings {
         func choice<T: RawRepresentable>(_ key: String, _ otherwise: T) -> T where T.RawValue == String {
             defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? otherwise
         }
+        prefixesSchemas = defaults.bool(forKey: "editor.prefixesSchemas")
         completeKey = choice("editor.completeKey", .either)
         closesPairs = defaults.object(forKey: "editor.closesPairs") as? Bool ?? true
         uppercasesKeywords = defaults.bool(forKey: "editor.uppercasesKeywords")

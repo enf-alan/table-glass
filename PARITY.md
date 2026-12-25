@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 850 built, 95 partly, 235 not built, 6 unsure, 11 left out, none `done`.
+    On that day: 876 built, 89 partly, 215 not built, 6 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -100,6 +100,10 @@ Compared so far:
   section, tabs kept by a double-click, and search options behind the magnifier (loose at first, as the docs say).
   Choosing a schema also sets the search path of the connection, so a query that names a table without its schema
   means the one in the list. Whether TablePlus does that too is not checked.
+- 2026-12-24, saved queries and history: folders, shared folders, sorting, keywords, automatic saving, files that change
+  outside the app, the age of the history, original values, recent files. Changes committed in a grid are now in the
+  history as well. "Import..." copies a SQL file into the list (Queries) or adds the entries of a history file or the
+  statements of a SQL file (History); what it does in TablePlus is not known. The history is kept for ever at first.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -158,8 +162,8 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | MENU-10 | Open a file from disk (a `.sql` file opens in an editor tab) | Menu "File > Open..." ⌘O | all | open, built |
-| MENU-11 | List recently opened files and reopen one | Menu "File > Open Recent" | all | open, not built: Nothing ever adds a file to the recent list (no noteNewRecentDocumentURL), so the submenu only holds Clear Menu |
-| MENU-12 | Empty the list of recent files | Menu "File > Open Recent > Clear Menu" | all | open, partly: The Clear Menu item is there with the system action, but the recent list is never filled, so there is nothing to empty |
+| MENU-11 | List recently opened files and reopen one | Menu "File > Open Recent" | all | open, built |
+| MENU-12 | Empty the list of recent files | Menu "File > Open Recent > Clear Menu" | all | open, built |
 | MENU-13 | Save the SQL editor text to a file | Menu "File > Save As..." ⇧⌘S | all | open, built |
 | MENU-14 | Show the connection list so that the chosen connection opens in a new window (which window shows the list ?) | Menu "File > New Workspace" ⌘N | all | open, built |
 | MENU-15 | Open a SQL file in a separate "SQL Viewer" window | Menu "File > New SQL Viewer" ⇧⌘O | all | open, built |
@@ -725,25 +729,25 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SIDE-49 | List saved queries and folders; they are files in the queries folder | Left sidebar > "Queries" | all | open, partly: Saved queries are listed but folders are not |
+| SIDE-49 | List saved queries and folders; they are files in the queries folder | Left sidebar > "Queries" | all | open, built |
 | SIDE-50 | Show a hint while there is no saved query | Queries tab, empty list | all | open, built |
 | SIDE-51 | Find a saved query | Field "Search for query..." | all | open, built |
 | SIDE-52 | Search options: match case, whole word, regular expression; a wrong expression is reported (on which sidebar fields ?) | Menu "Search Options" of a search field ? | all | open, built |
-| SIDE-53 | Create a query file | + menu > "New File..."; right-click > "New > File..." | all | open, partly: A plain + button makes a query file and there is no + menu or right-click New > File... entry |
-| SIDE-54 | Create a folder | + menu > "New Folder..."; right-click > "New > Folder..." | all | open, not built: Folders cannot be made |
-| SIDE-55 | Add an existing folder from disk, for example one shared with a team | + menu > "Add a shared Folder to Queries..."; right-click > "New > Add a shared Folder to Queries..." | all | open, not built: A shared folder cannot be added |
-| SIDE-56 | Sort the list by name, creation date or change date | + menu > "Sort by > Name", "Date Created", "Date Modified" | all | open, not built: The list is always sorted by name |
-| SIDE-57 | Save queries automatically while editing, on or off | + menu > "Settings > Auto save Queries" | all | open, not built: There is no Auto save Queries setting |
+| SIDE-53 | Create a query file | + menu > "New File..."; right-click > "New > File..." | all | open, built |
+| SIDE-54 | Create a folder | + menu > "New Folder..."; right-click > "New > Folder..." | all | open, built |
+| SIDE-55 | Add an existing folder from disk, for example one shared with a team | + menu > "Add a shared Folder to Queries..."; right-click > "New > Add a shared Folder to Queries..." | all | open, built |
+| SIDE-56 | Sort the list by name, creation date or change date | + menu > "Sort by > Name", "Date Created", "Date Modified" | all | open, built |
+| SIDE-57 | Save queries automatically while editing, on or off | + menu > "Settings > Auto save Queries" | all | open, built |
 | SIDE-58 | Run a saved query | Right-click > "Run" | all | open, built |
 | SIDE-59 | Copy the text of a saved query | Right-click > "Copy" | all | open, built |
-| SIDE-60 | Edit or rename a saved query in its own window | Right-click > "Edit/Rename..." | all | open, partly: Rename... asks for the new name only and there is no window to edit the query |
-| SIDE-61 | Saved query window: name, text editor, and keywords that make the query show up in autocomplete | Query window: "Name:", "Keywords:" with checkbox "Use for auto suggestion"; ⌘S saves | all | open, not built: There is no saved query window with keywords |
-| SIDE-62 | Import (what is imported, and into what ?) | Right-click > "Import..." | all | open, not built: There is no Import entry |
+| SIDE-60 | Edit or rename a saved query in its own window | Right-click > "Edit/Rename..." | all | open, built |
+| SIDE-61 | Saved query window: name, text editor, and keywords that make the query show up in autocomplete | Query window: "Name:", "Keywords:" with checkbox "Use for auto suggestion"; ⌘S saves | all | open, built |
+| SIDE-62 | Import (what is imported, and into what ?) | Right-click > "Import..." | all | open, built |
 | SIDE-63 | Open a saved query in an editor tab | Double-click; right-click > "Open file in Tab" | all | open, built |
 | SIDE-64 | Insert the text of a saved query into the current editor | Right-click > "Insert into SQL Editor" | all | open, built |
 | SIDE-65 | Show the file of a saved query in Finder | Right-click > "Show in Finder" | all | open, built |
-| SIDE-66 | Move a query into a folder | Drag the query onto the folder | all | open, not built: No folders and no drag of queries |
-| SIDE-67 | Delete a saved query or folder | Right-click > "Delete" | all | open, partly: A saved query can be deleted but there are no folders |
+| SIDE-66 | Move a query into a folder | Drag the query onto the folder | all | open, built |
+| SIDE-67 | Delete a saved query or folder | Right-click > "Delete" | all | open, built |
 | SIDE-68 | Save the current editor text as a saved query | Editor run menu > "Add to Queries" | all | open, built |
 
 ### History tab
@@ -753,19 +757,19 @@ The left sidebar has three tabs: "Items", "Queries" and "History".
 | SIDE-69 | List statements sent before, each with its date and time (which statements are kept ?) | Left sidebar > "History" | all | open, built |
 | SIDE-70 | Show a hint while the history is empty | History tab, empty list | all | open, built |
 | SIDE-71 | Find an entry | Field "Search for history..." | all | open, built |
-| SIDE-72 | Also record the old values when rows are updated or deleted, on or off | History settings button > "Log original values when updating or deleting data" | all | open, not built: History has no settings button and old values are not logged |
-| SIDE-73 | Choose how long history is kept for all connections: 1, 2 or 3 years, or for ever (menu place and default ?) | History settings button > "Keep History" ? | all | open, not built: There is no Keep History choice |
+| SIDE-72 | Also record the old values when rows are updated or deleted, on or off | History settings button > "Log original values when updating or deleting data" | all | open, built |
+| SIDE-73 | Choose how long history is kept for all connections: 1, 2 or 3 years, or for ever (menu place and default ?) | History settings button > "Keep History" ? | all | open, built |
 | SIDE-74 | Run an entry again | Right-click > "Run" | all | open, built |
 | SIDE-75 | Copy an entry | Right-click > "Copy" | all | open, built |
-| SIDE-76 | Save an entry to a file | Right-click > "Save As..." | all | open, not built: The history menu has no Save As... entry |
-| SIDE-77 | Import (what is imported, and into what ?) | Right-click > "Import..." | all | open, not built: The history menu has no Import entry |
+| SIDE-76 | Save an entry to a file | Right-click > "Save As..." | all | open, built |
+| SIDE-77 | Import (what is imported, and into what ?) | Right-click > "Import..." | all | open, built |
 | SIDE-78 | Insert an entry into the editor | Right-click > "Insert into SQL Editor"; double-click puts it in a new editor tab | all | open, built |
-| SIDE-79 | Show the history file in Finder | Right-click > "Show in Finder" | all | open, not built: The history menu has no Show in Finder entry |
+| SIDE-79 | Show the history file in Finder | Right-click > "Show in Finder" | all | open, built |
 | SIDE-80 | Turn an entry into a saved query | Right-click > "Add to Queries" | all | open, built |
 | SIDE-81 | Delete an entry | Right-click > "Delete" | all | open, built |
-| SIDE-82 | Move entries older than a chosen age to the Trash, after a confirmation (menu place ?) | Right-click > "Clear History Older Than" ? | all | open, not built: There is no Clear History Older Than |
+| SIDE-82 | Move entries older than a chosen age to the Trash, after a confirmation (menu place ?) | Right-click > "Clear History Older Than" ? | all | open, built |
 | SIDE-83 | Delete the whole history | Right-click > "Clear all History" | all | open, built |
-| SIDE-84 | Warn when the history of a connection has grown large; offer to keep 1 (advised), 2 or 3 years or everything, or to decide later | Prompt with the four keep choices and "Not Now" | all | open, not built: Nothing warns about a large history |
+| SIDE-84 | Warn when the history of a connection has grown large; offer to keep 1 (advised), 2 or 3 years or everything, or to decide later | Prompt with the four keep choices and "Not Now" | all | open, built |
 
 ## Data grid (GRID)
 
@@ -1191,7 +1195,7 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 | SQL-49 | Accept a suggestion with Return, Tab or either, as set | Return or Tab; Settings > Editor > "Complete Key" | SQL; Mongo; Redis ? | open, built |
 | SQL-50 | Choose what is suggested: tables, functions, keywords; or nothing at all | Editor settings button > "Autocomplete options" > "Tables", "Functions", "Keywords", "Disable all suggestions" | SQL; Mongo; Redis ? | open, built |
 | SQL-51 | Add a space after an accepted suggestion | Editor settings button > "Autocomplete options > Automatically add a whitespace" | SQL; Mongo; Redis ? | open, built |
-| SQL-52 | Put the schema name before suggested tables | Editor settings button > "Autocomplete options > Automatically prefix schemas" | PG | open, not built: There is no option to put the schema name before suggested tables |
+| SQL-52 | Put the schema name before suggested tables | Editor settings button > "Autocomplete options > Automatically prefix schemas" | PG | open, built |
 
 ### Query parameters
 
@@ -1208,14 +1212,14 @@ A tab with a text editor on top and a result pane below. Menus are quoted from t
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| SQL-59 | Open a `.sql` file in an editor tab | ⌘O; menu "File > Open..."; double-click a `.sql` file with the app as opener | all | open, partly: Command-O opens a .sql file in an editor tab but a .sql file opened from Finder is taken as a connection file and not opened in an editor |
-| SQL-60 | Reopen a recent file | Menu "File > Open Recent" | all | open, not built: The Open Recent menu holds only Clear Menu; opened files are never added to it |
+| SQL-59 | Open a `.sql` file in an editor tab | ⌘O; menu "File > Open..."; double-click a `.sql` file with the app as opener | all | open, built |
+| SQL-60 | Reopen a recent file | Menu "File > Open Recent" | all | open, built |
 | SQL-61 | Save the editor text to a file | ⇧⌘S; menu "File > Save As..."; run button menu "Save SQL as..." | all | open, built |
 | SQL-62 | Save the editor text as a saved query | Run button menu > "Add to Queries" | all | open, built |
 | SQL-63 | Which editor tabs keep their text for next time: none, only the first one (default), or all | Editor settings button > "Auto Save SQL Query Tab" | all | open, built |
-| SQL-64 | Save query files automatically after running, formatting or closing the tab (setting), with a notice that explains it | Settings > Editor > "Automatically save queries while editing"; Queries tab + menu > "Settings > Auto save Queries" | all | open, not built: Query files are not saved automatically and there is no such setting or notice |
-| SQL-65 | When the open file changed on disk, ask whether to load it again or to overwrite it | Prompt when the file changes outside the app | all | open, not built: A change of the open file on disk is not watched so nothing is asked |
-| SQL-66 | When the open file was deleted on disk, ask whether to save it again | Prompt when the file is removed outside the app | all | open, not built: The removal of the open file on disk is not watched so nothing is asked |
+| SQL-64 | Save query files automatically after running, formatting or closing the tab (setting), with a notice that explains it | Settings > Editor > "Automatically save queries while editing"; Queries tab + menu > "Settings > Auto save Queries" | all | open, built |
+| SQL-65 | When the open file changed on disk, ask whether to load it again or to overwrite it | Prompt when the file changes outside the app | all | open, built |
+| SQL-66 | When the open file was deleted on disk, ask whether to save it again | Prompt when the file is removed outside the app | all | open, built |
 | SQL-67 | Ask before closing an editor tab whose file has unsaved changes | Close the tab | all | open, built |
 
 ## Query results (RES)

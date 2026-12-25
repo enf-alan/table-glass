@@ -610,15 +610,35 @@ public final class TableGridModel {
             }
             guard await confirm(statements) else { return }
         }
+        let sent = onCommitted == nil ? [] : (try? browser.previewEdits(table: table, schema: schema, edits: editSet())) ?? []
+        let originals = onCommitted == nil ? [] : originalValues()
         do {
             try await browser.applyEdits(table: table, schema: schema, edits: editSet())
         } catch {
             editProblem = error.localizedDescription
             return
         }
+        onCommitted?(sent, originals)
         clearEdits()
         countIsStale = true
         await load()
+    }
+
+    /// Told the statements that were run and the values from before them, for the history.
+    @ObservationIgnored public var onCommitted: (([String], [String]) -> Void)?
+
+    /// For each changed or deleted row a comment with the values it had.
+    func originalValues() -> [String] {
+        func line(_ word: String, _ row: Int, _ shown: [Int]) -> String {
+            let keys = columns.indices.filter { index in columnInfo.contains { $0.isPrimaryKey && $0.name == columns[index].name } && !shown.contains(index) }
+            return "-- Original values of the \(word) row: " + (keys + shown).map { index in
+                // On one line: what stands on the next one would not be a comment any more.
+                let value = rows[row][index].copyText.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\\n")
+                return "\(columns[index].name) = \(value.count > 2000 ? value.prefix(2000) + "…" : value)"
+            }.joined(separator: ", ")
+        }
+        return changedCells.keys.sorted().map { line("changed", $0, changedCells[$0, default: [:]].keys.sorted()) }
+            + deletedRows.map { line("deleted", $0, Array(columns.indices)) }
     }
 
     private func blockedByChanges() -> Bool {
