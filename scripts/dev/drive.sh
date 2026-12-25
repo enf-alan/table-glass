@@ -194,7 +194,7 @@ case "$OP" in
             cp "$SRC/windowshot.swift" "$BIN/windowshot-src/main.swift"
             swiftc -O -o "$BIN/windowshot" "$BIN/windowshot-src/main.swift" 2> >(grep -v "search path" >&2)
         fi
-        "$BIN/windowshot" "$1" TableGlass
+        "$BIN/windowshot" "$1" TableGlass --hidden
         ;;
     *) usage ;;
 esac

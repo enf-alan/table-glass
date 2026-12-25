@@ -18,7 +18,7 @@ use crate::types::{
     ApplyResult, ColumnInfo, DatabaseInfo, DbObject, EditSet, Filter, ForeignKeyInfo, IndexInfo,
     Page, PageRequest, QueryRun, ResultSet, SchemaInfo, TableRef, TableStructure, TriggerInfo,
 };
-use crate::types::{ObjectKind, TableFacts, Value};
+use crate::types::{ObjectKind, TableDetail, TableFacts, Value};
 
 /// What every SQL engine can do. One value is one open connection.
 #[async_trait]
@@ -495,6 +495,43 @@ impl SqlConnection {
                 _ => None,
             },
         })
+    }
+
+    /// What the server knows about a table or view, in the order to show it. Unknown and empty things are left out.
+    pub async fn table_details(&self, table: TableRef) -> Result<Vec<TableDetail>> {
+        let dialect = self.driver.dialect();
+        let run = self
+            .driver
+            .run(&structure::details_query(dialect, &table), None)
+            .await;
+        if let Some(failure) = run.failure {
+            return Err(CoreError::database(failure.message));
+        }
+        let Some(result) = run.results.first() else {
+            return Ok(Vec::new());
+        };
+        let Some(row) = result.rows.first() else {
+            return Err(CoreError::database(format!(
+                "\"{}\" is not in this database any more.",
+                table.name
+            )));
+        };
+        Ok(result
+            .columns
+            .iter()
+            .zip(row)
+            .filter_map(|(column, value)| {
+                let value = match value {
+                    Value::Text { value } if !value.is_empty() => value.clone(),
+                    Value::Int { value } => value.to_string(),
+                    _ => return None,
+                };
+                Some(TableDetail {
+                    key: column.name.clone(),
+                    value,
+                })
+            })
+            .collect())
     }
 
     /// The statements that would save this definition. Nothing is run.

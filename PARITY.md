@@ -146,6 +146,7 @@ Compared so far:
 - 2026-12-25: Connections completed: encrypted SQLite files (SQLCipher) with a question for the passphrase, MongoDB addresses with several hosts and mongodb+srv, client certificates and sign-in through an identity provider for MongoDB, the TLS server name and the dialect for old servers for MySQL. MongoDB before 4.2 is not supported and says so. Not compared side by side with TablePlus.
 - 2026-12-25: New app icon: a stained glass window that is a table, with a golden header row and three columns.
 - 2026-12-25: Check for Updates built: the menu command, a daily check that can be switched off, and installing a release from GitHub. No release has been published yet. Not compared side by side with TablePlus.
+- 2026-12-25: Release 0.2.0 published. The editor suggests the columns of the table in front when the statement names no table yet, the right sidebar shows the details of a table when no row is selected, and the connection strip can be folded away. Which details TablePlus lists was not compared on screen.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -997,7 +998,7 @@ The right sidebar. Its first tab, "Details", shows the selected row as a form. T
 | --- | --- | --- | --- | --- |
 | DET-01 | Show or hide the sidebar | Space (when no text field has focus); toolbar "Panels" second part; menu "View > Toggle sidebars > Toggle Right Sidebar" | all | open, built |
 | DET-02 | Show the fields of the selected row one under the other, each with its column name and type | Right sidebar > "Details" | SQL; Redis ?; Mongo ? | open, built |
-| DET-03 | Show a hint when no row is selected | Right sidebar > "Details" | SQL; Redis ?; Mongo ? | open, built |
+| DET-03 | Show the details of the table when no row is selected (size, rows, engine, collation, dates); a hint for query results | Right sidebar > "Details" | SQL; Redis ?; Mongo ? | open, built |
 | DET-04 | Edit a field; the change joins the pending changes of the grid | Type in the field | SQL; Redis ?; Mongo ? | open, built |
 | DET-05 | Set a field to empty, NULL or the column default (other entries per type ?) | Menu button of the field > "EMPTY", "NULL", "DEFAULT" | SQL; Redis ?; Mongo ? | open, built |
 | DET-06 | Set a date or time field to the current time ? | Menu button of the field > "NOW()" ? | SQL | open, built |

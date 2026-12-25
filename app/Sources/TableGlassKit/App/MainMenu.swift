@@ -183,6 +183,7 @@ enum MainMenu {
         // the data grid, not by the menu (see `QuietSpace`), so that a space can still be typed in a field.
         add(sidebars, "Toggle Right Sidebar", #selector(AppCommands.toggleRightSidebar(_:)), " ", [])
         add(sidebars, "Toggle Bottom Sidebar", #selector(AppCommands.toggleBottomSidebar(_:)), "c", [.command, .control])
+        add(sidebars, "Toggle Connection Strip", #selector(AppCommands.toggleConnectionStrip(_:)))
         sidebars.addItem(.separator())
         add(sidebars, "Toggle Query Results Pane", #selector(AppCommands.toggleQueryResultsPane(_:)), "`", [.control])
         sidebars.delegate = QuietSpace.shared

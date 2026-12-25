@@ -14,6 +14,8 @@ public struct CompletionCatalog: Equatable, Sendable {
     public var functions: [String]
     /// The columns of each table, by the table's name in small letters.
     public var columns: [String: [String]]
+    /// The columns of the table the user is on, for a statement that names no table yet.
+    public var active: [String] = []
     /// The other schemas.
     public var schemas: [String] = []
     /// The databases of the server.
@@ -62,6 +64,10 @@ public enum SQLCompleter {
     ]
 
     private static let tableWords: Set<String> = ["from", "join", "into", "update", "table"]
+    private static let startWords: Set<String> = [
+        "alter", "analyze", "begin", "call", "commit", "create", "delete", "drop", "explain", "grant", "insert", "revoke", "rollback", "select",
+        "set", "show", "truncate", "update", "use", "vacuum", "values", "with",
+    ]
     public static let limit = 60
 
     /// `forced`: asked for by hand (Esc), so also with nothing typed yet.
@@ -128,9 +134,16 @@ public enum SQLCompleter {
         if tableWords.contains(previous) {
             if options.tables { items += tables }
         } else {
+            let columnFits = canBeColumn(at: before, after: previous, statement: statement, in: whole)
+            // Written the way the user is writing: small letters or capitals.
+            let capitals = !partial.isEmpty && partial == partial.uppercased()
+            let keywords = options.keywords ? matching(SQLScanner.keywords.sorted()).map { capitals ? $0.uppercased() : $0 } : []
+            // After a value a keyword follows: FROM before a table that starts like it. At the start only what begins a statement.
+            if before <= statement.location { items += keywords.filter { startWords.contains($0.lowercased()) } } else if !columnFits { items += keywords }
             if options.tables {
                 // Columns of the tables this statement names come first.
                 var seen = Set<String>()
+                if aliases.isEmpty, columnFits { items += matching(catalog.active) }
                 for table in aliases.values.sorted() where seen.insert(table).inserted {
                     items += matching(catalog.columns[table] ?? [])
                 }
@@ -141,17 +154,33 @@ public enum SQLCompleter {
                 items += matching(catalog.functions)
                 items += matching(commonFunctions)
             }
-            if options.keywords {
-                // Written the way the user is writing: small letters or capitals.
-                let capitals = !partial.isEmpty && partial == partial.uppercased()
-                items += matching(SQLScanner.keywords.sorted()).map { capitals ? $0.uppercased() : $0 }
-            }
+            items += keywords
         }
         var seen = Set<String>()
         items = items.filter { seen.insert($0.lowercased()).inserted }
         // The word is already complete and nothing else starts with it.
         if items.count == 1, items[0].lowercased() == needle { return nil }
         return items.isEmpty ? nil : Suggestions(range: range, items: Array(items.prefix(limit)), snippets: snippets)
+    }
+
+    /// The tables the statement at the caret names, in small letters.
+    public static func tablesNamed(in text: String, at caret: Int, backslashEscapes: Bool = false) -> Set<String> {
+        let whole = text as NSString
+        guard let statement = SQLScanner.statement(at: min(max(caret, 0), whole.length), in: text, backslashEscapes: backslashEscapes) else { return [] }
+        return Set(aliases(in: whole.substring(with: statement), backslashEscapes: backslashEscapes).values)
+    }
+
+    /// Whether a column can stand here: not as the first word of a statement, and not right after a value or a name,
+    /// where "fr" is the start of FROM. `end` is where the text before the word ends, `word` the last word of it.
+    private static func canBeColumn(at end: Int, after word: String, statement: NSRange, in text: NSString) -> Bool {
+        guard end > statement.location else { return false }
+        if !word.isEmpty { return SQLScanner.keywords.contains(word) && !["as", "limit", "offset"].contains(word) }
+        let sign = text.substring(with: NSRange(location: end - 1, length: 1))
+        guard sign == "*" else { return !")]\"'`;".contains(sign) }
+        // "select *" is all columns; "price * " is a sum.
+        let front = text.substring(with: NSRange(location: statement.location, length: end - 1 - statement.location)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = front.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") }).last?.lowercased() ?? ""
+        return !front.isEmpty && !front.hasSuffix(",") && !front.hasSuffix(".") && !front.hasSuffix("(") && !SQLScanner.keywords.contains(last)
     }
 
     private static func isOpen(_ token: String) -> Bool {

@@ -307,6 +307,8 @@ struct WorkspaceSidebar: View {
         }
     }
 
+    private var showsItemList: Bool { model.sidebarMode == .items && (!model.sections.isEmpty || model.hasSchemas) }
+
     private var lists: some View {
         VStack(spacing: 8) {
             Picker("", selection: $model.sidebarMode) {
@@ -367,7 +369,7 @@ struct WorkspaceSidebar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .uiID("sidebar.searchProblem", text: problem)
             }
-            if model.sidebarMode == .items, !model.sections.isEmpty || model.hasSchemas {
+            if showsItemList {
                 itemList
             } else if model.sidebarMode == .items, model.link == .connecting || model.isLoadingItems {
                 ProgressView()
@@ -379,6 +381,12 @@ struct WorkspaceSidebar: View {
                 SavedQueryList(model: model, library: library, style: style)
             } else {
                 Placeholder(symbol: emptySymbol, title: emptyTitle, text: emptyText, style: style)
+            }
+        }
+        // The lists have this button in their own foot; here it is for a window that has no list (yet).
+        .overlay(alignment: .bottomLeading) {
+            if let app = model.settings, !app.showsStrip, !showsItemList, model.sidebarMode == .items || model.library == nil {
+                StripFoldButton(settings: app).padding(.bottom, 8)
             }
         }
         .padding(.horizontal, 10)

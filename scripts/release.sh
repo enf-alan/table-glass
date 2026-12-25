@@ -26,6 +26,7 @@ ZIP="build/TableGlass-$VERSION.zip"
 rm -f "$ZIP"
 codesign --verify --deep --strict build/TableGlass.app
 [ "$(plutil -extract CFBundleShortVersionString raw build/TableGlass.app/Contents/Info.plist)" = "$VERSION" ] || fail "the app was built with another version"
+if LC_ALL=C grep -raqF "$HOME" build/TableGlass.app; then fail "the app names your home folder; nothing was packed"; fi
 ditto -c -k --keepParent build/TableGlass.app "$ZIP"
 echo "Packed $ZIP ($(du -h "$ZIP" | cut -f1 | tr -d ' '), sha256 $(shasum -a 256 "$ZIP" | cut -d' ' -f1))"
 if [ "$DRY" = "--dry-run" ]; then exit 0; fi

@@ -93,8 +93,10 @@ struct WorkspaceShell: View {
         let model = window.current
         let style = appearance.style(for: model.connection.look, dark: colorScheme == .dark)
         HStack(spacing: 0) {
-            WorkspaceStrip(window: window, settings: settings, style: style, actions: actions)
-            Rectangle().fill(style[.sectionSeparator]).frame(width: 1)
+            if settings.showsStrip {
+                WorkspaceStrip(window: window, settings: settings, style: style, actions: actions)
+                Rectangle().fill(style[.sectionSeparator]).frame(width: 1)
+            }
             WorkspaceView(model: model, appearance: appearance)
                 // A workspace of its own: nothing of the one before stays on screen.
                 .id(ObjectIdentifier(model))
@@ -112,6 +114,24 @@ struct StripActions {
     var close: @MainActor (WorkspaceModel) -> Void = { _ in }
     var closeOthers: @MainActor (WorkspaceModel) -> Void = { _ in }
     var moveOut: @MainActor (WorkspaceModel) -> Void = { _ in }
+}
+
+/// Folds the strip away; the same button at the foot of the item list, in the same corner, brings it back.
+struct StripFoldButton: View {
+    let settings: AppSettings
+
+    var body: some View {
+        let label = settings.showsStrip ? "Hide the connection strip" : "Show the connection strip"
+        Button { settings.showsStrip.toggle() } label: {
+            Image(systemName: settings.showsStrip ? "chevron.left.2" : "chevron.right.2")
+                .frame(width: 24, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
+        .uiID("strip.fold", text: settings.showsStrip ? "shown" : "hidden")
+    }
 }
 
 /// One icon per open workspace of the window.
@@ -134,6 +154,11 @@ struct WorkspaceStrip: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            StripFoldButton(settings: settings)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
+        }
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
         .background(style[.sidebarBackground])
@@ -145,6 +170,8 @@ struct WorkspaceStrip: View {
     @ViewBuilder private var names: some View {
         Toggle("Show database name", isOn: $settings.stripShowsDatabase)
         Toggle("Show connection name", isOn: $settings.stripShowsConnection)
+        Divider()
+        Button("Hide Connection Strip") { settings.showsStrip = false }
     }
 
     private func entry(_ model: WorkspaceModel, _ index: Int) -> some View {

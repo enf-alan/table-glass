@@ -55,6 +55,40 @@ struct SQLCompleterTests {
         #expect(suggest("select * from customers; select countr| from orders") == nil)
     }
 
+    @Test("Without a table in the statement, the columns of the table the user is on come first, where a column can stand")
+    func activeTable() {
+        var catalog = catalog
+        catalog.active = ["id", "name", "from_date", "price"]
+        func suggest(_ text: String, forced: Bool = false) -> [String] {
+            SQLCompleter.suggestions(text: text, caret: (text as NSString).length, catalog: catalog, forced: forced)?.items ?? []
+        }
+        for text in ["select na", "select id,na", "select id, na", "select distinct na", "select count(na", "select max(id) + na", "select id\nwhere na", "select price * na"] {
+            #expect(suggest(text).first == "name", "\(text)")
+        }
+        #expect(suggest("select ", forced: true).prefix(4) == ["id", "name", "from_date", "price"])
+        // Where a column cannot stand, FROM is not pushed down by one that starts like it.
+        for text in ["fr", "select * fr", "select id fr", "select count(*) fr", "select id, * fr", "select `id` fr", "select 5 fr", "select id as fr", "select 1; fr"] {
+            #expect(!suggest(text).contains("from_date"), "\(text)")
+        }
+        #expect(suggest("select * from na").isEmpty)
+        // Nor by a table.
+        catalog.tables = ["freight", "from_backend", "selections"]
+        #expect(suggest("select * fr") == ["from", "freight", "from_backend"])
+        #expect(suggest("sel") == ["select", "selections"])
+        #expect(suggest("SEL").first == "SELECT")
+        // A statement that names its table gets only the columns of that one.
+        #expect(suggest("select from_d").first == "from_date")
+        #expect(SQLCompleter.suggestions(text: "select pri from orders", caret: 10, catalog: catalog)?.items.contains("price") != true)
+    }
+
+    @Test("The tables of the statement at the caret")
+    func tablesNamed() {
+        let text = "select * from Orders o join `customers` c on 1 = 1; select 1 from x.notes"
+        #expect(SQLCompleter.tablesNamed(in: text, at: 10) == ["orders", "customers"])
+        #expect(SQLCompleter.tablesNamed(in: text, at: 60) == ["notes"])
+        #expect(SQLCompleter.tablesNamed(in: "", at: 0).isEmpty)
+    }
+
     @Test("Nothing is suggested for a finished word, a number, or inside a string or comment")
     func quiet() {
         #expect(suggest("select") == nil)

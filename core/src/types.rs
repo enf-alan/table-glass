@@ -360,6 +360,14 @@ pub struct TableFacts {
     pub created: Option<String>,
 }
 
+/// One thing the server knows about a table, for a list to read: "engine", "InnoDB".
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TableDetail {
+    pub key: String,
+    /// An estimated count starts with "~"; sizes ("..._bytes") are plain numbers.
+    pub value: String,
+}
+
 /// Everything the structure view of a table shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TableStructure {

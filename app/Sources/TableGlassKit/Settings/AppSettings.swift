@@ -105,6 +105,11 @@ public final class AppSettings {
         didSet { defaults.set(progressStyle.rawValue, forKey: "status.progressStyle") }
     }
 
+    /// The strip with the open workspaces at the left edge can be folded away.
+    public var showsStrip: Bool {
+        didSet { defaults.set(showsStrip, forKey: "strip.isShown") }
+    }
+
     /// What stands under the icons of the workspace strip.
     public var stripShowsDatabase: Bool {
         didSet { defaults.set(stripShowsDatabase, forKey: "strip.showsDatabase") }
@@ -135,6 +140,7 @@ public final class AppSettings {
         offersFolder = defaults.object(forKey: "export.offersFolder") as? Bool ?? true
         consoleColors = defaults.object(forKey: "console.colors") as? Bool ?? true
         progressStyle = defaults.string(forKey: "status.progressStyle").flatMap(ProgressStyle.init(rawValue:)) ?? .line
+        showsStrip = defaults.object(forKey: "strip.isShown") as? Bool ?? true
         stripShowsDatabase = defaults.object(forKey: "strip.showsDatabase") as? Bool ?? true
         stripShowsConnection = defaults.bool(forKey: "strip.showsConnection")
     }
@@ -154,6 +160,7 @@ public final class AppSettings {
         offersFolder = true
         consoleColors = true
         progressStyle = .line
+        showsStrip = true
         stripShowsDatabase = true
         stripShowsConnection = false
     }

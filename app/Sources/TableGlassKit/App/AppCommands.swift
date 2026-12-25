@@ -44,6 +44,7 @@ import AppKit
     func toggleLeftSidebar(_ sender: Any?)
     func toggleRightSidebar(_ sender: Any?)
     func toggleBottomSidebar(_ sender: Any?)
+    func toggleConnectionStrip(_ sender: Any?)
     func toggleQueryResultsPane(_ sender: Any?)
 
     // Tools

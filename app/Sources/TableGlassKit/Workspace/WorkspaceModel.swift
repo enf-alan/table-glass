@@ -230,7 +230,10 @@ public final class WorkspaceModel {
         }
     }
     public internal(set) var selectedTabID: UUID? {
-        didSet { followSelection(from: oldValue) }
+        didSet {
+            followSelection(from: oldValue)
+            followActiveTable()
+        }
     }
     /// The pane whose tab is `selectedTabID`, and the tab the other pane shows (see Panes.swift).
     public internal(set) var activePane = 0
@@ -322,6 +325,8 @@ public final class WorkspaceModel {
     public var detailGrid: TableGridModel? { currentGrid ?? currentQuery?.shownGrid ?? currentQuery?.changedResults.first }
     /// What is typed in the sidebar's search field; it stays from tab to tab.
     public let detailSearch = DetailSearch()
+    /// What the row detail sidebar shows while no row is selected.
+    let tableDetails = TableDetailsModel()
 
     public var currentGrid: TableGridModel? {
         selectedTabID.flatMap { grids[$0] }
@@ -329,6 +334,7 @@ public final class WorkspaceModel {
 
     private func attachGrid(to tab: UUID, _ item: SidebarItem) {
         tabItems[tab] = item
+        followActiveTable()
         if item.hasRows, let browser = backend?.browser {
             let grid = TableGridModel(
                 table: item.name, schema: item.schema, browser: browser,
@@ -794,7 +800,11 @@ public final class WorkspaceModel {
             made.onAutoSave = { [weak self, weak made] in
                 if let made { self?.autoSave(made) }
             }
-            made.catalog = { [weak self] in self?.completionCatalog ?? CompletionCatalog() }
+            made.catalog = { [weak self, weak made] in
+                guard let self else { return CompletionCatalog() }
+                if let made { self.readColumns(namedIn: made.text, at: made.selection.location) }
+                return self.completionCatalog
+            }
             made.onAddToBoard = { [weak self] spec, sql, board in
                 guard let self else { return }
                 MetricsWindowController.show(from: self)?.add(chart: spec, query: sql, to: board)
@@ -871,6 +881,7 @@ public final class WorkspaceModel {
             // Behind the name of another schema its tables are suggested.
             columns: columnNames.merging(otherSchemas.map { ($0.key.lowercased(), $0.value.flatMap(\.items).filter(\.hasRows).map(\.name)) }, uniquingKeysWith: { mine, _ in mine })
         )
+        catalog.active = activeColumns
         catalog.schemas = otherSchemas.keys.sorted()
         catalog.databases = databases.map(\.name)
         catalog.isMongo = backend?.runner?.language == .mongo
@@ -883,15 +894,61 @@ public final class WorkspaceModel {
     private func loadColumnNames() {
         columnLoad?.cancel()
         columnNames = [:]
+        askedColumns = []
+        activeColumns = []
+        followActiveTable()
         guard let browser = backend?.browser else { return }
         let tables = sections.flatMap(\.items).filter { $0.kind == .table || $0.kind == .view }.prefix(Self.columnReadAheadLimit)
         columnLoad = Task { [weak self] in
             for table in tables {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self else { return }
+                if self.columnNames[table.name.lowercased()] != nil { continue }
                 if let columns = try? await browser.columnInfo(table: table.name, schema: table.schema) {
                     guard !Task.isCancelled else { return }
-                    self?.columnNames[table.name.lowercased()] = columns.map(\.name)
+                    self.columnNames[table.name.lowercased()] = columns.map(\.name)
                 }
+            }
+        }
+    }
+
+    /// The table or view that was in front last, also while an editor is in front now, and its columns.
+    @ObservationIgnored private var activeTable: SidebarItem?
+    @ObservationIgnored private var activeColumns: [String] = []
+    @ObservationIgnored private var activeLoad: Task<Void, Never>?
+    /// The tables whose columns were asked for because a statement names them, in small letters.
+    @ObservationIgnored private var askedColumns: Set<String> = []
+    @ObservationIgnored private var askedLoad: Task<Void, Never>?
+
+    private func followActiveTable() {
+        let front = selectedTabID.flatMap { tabItems[$0] }.flatMap { $0.kind == .table || $0.kind == .view ? $0 : nil }
+        // After a reload of the list with an editor in front, the table from before is read again.
+        guard let item = front ?? activeTable, item != activeTable || activeColumns.isEmpty else { return }
+        activeTable = item
+        activeColumns = []
+        activeLoad?.cancel()
+        guard let browser = backend?.browser else { return }
+        activeLoad = Task { [weak self] in
+            guard let columns = try? await browser.columnInfo(table: item.name, schema: item.schema), !Task.isCancelled else { return }
+            self?.activeColumns = columns.map(\.name)
+        }
+    }
+
+    /// Reads the columns of the tables a statement names, when they were not read ahead.
+    private func readColumns(namedIn text: String, at caret: Int) {
+        guard let browser = backend?.browser, backend?.runner?.language != .mongo else { return }
+        let missing = SQLCompleter.tablesNamed(in: text, at: caret).filter { columnNames[$0] == nil && !askedColumns.contains($0) }
+        guard !missing.isEmpty else { return }
+        let tables = sections.flatMap(\.items).filter { ($0.kind == .table || $0.kind == .view) && missing.contains($0.name.lowercased()) }
+        guard !tables.isEmpty else { return }
+        askedColumns.formUnion(tables.map { $0.name.lowercased() })
+        let earlier = askedLoad
+        askedLoad = Task { [weak self] in
+            await earlier?.value
+            for table in tables {
+                guard let columns = try? await browser.columnInfo(table: table.name, schema: table.schema) else { continue }
+                // Not when the list was read again meanwhile: it may be of another database.
+                guard let self, self.askedColumns.contains(table.name.lowercased()) else { return }
+                self.columnNames[table.name.lowercased()] = columns.map(\.name)
             }
         }
     }
@@ -899,6 +956,8 @@ public final class WorkspaceModel {
     /// For tests: waits until the column names are read.
     public func waitForColumnNames() async {
         await columnLoad?.value
+        await activeLoad?.value
+        await askedLoad?.value
     }
 
     // MARK: History, saved queries and files

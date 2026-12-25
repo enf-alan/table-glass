@@ -613,7 +613,7 @@ final class DebugDriver: NSObject {
                 // A plain letter, digit or sign is typed text: AppKit gives it to the view that has the keyboard,
                 // and does not ask the menus first (or the system's Globe-E item would take every "e").
                 let typesText = flags.intersection([.command, .control]).isEmpty && key.characters.count == 1
-                    && key.characters.unicodeScalars.allSatisfy { $0.value > 32 && $0.value < 127 }
+                    && key.characters.unicodeScalars.allSatisfy { $0.value > 32 && $0.value < 127 || $0 == " " && window.firstResponder is NSTextView }
                 if type == .keyDown, !typesText {
                     if window.performKeyEquivalent(with: event) { Self.keyTrace = "window took \(name)"; return }
                     if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { Self.keyTrace = "menu took \(name)"; return }

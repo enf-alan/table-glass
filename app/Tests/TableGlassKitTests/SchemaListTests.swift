@@ -96,6 +96,35 @@ struct SchemaListTests {
         #expect(model.completionCatalog.schemas == ["sales"])
     }
 
+    @Test("The editor knows the columns of the table opened last, also after a reload, and of tables past the read-ahead limit")
+    func activeTableColumns() async throws {
+        let (model, backend) = await connected()
+        // "zz_last" is behind the limit in the list.
+        backend.schemas["public"] = (0..<WorkspaceModel.columnReadAheadLimit).map { "t\(1000 + $0)" } + ["zz_last"]
+        await model.reloadItems()
+        await model.waitForColumnNames()
+        #expect(model.completionCatalog.active.isEmpty && model.completionCatalog.columns["zz_last"] == nil)
+        let last = try #require(model.sections.flatMap(\.items).first { $0.name == "zz_last" })
+        model.openItem(last)
+        model.newTab(.query)
+        await model.waitForColumnNames()
+        #expect(model.completionCatalog.active == ["id", "city"])
+        let query = try #require(model.currentQuery)
+        query.text = "select ci"
+        query.selection = NSRange(location: 9, length: 0)
+        #expect(SQLCompleter.suggestions(text: query.text, caret: 9, catalog: query.catalog())?.items.first == "city")
+        await model.reloadItems()
+        await model.waitForColumnNames()
+        #expect(model.completionCatalog.active == ["id", "city"])
+        // Named in the statement: read when it is asked for, once.
+        query.text = "select ci from zz_last"
+        let reads = backend.columnReads
+        _ = query.catalog()
+        _ = query.catalog()
+        await model.waitForColumnNames()
+        #expect(backend.columnReads == reads + 1 && query.catalog().columns["zz_last"] == ["id", "city"])
+    }
+
     @Test("The search is loose at first, with the closest names in front; its options narrow it")
     func searching() async {
         let (model, backend) = await connected()

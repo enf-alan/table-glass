@@ -655,6 +655,25 @@ async fn table_script_and_facts() {
     assert_eq!(facts.rows, Some(1_000_000));
     assert!(!facts.rows_estimated);
     assert!(facts.size_bytes.unwrap() > 1_000_000);
+
+    let details = conn
+        .table_details(TableRef::in_schema("main", "big_table"))
+        .await
+        .unwrap();
+    let known: Vec<_> = details
+        .iter()
+        .map(|d| (d.key.as_str(), d.value.as_str()))
+        .collect();
+    assert_eq!(known[..2], [("kind", "Table"), ("rows", "1000000")]);
+    assert_eq!(
+        details.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(),
+        ["kind", "rows", "columns", "indexes", "triggers"]
+    );
+    let view = conn
+        .table_details(TableRef::new("active_customers"))
+        .await
+        .unwrap();
+    assert_eq!(view.len(), 2, "{view:?}");
     conn.disconnect().await;
 }
 
