@@ -192,9 +192,63 @@ public final class TableGridModel {
 
     // MARK: Loading
 
+    /// How long the page has been loading, while the user is asked what to do about it.
+    public private(set) var waitedSeconds: Int?
+    /// The setting "Query time-out"; 0 never asks.
+    @ObservationIgnored public var timeLimit: () -> Int = { 0 }
+    /// Stops the statement that is running for this table.
+    @ObservationIgnored public var stop: (() async -> Void)?
+
+    /// A read is under way, which also counts the rows when that is needed.
+    private var isReadingCount = false
+
+    public func keepWaiting() { waitedSeconds = nil }
+
+    /// Stops the slow statement and reads the page once more.
+    public func tryAgain() async {
+        waitedSeconds = nil
+        // The new read takes the place of the old one, whose failure is then nobody's.
+        attempt += 1
+        await stop?()
+        await load()
+    }
+
+    public func stopLoading() async {
+        waitedSeconds = nil
+        await stop?()
+    }
+
+    /// Asks each time the limit has passed again.
+    private func watchTime() -> Task<Void, Never>? {
+        let limit = timeLimit()
+        guard limit > 0, stop != nil else { return nil }
+        let mine = attempt
+        return Task { [weak self] in
+            var waited = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(limit))
+                guard !Task.isCancelled, let self, mine == self.attempt else { return }
+                waited += limit
+                self.waitedSeconds = waited
+            }
+        }
+    }
+
     /// Reads the current page, and the row count when it is not known yet.
     public func load() async {
         attempt += 1
+        let mine = attempt
+        let watch = watchTime()
+        isReadingCount = true
+        await read()
+        watch?.cancel()
+        if mine == attempt {
+            waitedSeconds = nil
+            isReadingCount = false
+        }
+    }
+
+    private func read() async {
         let mine = attempt
         isLoading = true
         error = nil
@@ -391,7 +445,7 @@ public final class TableGridModel {
             return appliedFilters.isEmpty ? "0 rows" : "No rows match the filter"
         }
         let range = "\(Self.grouped(offset + 1))-\(Self.grouped(offset + rows.count))"
-        return all.map { "\(range) of \($0) rows" } ?? "\(range) rows · counting…"
+        return all.map { "\(range) of \($0) rows" } ?? (isReadingCount ? "\(range) rows · counting…" : "\(range) rows · not counted")
     }
 
     private static func grouped(_ number: Int) -> String {

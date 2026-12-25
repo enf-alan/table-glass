@@ -160,6 +160,19 @@ extension WorkspaceModel {
     }
 }
 
+/// The status area of the workspace in front.
+struct WindowStatusArea: View {
+    let window: WindowWorkspaces
+    let appearance: AppearanceStore
+    let tagColor: (String) -> HexColor?
+    let showInfo: () -> Void
+    let reconnect: () -> Void
+
+    var body: some View {
+        StatusAreaView(model: window.current, appearance: appearance, tagColor: tagColor, showInfo: showInfo, reconnect: reconnect)
+    }
+}
+
 /// The popover under the status area: what this window is connected to, and the
 /// colour and styles kept with the connection.
 struct ConnectionInfoView: View {

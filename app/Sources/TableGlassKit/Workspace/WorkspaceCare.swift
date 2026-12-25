@@ -158,6 +158,9 @@ extension WorkspaceModel {
         link == .connecting || isLoadingItems || currentQuery?.isRunning == true || currentGrid?.isLoading == true
     }
 
+    /// The table whose rows take longer than the time-out.
+    var slowGrid: TableGridModel? { grids.values.first { $0.waitedSeconds != nil } }
+
     /// The editor whose statement runs longer than the time-out.
     var slowQuery: QueryTabModel? { queries.values.first { $0.waitedSeconds != nil } }
 }
@@ -222,6 +225,27 @@ struct CareDialogs: ViewModifier {
                 Text("It has been running for \(Self.duration(model.slowQuery?.waitedSeconds ?? 0)):\n"
                     + "\((model.slowQuery?.runningStatement ?? "").prefix(200))\n\nThe time-out is set in Preferences > General.")
             }
+    }
+}
+
+/// The question about a table that takes long to read.
+struct SlowTableDialog: ViewModifier {
+    let model: WorkspaceModel
+
+    func body(content: Content) -> some View {
+        content.alert("This table is still loading", isPresented: Binding(
+            get: { model.slowGrid != nil }, set: { if !$0 { model.slowGrid?.keepWaiting() } }
+        )) {
+            Button("Keep Waiting", role: .cancel) { model.slowGrid?.keepWaiting() }
+            Button("Try Again") {
+                if let grid = model.slowGrid { Task { await grid.tryAgain() } }
+            }
+            Button("Stop", role: .destructive) {
+                if let grid = model.slowGrid { Task { await grid.stopLoading() } }
+            }
+        } message: {
+            Text("\(model.slowGrid?.table ?? "") has been loading for \(CareDialogs.duration(model.slowGrid?.waitedSeconds ?? 0)).\n\nThe time-out is set in Preferences > General.")
+        }
     }
 }
 

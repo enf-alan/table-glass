@@ -124,6 +124,7 @@ struct WorkspaceView: View {
         .modifier(TransferSheets(model: model))
         .modifier(LibraryDialogs(model: model, style: style))
         .modifier(CareDialogs(model: model))
+        .modifier(SlowTableDialog(model: model))
         .onChange(of: model.selectedTabID) { model.checkFile() }
         .sheet(isPresented: $model.showsNewSchema) { NewSchemaSheet(model: model) }
         .sheet(isPresented: $model.showsUsers) {
@@ -133,6 +134,9 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented: $model.showsDatabases) {
             DatabaseSwitcherView(model: model)
+        }
+        .sheet(item: $model.connectionPicker) { picker in
+            ConnectionPickerView(model: picker, style: style) { model.connectionPicker = nil }
         }
         .sheet(isPresented: Binding(get: { model.itemDialog != nil }, set: { if !$0 { model.itemDialog = nil } })) {
             if let dialog = model.itemDialog {

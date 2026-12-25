@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1037 built, 55 partly, 89 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1055 built, 47 partly, 79 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -131,6 +131,7 @@ Compared so far:
   Paste and Select All; Cancel closes the passcode window and the app stays locked; after five wrong tries the next one
   waits 30 seconds; Change and Turn off want the current passcode. What TablePlus shows while locked, and what it says
   about a wrong passcode, is still to be compared.
+- 2026-12-24: Workspaces of one window. A strip at the left edge has one icon per open workspace, with the database's and the connection's name under it as chosen in its menu; each entry can be closed, kept alone or moved to a window of its own. ⇧⌘K opens the saved connections in a sheet, and a connection or a database can open beside the one in front or in a new window. ⇧⌘\ shows a card for every open workspace. New databases take an encoding and a collation, and databases can be renamed (on MySQL and MariaDB by moving the tables, only when nothing else is in them). Disconnect closes the workspace. A table that loads longer than the time-out asks whether to wait, try again or stop. Open Anything also finds schemas, the overview and the diagram.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -549,9 +550,9 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-09 | Open the "Open Anything" quick switcher | Toolbar "Command" button; ⌘P | all | open, built |
 | WORK-10 | Show or hide the console log and the row detail sidebar from one two-part control | Toolbar "Panels" group: console ⌃⌘C, row detail Space | all | open, built |
 | WORK-11 | Show the list of background tasks and notices | Toolbar "Notifications" bell button | all | open, built |
-| WORK-12 | Optional item: a menu to open a database, a connection, or a connection in a new window | Customize Toolbar… > "Connect": "Open a Database..." ⌘K, "Open a Connection..." ⇧⌘K, "Open a Connection in a new Window..." ⌘N | all | open, not built: There is no optional Connect menu item among the toolbar items |
+| WORK-12 | Optional item: a menu to open a database, a connection, or a connection in a new window | Customize Toolbar… > "Connect": "Open a Database..." ⌘K, "Open a Connection..." ⇧⌘K, "Open a Connection in a new Window..." ⌘N | all | open, built |
 | WORK-13 | Optional item: open user management | Customize Toolbar… > "User" | PG, MySQL | open, built |
-| WORK-14 | Optional item: show all open workspaces (layout ?) | Customize Toolbar… > "Workspaces"; ⇧⌘\ (backslash) | all | open, not built: There is no Workspaces toolbar item and no overview of open workspaces |
+| WORK-14 | Optional item: show all open workspaces (layout ?) | Customize Toolbar… > "Workspaces"; ⇧⌘\ (backslash) | all | open, built |
 | WORK-15 | Add, remove and reorder toolbar items | Right-click the toolbar > "Customize Toolbar…"; Open Anything command "Customize Toolbar" | all | open, built |
 
 ### Status area and connection info
@@ -575,10 +576,10 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-28 | Show a narrow strip at the far left with one icon per open workspace of the window (each open database is one workspace) | Left edge of the workspace window | all | open, not built: There is no strip of workspace icons at the left edge |
-| WORK-29 | Switch to a workspace by clicking its icon | Click an icon in the strip | all | open, not built: There is no strip of workspace icons to click |
-| WORK-30 | Show the database name, the connection name, or both under the icons | Right-click the strip > "Show database name", "Show connection name" | all | open, not built: There is no strip so no name options for it |
-| WORK-31 | Close one entry, close all the others, or move one to a new window | Right-click an icon > "Close connection", "Close other connections", "Move Tab to New Window" | all | open, not built: There is no strip so no close or move commands for its entries |
+| WORK-28 | Show a narrow strip at the far left with one icon per open workspace of the window (each open database is one workspace) | Left edge of the workspace window | all | open, built |
+| WORK-29 | Switch to a workspace by clicking its icon | Click an icon in the strip | all | open, built |
+| WORK-30 | Show the database name, the connection name, or both under the icons | Right-click the strip > "Show database name", "Show connection name" | all | open, built |
+| WORK-31 | Close one entry, close all the others, or move one to a new window | Right-click an icon > "Close connection", "Close other connections", "Move Tab to New Window" | all | open, built |
 
 ### Tabs, panes and history
 
@@ -610,11 +611,11 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | WORK-52 | List the databases of the server in a sheet with a search field | ⌘K; toolbar "Database"; menu "Connection > Open a Database..." | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
-| WORK-53 | Open the chosen database in the current tab or in a new tab | Button "Open"; right-click > "Open in current Tab" or "Open in new Tab" | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, partly: The right-click menu has only Open and no Open in current Tab or Open in new Tab |
+| WORK-53 | Open the chosen database in the current tab or in a new tab | Button "Open"; right-click > "Open in current Tab" or "Open in new Tab" | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
 | WORK-54 | Keyboard use of the switcher (Return, arrows, double-click) ? | ? | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
 | WORK-55 | Copy the name of a database | Right-click > "Copy name" | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
-| WORK-56 | Create a database with a name and, where the engine has them, an encoding and a collation (which popup on which engine ?) | Button "New..."; right-click > "New..."; window "New Database" with "Name", "Encoding", "Collation" | PG, MySQL; Redis ?; Mongo ? | open, partly: The New Database form has only a name and no encoding or collation |
-| WORK-57 | Rename a database that is not the open one | Right-click > "Rename..."; prompt for the new name | PG, MySQL; Redis ?; Mongo ? | open, not built: There is no Rename for a database |
+| WORK-56 | Create a database with a name and, where the engine has them, an encoding and a collation (which popup on which engine ?) | Button "New..."; right-click > "New..."; window "New Database" with "Name", "Encoding", "Collation" | PG, MySQL; Redis ?; Mongo ? | open, built |
+| WORK-57 | Rename a database that is not the open one | Right-click > "Rename..."; prompt for the new name | PG, MySQL; Redis ?; Mongo ? | open, built |
 | WORK-58 | Drop a database that is not the open one, after the user types its name to confirm | Right-click > "Drop..." | PG, MySQL; Redis ?; Mongo ? | open, built |
 | WORK-59 | Close the switcher without a change | Button "Cancel" | all | open, built |
 | WORK-60 | Show a hint in the empty item list when no database is chosen yet | Left sidebar text that points to ⌘K | PG, MySQL; Redis ?; Mongo ?; SQLite ? | open, built |
@@ -623,10 +624,10 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-61 | List saved connections in a sheet with a search field, to open another connection from a workspace | ⇧⌘K; toolbar "Connection"; menu "Connection > Open a Connection..." | all | open, partly: Shift Command K shows the welcome window with its search field and not a sheet on the workspace |
-| WORK-62 | Open the chosen connection as a new workspace of the same window | Double-click; button "Open" | all | open, partly: A chosen connection always opens in a new window and not as a workspace of the same window |
-| WORK-63 | Context menu entry "Open in new Tab" (same result as a double-click ?) | Right-click > "Open in new Tab" | all | open, not built: The connection list has no Open in new Tab entry |
-| WORK-64 | Open the chosen connection in its own window | Right-click > "Open in new Window"; or ⌘N and open it from the list | all | open, partly: Every connection opens in its own window but there is no Open in new Window entry |
+| WORK-61 | List saved connections in a sheet with a search field, to open another connection from a workspace | ⇧⌘K; toolbar "Connection"; menu "Connection > Open a Connection..." | all | open, built |
+| WORK-62 | Open the chosen connection as a new workspace of the same window | Double-click; button "Open" | all | open, built |
+| WORK-63 | Context menu entry "Open in new Tab" (same result as a double-click ?) | Right-click > "Open in new Tab" | all | open, built |
+| WORK-64 | Open the chosen connection in its own window | Right-click > "Open in new Window"; or ⌘N and open it from the list | all | open, built |
 | WORK-65 | Create a connection from the picker | Button "New..."; right-click > "New > Connection..." | all | open, built |
 | WORK-66 | Offer the same management menu as the welcome window (group, import, edit, duplicate, copy as URL, sort, export, delete) | Right-click in the picker | all | open, built |
 
@@ -634,7 +635,7 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| WORK-67 | Type part of a name to find a database, schema, table, view, materialized view, function, procedure, saved query or app command | ⌘P; toolbar "Command"; menu "Navigate > Open Anything" | all | open, partly: Schemas are not among the things it finds |
+| WORK-67 | Type part of a name to find a database, schema, table, view, materialized view, function, procedure, saved query or app command | ⌘P; toolbar "Command"; menu "Navigate > Open Anything" | all | open, built |
 | WORK-68 | Match loosely (letters in order, not adjacent) | Type in the Open Anything field | all | open, built |
 | WORK-69 | Anchor the match to the start or the end of the name | Type `^` before or `$` after the text | all | open, built |
 | WORK-70 | Move through the results | ↑ and ↓; ⌃P and ⌃N | all | open, built |
@@ -643,8 +644,8 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-73 | Open the selected table in a new tab | ⌘↩ | all | open, built |
 | WORK-74 | Close without opening | Esc | all | open, built |
 | WORK-75 | Show the shortcut of an app command next to it | Result row of a command | all | open, built |
-| WORK-76 | App commands: open connection, open database, cancel running queries, user management, workspace overview, customize toolbar, settings, legacy backup, legacy restore | Type the command name in Open Anything | all | open, partly: There is no workspace overview command and the process list is listed as Process List not Cancel Running Queries |
-| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, not built: Open Anything lists no sync or diagram or metrics or MCP command |
+| WORK-76 | App commands: open connection, open database, cancel running queries, user management, workspace overview, customize toolbar, settings, legacy backup, legacy restore | Type the command name in Open Anything | all | open, built |
+| WORK-77 | App commands for the extras: sync database, diagram, metrics board, MCP server, MCP activity | Type the command name in Open Anything | all | open, partly: Open Anything runs the diagram; Sync Database, the Metrics Board and MCP are not built yet |
 
 ### Console log
 
@@ -668,8 +669,8 @@ The main window of an open connection: toolbar, item list on the left, tabs with
 | WORK-88 | Reconnect | ⇧⌘R; menu "Connection > Reconnect"; connection info popover "Reconnect" | all | open, built |
 | WORK-89 | Tell the user when the connection is lost and how to reconnect | Message in the workspace that names ⇧⌘R | all | open, built |
 | WORK-90 | Offer to reconnect this workspace or all workspaces (where ?) | ? | all | open, built |
-| WORK-91 | Disconnect and close the workspace | ⌥⌘.; menu "Connection > Disconnect"; connection info popover "Disconnect" | all | open, partly: Disconnect closes the link but leaves the window open |
-| WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open, partly: The question comes for statements of the SQL editor and not for a slow table page |
+| WORK-91 | Disconnect and close the workspace | ⌥⌘.; menu "Connection > Disconnect"; connection info popover "Disconnect" | all | open, built |
+| WORK-92 | When a query runs longer than the time-out setting, ask whether to keep waiting or to try again | Prompt during a long query | all | open, built |
 | WORK-93 | Keep an idle connection open by pinging the server every 30 seconds (setting) | Automatic; see PREF | all | open, built |
 | WORK-94 | Choose the text encoding used to show data (the lists: see MENU-74) | Menu "Connection > View Using Encoding" | MySQL, PG; others ? | open, not built: The View Using Encoding menu lists the encodings dimmed with no action |
 
@@ -1844,7 +1845,7 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-67 | Select previous workspace | ⇧⌘[ | Workspace | menu nib | open, built |
 | KEY-68 | Split pane right | ⇧⌘D | Workspace | menu nib | open, built |
 | KEY-69 | Open the SQL editor | ⌘E | Workspace | nib (toolbar tooltip), docs | open, built |
-| KEY-70 | Show all workspaces | ⇧⌘\ (backslash) | Workspace | nib (toolbar tooltip), docs | open, not built: No Show all workspaces command or Shift-Cmd-backslash key |
+| KEY-70 | Show all workspaces | ⇧⌘\ (backslash) | Workspace | nib (toolbar tooltip), docs | open, built |
 
 ### Item list
 

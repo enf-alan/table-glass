@@ -86,6 +86,15 @@ public final class AppSettings {
         didSet { defaults.set(progressStyle.rawValue, forKey: "status.progressStyle") }
     }
 
+    /// What stands under the icons of the workspace strip.
+    public var stripShowsDatabase: Bool {
+        didSet { defaults.set(stripShowsDatabase, forKey: "strip.showsDatabase") }
+    }
+
+    public var stripShowsConnection: Bool {
+        didSet { defaults.set(stripShowsConnection, forKey: "strip.showsConnection") }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
@@ -102,6 +111,8 @@ public final class AppSettings {
         offersFolder = defaults.object(forKey: "export.offersFolder") as? Bool ?? true
         consoleColors = defaults.object(forKey: "console.colors") as? Bool ?? true
         progressStyle = defaults.string(forKey: "status.progressStyle").flatMap(ProgressStyle.init(rawValue:)) ?? .line
+        stripShowsDatabase = defaults.object(forKey: "strip.showsDatabase") as? Bool ?? true
+        stripShowsConnection = defaults.bool(forKey: "strip.showsConnection")
     }
 
     /// Everything as the app starts with it.
@@ -117,5 +128,7 @@ public final class AppSettings {
         offersFolder = true
         consoleColors = true
         progressStyle = .line
+        stripShowsDatabase = true
+        stripShowsConnection = false
     }
 }

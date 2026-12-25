@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The main window of one open connection.
+/// A main window: one or more open workspaces, one of them in front.
 @MainActor
 final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, NSMenuItemValidation, NSToolbarItemValidation {
-    let model: WorkspaceModel
+    let workspaces: WindowWorkspaces
+    /// The workspace in front.
+    var model: WorkspaceModel { workspaces.current }
     private let appearanceStore: AppearanceStore
     private var tasksPopover: NSPopover?
     private var appearanceObservation: NSKeyValueObservation?
@@ -15,11 +17,17 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     var onClose: (WorkspaceWindowController) -> Void = { _ in }
     /// Opens the connection form for this window's connection.
     var onEditConnection: (UUID) -> Void = { _ in }
+    /// Opens a connection from the sheet of ⇧⌘K; returns why it could not.
+    var onOpenConnection: ((SavedConnection, ConnectionPickerModel.Place, WorkspaceWindowController) async -> String?)?
+    /// Gives a workspace that left this window a window of its own.
+    var onMoveOut: (WorkspaceModel) -> Void = { _ in }
+    /// The saved connections, for the sheet.
+    var connections: () -> ConnectionStore? = { nil }
     /// The colour of a tag, by its name.
     var tagColor: (String) -> HexColor? = { _ in nil }
 
     init(model: WorkspaceModel, appearanceStore: AppearanceStore) {
-        self.model = model
+        workspaces = WindowWorkspaces(model)
         self.appearanceStore = appearanceStore
 
         let window = WorkspaceWindow(
@@ -36,8 +44,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         // for selecting text and rows.
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 760, height: 440)
-        window.contentView = NSHostingView(rootView: WorkspaceView(model: model, appearance: appearanceStore))
+        window.contentMinSize = NSSize(width: 760 + WorkspaceStrip.width + 1, height: 440)
         window.center()
         window.setFrameAutosaveName("WorkspaceWindow")
         window.tabbingMode = .disallowed
@@ -49,6 +56,17 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
         super.init(window: window)
         window.delegate = self
+        // The frame the window has now is the remembered one; the content may not change it.
+        let frame = window.frame
+        window.contentView = NSHostingView(rootView: WorkspaceShell(
+            window: workspaces, appearance: appearanceStore, settings: model.settings ?? .shared,
+            actions: StripActions(
+                close: { [weak self] in self?.close($0) },
+                closeOthers: { [weak self] in self?.closeOthers(than: $0) },
+                moveOut: { [weak self] in self?.moveOut($0) }
+            )
+        ))
+        window.setFrame(frame, display: false)
 
         let toolbar = NSToolbar(identifier: "WorkspaceToolbar2")
         toolbar.delegate = self
@@ -82,19 +100,77 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        let names = model.unsavedNames
+        let names = WindowWorkspaces.unsaved(in: workspaces.all)
         guard !names.isEmpty else { return true }
+        workspaces.showsOverview = false
+        if model.unsavedNames.isEmpty, let first = workspaces.all.first(where: { !$0.unsavedNames.isEmpty }) { workspaces.select(first) }
         model.carefully("Close this window and lose the changes?", button: "Close and Discard", losing: names) { [weak self] in self?.window?.close() }
         return false
     }
 
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
-        let model = model
-        model.keepAllTexts()
-        Task { await model.disconnect() }
+        for model in workspaces.all {
+            model.keepAllTexts()
+            Task { await model.disconnect() }
+        }
         onClose(self)
     }
+
+    // MARK: The workspaces of the window (see WindowWorkspaces.swift)
+
+    /// Closes one workspace, after a question when it has changes. The last one closes the window.
+    func close(_ closing: WorkspaceModel, title: String = "Close this workspace and lose the changes?", button: String = "Close and Discard") {
+        workspaces.showsOverview = false
+        guard workspaces.contains(closing) else {
+            // From the overview: it is in another window.
+            workspaces.show(closing)
+            (NSApp.windows.lazy.compactMap { $0.windowController as? WorkspaceWindowController }.first { $0.workspaces.contains(closing) })?.close(closing)
+            return
+        }
+        let names = closing.unsavedNames
+        if !names.isEmpty { workspaces.select(closing) }
+        closing.carefully(title, button: button, losing: names) { [weak self] in self?.closeNow([closing]) }
+    }
+
+    func closeOthers(than kept: WorkspaceModel) {
+        let others = workspaces.all.filter { $0 !== kept }
+        workspaces.select(kept)
+        kept.carefully("Close the other workspaces and lose their changes?", button: "Close and Discard", losing: WindowWorkspaces.unsaved(in: others)) { [weak self] in
+            self?.closeNow(others)
+        }
+    }
+
+    private func closeNow(_ closing: [WorkspaceModel]) {
+        for model in closing {
+            guard workspaces.remove(model) else {
+                window?.close()
+                return
+            }
+            model.keepAllTexts()
+            Task { await model.disconnect() }
+        }
+    }
+
+    func moveOut(_ model: WorkspaceModel) {
+        guard workspaces.remove(model) else { return }
+        onMoveOut(model)
+    }
+
+    /// ⇧⌘K: the saved connections, in a sheet of this window.
+    @objc func openConnection(_ sender: Any?) {
+        guard let store = connections(), let onOpenConnection else { return }
+        workspaces.showsOverview = false
+        let asked = model
+        let picker = ConnectionPickerModel(store: store) { [weak self] connection, place in
+            guard let self else { return "" }
+            return await onOpenConnection(connection, place, self)
+        }
+        picker.onDone = { asked.connectionPicker = nil }
+        asked.connectionPicker = picker
+    }
+
+    @objc func showWorkspaces(_ sender: Any?) { workspaces.openOverview() }
 
     // MARK: Look
 
@@ -161,6 +237,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         static let panels = NSToolbarItem.Identifier("panels")
         static let notifications = NSToolbarItem.Identifier("notifications")
         static let user = NSToolbarItem.Identifier("user")
+        static let connect = NSToolbarItem.Identifier("connect")
+        static let workspaces = NSToolbarItem.Identifier("workspaces")
     }
 
     /// The shield says which level is on: its picture and its tooltip.
@@ -193,7 +271,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [Item.user, .space]
+        toolbarDefaultItemIdentifiers(toolbar) + [Item.connect, Item.workspaces, Item.user, .space]
     }
 
     func toolbar(
@@ -229,8 +307,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "Status"
             item.paletteLabel = "Status"
-            let host = NSHostingView(rootView: StatusAreaView(
-                model: model, appearance: appearanceStore,
+            let host = NSHostingView(rootView: WindowStatusArea(
+                window: workspaces, appearance: appearanceStore,
                 // Asked each time: the owner sets `tagColor` after this item is made.
                 tagColor: { [weak self] name in self?.tagColor(name) },
                 showInfo: { [weak self] in self?.showConnectionInfo(nil) },
@@ -268,6 +346,21 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             ])
         case Item.notifications:
             return button(identifier, "Notifications", "bell", "Background tasks and notices", #selector(AppCommands.showNotifications(_:)))
+        case Item.connect:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.label = "Connect"
+            item.paletteLabel = "Connect"
+            item.toolTip = "Open a database or a connection"
+            item.image = NSImage(systemSymbolName: "bolt.horizontal", accessibilityDescription: "Connect")
+            item.showsIndicator = true
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Open a Database...", action: #selector(AppCommands.openDatabase(_:)), keyEquivalent: "k")
+            menu.addItem(withTitle: "Open a Connection...", action: #selector(AppCommands.openConnection(_:)), keyEquivalent: "k").keyEquivalentModifierMask = [.command, .shift]
+            menu.addItem(withTitle: "Open a Connection in a new Window...", action: #selector(AppCommands.newWorkspace(_:)), keyEquivalent: "n")
+            item.menu = menu
+            return item
+        case Item.workspaces:
+            return button(identifier, "Workspaces", "square.grid.2x2", "Show all workspaces (⇧⌘\\)", #selector(AppCommands.showWorkspaces(_:)))
         case Item.user:
             return button(identifier, "User", "person.2", "User management", #selector(AppCommands.showUserManagement(_:)))
         default:
@@ -486,7 +579,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         guard model.showsSidebar, model.sidebarMode == .items, model.rowSearch == nil, !model.selectedItemIDs.isEmpty,
               let table = window?.firstResponder as? NSTableView, !(table is GridTableView)
         else { return false }
-        return table.convert(table.bounds, to: nil).minX < 60
+        return table.convert(table.bounds, to: nil).minX < 60 + WorkspaceStrip.width
     }
 
     @objc func deleteSelection(_ sender: Any?) {
@@ -504,6 +597,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     private static let anythingCommands: [AnythingCommand] = [
         AnythingCommand("Open a Connection...", "⇧⌘K", #selector(AppCommands.openConnection(_:))),
         AnythingCommand("Open a Database...", "⌘K", #selector(AppCommands.openDatabase(_:))),
+        AnythingCommand("Workspace Overview", "⇧⌘\\", #selector(AppCommands.showWorkspaces(_:))),
+        AnythingCommand("Diagram", "", #selector(AppCommands.showDiagram(_:))),
         AnythingCommand("New SQL Query", "⌘E", #selector(AppCommands.newQueryTab(_:))),
         AnythingCommand("Close All Tabs", "", #selector(AppCommands.closeAllTabs(_:))),
         AnythingCommand("Reload Workspace", "⌘R", #selector(AppCommands.reloadWorkspace(_:))),
@@ -511,7 +606,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         AnythingCommand("Disconnect", "", #selector(AppCommands.disconnect(_:))),
         AnythingCommand("Edit Connection...", "", #selector(AppCommands.editConnection(_:))),
         AnythingCommand("User Management", "", #selector(AppCommands.showUserManagement(_:))),
-        AnythingCommand("Process List", "⌘.", #selector(AppCommands.showProcessList(_:))),
+        AnythingCommand("Cancel Running Queries (Process List)", "⌘.", #selector(AppCommands.showProcessList(_:))),
         AnythingCommand("Backup...", "", #selector(AppCommands.backupDatabase(_:))),
         AnythingCommand("Restore...", "", #selector(AppCommands.restoreDatabase(_:))),
         AnythingCommand("Customize Toolbar…", "", #selector(NSWindow.runToolbarCustomizationPalette(_:))),
@@ -832,12 +927,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func disconnect(_ sender: Any?) {
-        let model = model
-        // The text of the editors stays; everything else would be gone.
-        let losing = model.unsaved(in: model.tabs.filter { $0.kind != .query && $0.kind != .newTable }, items: true)
-        model.carefully("Disconnect and lose the changes?", button: "Disconnect and Discard", losing: losing) {
-            Task { await model.disconnect() }
-        }
+        infoPopover?.close()
+        close(model, title: "Disconnect and lose the changes?", button: "Disconnect and Discard")
     }
 
     @objc func editConnection(_ sender: Any?) {
@@ -905,6 +996,10 @@ final class WorkspaceWindow: NSWindow {
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
         }
         let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // ⇧⌘\: the menu does not know the key once Shift has made it "|".
+        if keys == [.command, .shift], ["|", "\\"].contains(event.charactersIgnoringModifiers ?? "") {
+            return NSApp.sendAction(#selector(AppCommands.showWorkspaces(_:)), to: windowController, from: self)
+        }
         // ⌃G: the second key of the jump bar.
         if keys == .control, event.charactersIgnoringModifiers?.lowercased() == "g",
            let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, !grid.columns.isEmpty {

@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var quitsAnyway = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let waiting = workspaces.filter { !$0.model.unsavedNames.isEmpty }
+        let waiting = openModels.filter { !$0.unsavedNames.isEmpty }
         guard !quitsAnyway, let first = waiting.first else { return .terminateNow }
         if lock.isLocked {
             // The question names tables and tabs: not while locked.
@@ -157,11 +157,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return .terminateCancel
         }
         // One question for all windows, in the first of them.
-        let names = waiting.flatMap { workspace in
-            workspace.model.unsavedNames.map { waiting.count == 1 ? $0 : "\(workspace.model.connection.title), \($0)" }
-        }
-        show(first.window)
-        first.model.carefully("Quit and lose the changes?", button: "Quit and Discard", losing: names) { [weak self] in
+        let names = WindowWorkspaces.unsaved(in: waiting)
+        bringForward(first)
+        first.carefully("Quit and lose the changes?", button: "Quit and Discard", losing: names) { [weak self] in
             self?.quitsAnyway = true
             NSApp.terminate(nil)
         }
@@ -169,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        for workspace in workspaces { workspace.model.keepAllTexts() }
+        for model in openModels { model.keepAllTexts() }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -234,17 +232,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Workspace windows
 
-    /// Shows the workspace window of a connection: the open one, or a new one once
-    /// the connection is made. Returns the reason when it could not connect; the
+    /// The workspaces of all windows.
+    private var openModels: [WorkspaceModel] { workspaces.flatMap(\.workspaces.all) }
+
+    /// Shows a workspace, in whichever window it is.
+    private func bringForward(_ model: WorkspaceModel) {
+        guard let window = workspaces.first(where: { $0.workspaces.contains(model) }) else { return }
+        window.workspaces.select(model)
+        show(window.window)
+    }
+
+    /// Shows the workspace of a connection: the open one, or a new one once the connection is made, in
+    /// a window of its own or in the given one. Returns the reason when it could not connect; the
     /// welcome window then stays, as in the reference app.
-    private func openWorkspace(_ connection: SavedConnection) async -> String? {
-        if let open = workspaces.first(where: { $0.model.connection.id == connection.id }) {
-            show(open.window)
+    private func openWorkspace(
+        _ connection: SavedConnection, database: String? = nil, in host: WorkspaceWindowController? = nil, always: Bool = false
+    ) async -> String? {
+        let opens = database ?? connection.database
+        if !always, let open = openModels.first(where: { $0.connection.id == connection.id && ($0.openedDatabase ?? $0.connection.database) == opens })
+            ?? (database == nil && !always ? openModels.first { $0.connection.id == connection.id } : nil) {
+            bringForward(open)
             welcomeWindow?.close()
             return nil
         }
         let store = welcomeModel.store
-        connector?.forgetAsked(connection.id)
+        // A password that was asked for serves every workspace of the connection.
+        if !openModels.contains(where: { $0.connection.id == connection.id }) { connector?.forgetAsked(connection.id) }
         let model = WorkspaceModel(connection: connection, connector: connector)
         // Safe Mode asks for the password the connection is stored with.
         let secrets = secrets
@@ -254,7 +267,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let libraryFolder = UserDefaults.standard.string(forKey: "connections.file")
             .map { URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("library", isDirectory: true) }
             ?? QueryLibrary.standardFolder()
-        model.library = QueryLibrary(folder: libraryFolder, connectionID: connection.id)
+        // Workspaces of one connection share its history and saved queries.
+        model.library = openModels.first { $0.connection.id == connection.id }?.library ?? QueryLibrary(folder: libraryFolder, connectionID: connection.id)
+        model.openedDatabase = database
         RecentFiles.shared = recentFiles ?? RecentFiles(folder: libraryFolder)
         recentFiles = RecentFiles.shared
         model.onFileOpened = { RecentFiles.shared.add($0) }
@@ -267,7 +282,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             try? store.save(changed)
         }
         model.newTab(.empty)
+        model.openBeside = { [weak self, weak model] name in
+            guard let self, let model else { return "" }
+            return await openWorkspace(model.connection, database: name, in: workspaces.first { $0.workspaces.contains(model) })
+        }
+        model.otherWorkspaces = { [weak self] in self?.openModels ?? [] }
+        if let host, workspaces.contains(where: { $0 === host }) {
+            host.workspaces.add(model)
+            show(host.window)
+        } else {
+            makeWindow(for: model)
+        }
+        model.checkHistory()
+        for file in waitingFiles { model.openFile(file) }
+        waitingFiles = []
+        followConnections()
+        welcomeWindow?.close()
+        return nil
+    }
+
+    private func makeWindow(for model: WorkspaceModel) {
+        let store = welcomeModel.store
         let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
+        controller.workspaces.everywhere = { [weak self] in self?.openModels ?? [] }
+        controller.workspaces.show = { [weak self] in self?.bringForward($0) }
+        controller.connections = { store }
+        controller.onMoveOut = { [weak self] in self?.makeWindow(for: $0) }
+        controller.onOpenConnection = { [weak self] connection, place, window in
+            guard let self else { return "" }
+            return switch place {
+            case .here: await openWorkspace(connection, in: window)
+            case .newTab: await openWorkspace(connection, in: window, always: true)
+            case .newWindow: await openWorkspace(connection, always: true)
+            }
+        }
         controller.tagColor = { store.tagColor($0).map(HexColor.init) }
         controller.onClose = { [weak self] closed in
             self?.workspaces.removeAll { $0 === closed }
@@ -281,14 +329,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.welcomeModel.edit(id)
         }
         workspaces.append(controller)
-        model.otherWorkspaces = { [weak self] in self?.workspaces.map(\.model) ?? [] }
-        model.checkHistory()
-        for file in waitingFiles { model.openFile(file) }
-        waitingFiles = []
+        // A second window does not cover the first one completely.
+        if workspaces.count > 1, let window = controller.window, let before = workspaces[workspaces.count - 2].window, before.frame.origin == window.frame.origin {
+            window.setFrameOrigin(NSPoint(x: before.frame.minX + 24, y: before.frame.minY - 24))
+        }
         show(controller.window)
-        followConnections()
-        welcomeWindow?.close()
-        return nil
     }
 
     /// A save panel (with a name) or an open panel (without) for connection files.
@@ -366,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard !workspaces.isEmpty else { return }
         withObservationTracking {
             for connection in welcomeModel.store.allConnections {
-                workspaces.first { $0.model.connection.id == connection.id }?.model.update(connection)
+                for model in openModels where model.connection.id == connection.id { model.update(connection) }
             }
         } onChange: { [weak self] in
             Task { @MainActor in self?.followConnections() }
@@ -385,7 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = appearanceStore.mode == .auto ? .on : .off
             return true
         case #selector(AppCommands.selectNextWorkspace(_:)), #selector(AppCommands.selectPreviousWorkspace(_:)):
-            return workspaces.count > 1
+            return openModels.count > 1
         default:
             return true
         }
@@ -443,12 +488,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func stepWorkspace(by offset: Int) {
-        guard workspaces.count > 1 else { return }
+        let models = openModels
+        guard models.count > 1 else { return }
         // The workspace in front: the key window, or (in the background, where no window is key) the first in window order.
         let order = NSApp.orderedWindows
-        let front = workspaces.firstIndex { $0.window?.isKeyWindow == true }
-            ?? order.lazy.compactMap { window in self.workspaces.firstIndex { $0.window === window } }.first ?? 0
-        show(workspaces[(front + offset + workspaces.count) % workspaces.count].window)
+        let window = workspaces.first { $0.window?.isKeyWindow == true }
+            ?? order.lazy.compactMap { window in self.workspaces.first { $0.window === window } }.first ?? workspaces[0]
+        let front = models.firstIndex { $0 === window.model } ?? 0
+        bringForward(models[(front + offset + models.count) % models.count])
     }
 
     // MARK: Backup and restore

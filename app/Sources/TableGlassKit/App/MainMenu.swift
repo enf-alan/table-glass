@@ -305,6 +305,7 @@ enum MainMenu {
         menu.addItem(.separator())
         add(menu, "Select Next Workspace", #selector(AppCommands.selectNextWorkspace(_:)), "]", [.command, .shift])
         add(menu, "Select Previous Workspace", #selector(AppCommands.selectPreviousWorkspace(_:)), "[", [.command, .shift])
+        add(menu, "Show All Workspaces", #selector(AppCommands.showWorkspaces(_:)), "\\", [.command, .shift])
         menu.addItem(.separator())
         add(menu, "Split Pane Right", #selector(AppCommands.splitPaneRight(_:)), "d", [.command, .shift])
         return menu
