@@ -244,11 +244,21 @@ public final class WorkspaceModel {
     /// The tab whose close button the pointer is on.
     public var hoveredCloseID: UUID?
 
-    public var showsSidebar = true
-    public var showsConsole = false
-    public var showsDetail = false
+    // Each is kept when it changes, so that the next window starts as this one was left (see `PaneLayout`).
+    public var showsSidebar = true { didSet { panes?.setOpen(.sidebar, showsSidebar) } }
+    public var showsConsole = false { didSet { panes?.setOpen(.console, showsConsole) } }
+    public var showsDetail = false { didSet { panes?.setOpen(.detail, showsDetail) } }
     /// The right sidebar shows the Assistant instead of the row.
-    public var showsAssistant = false
+    public var showsAssistant = false { didSet { panes?.setOpen(.assistant, showsAssistant) } }
+    var panes: PaneLayout? { settings?.panes }
+    /// Opens and closes the panes as they were left.
+    private func takeLayout() {
+        guard let panes else { return }
+        showsSidebar = panes.isOpen(.sidebar)
+        showsConsole = panes.isOpen(.console)
+        showsDetail = panes.isOpen(.detail)
+        showsAssistant = panes.isOpen(.assistant)
+    }
     @ObservationIgnored private var chat: ChatModel?
     var assistant: ChatModel {
         if let chat { return chat }
@@ -431,7 +441,7 @@ public final class WorkspaceModel {
     /// The definitions shown by the tabs of functions and procedures (see DefinitionView.swift).
     public internal(set) var definitions: [UUID: DefinitionModel] = [:]
     /// The app's settings; without them (tests) nothing extra is asked.
-    @ObservationIgnored public var settings: AppSettings?
+    @ObservationIgnored public var settings: AppSettings? { didSet { takeLayout() } }
 
     // MARK: User management (see Users/UsersView.swift)
 

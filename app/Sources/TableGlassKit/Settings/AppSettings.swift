@@ -119,8 +119,12 @@ public final class AppSettings {
         didSet { defaults.set(stripShowsConnection, forKey: "strip.showsConnection") }
     }
 
+    /// Which panes of a workspace window are open, and their sizes.
+    @ObservationIgnored public let panes: PaneLayout
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        panes = PaneLayout(defaults: defaults)
         newTabOpens = defaults.string(forKey: "general.newTabOpens").flatMap(NewTab.init(rawValue:)) ?? .query
         startsForTasks = defaults.bool(forKey: "tasks.startsApp")
         checksForUpdates = defaults.object(forKey: "updates.checksByItself") as? Bool ?? true
