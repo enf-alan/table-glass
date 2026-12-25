@@ -1349,6 +1349,7 @@ pub async fn check_structure(f: &Flavor) {
     };
     conn.apply_item_operations(vec![ItemOperation {
         item: source.clone(),
+        arguments: None,
         change: ItemChange::Clone {
             name: copy_name.clone(),
             with_rows: true,
@@ -1359,6 +1360,7 @@ pub async fn check_structure(f: &Flavor) {
     assert_eq!(conn.count_rows(copy.clone(), vec![]).await.unwrap(), 2);
     let truncate = ItemOperation {
         item: copy.clone(),
+        arguments: None,
         change: ItemChange::Truncate {
             cascade: false,
             restart_identity: true,
@@ -1375,6 +1377,7 @@ pub async fn check_structure(f: &Flavor) {
     assert_eq!(conn.count_rows(source.clone(), vec![]).await.unwrap(), 2);
     let drop = |item: &TableRef| ItemOperation {
         item: item.clone(),
+        arguments: None,
         change: ItemChange::Drop {
             item_type: ItemType::Table,
             cascade: false,

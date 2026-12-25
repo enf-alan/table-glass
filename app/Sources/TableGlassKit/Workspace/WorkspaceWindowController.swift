@@ -303,6 +303,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Whether what is in front (the rows or the structure of the table) has changes that wait for Commit.
     private var pendingInFront: Bool {
+        if let object = model.currentObject { return object.hasChanges }
         if let definition = model.currentDefinition { return definition.hasChanges }
         if let structure = model.currentStructure { return structure.hasChanges }
         return model.currentGrid?.hasChanges == true
@@ -329,7 +330,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.toggleQueryResultsPane(_:)):
             return model.currentQuery != nil
         case #selector(AppCommands.deleteSelection(_:)):
-            if window?.firstResponder is NSText { return true }
+            if window?.firstResponder is NSText || isInItemList { return true }
             return model.currentGrid.map { $0.isEditable && !$0.selectedRows.isEmpty } ?? false
         case #selector(AppCommands.showUserManagement(_:)):
             return model.managesUsers
@@ -337,7 +338,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return true
         case #selector(AppCommands.commitChanges(_:)):
             // In an editor ⌘S saves the text.
-            return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations || model.currentDefinition?.canSave == true
+            return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations || model.currentDefinition?.canSave == true || model.currentObject?.canSave == true
         case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
             return pendingInFront || model.hasPendingItemOperations
         case #selector(AppCommands.showTableData(_:)), #selector(AppCommands.showTableStructure(_:)):
@@ -363,7 +364,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         case #selector(AppCommands.toggleFilterBar(_:)):
             return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
         case #selector(AppCommands.reloadCurrentTab(_:)):
-            return model.currentGrid != nil || model.currentDefinition != nil
+            return model.currentGrid != nil || model.currentDefinition != nil || model.currentObject != nil
         case #selector(AppCommands.reloadWorkspace(_:)):
             return model.link == .connected
         case #selector(AppCommands.reconnect(_:)):
@@ -416,9 +417,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func toggleQueryResultsPane(_ sender: Any?) { model.currentQuery?.showsResults.toggle() }
 
     /// "Edit > Delete" (⌘⌫): the selected text of a field, or the selected rows of the grid.
+    /// The item list has the keyboard: the only table of the window's left side.
+    var isInItemList: Bool {
+        guard model.showsSidebar, model.sidebarMode == .items, model.rowSearch == nil, !model.selectedItemIDs.isEmpty,
+              let table = window?.firstResponder as? NSTableView, !(table is GridTableView)
+        else { return false }
+        return table.convert(table.bounds, to: nil).minX < 60
+    }
+
     @objc func deleteSelection(_ sender: Any?) {
         if let text = window?.firstResponder as? NSText {
             text.delete(sender)
+        } else if isInItemList {
+            model.askSelected(.delete)
         } else if let grid = model.currentGrid, grid.isEditable, !grid.selectedRows.isEmpty {
             grid.deleteSelectedRows()
         }
@@ -634,6 +645,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             if !model.saveCurrentQuery() { saveAs(sender) }
             return
         }
+        if let object = model.currentObject {
+            Task { await object.commit() }
+            return
+        }
         // A cell still being edited is finished first, so its text is part of the commit.
         if let definition = model.currentDefinition {
             Task { await definition.save() }
@@ -650,7 +665,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     @objc func discardChanges(_ sender: Any?) {
         window?.makeFirstResponder(nil)
         model.discardItemOperations()
-        if let definition = model.currentDefinition {
+        if let object = model.currentObject {
+            object.discard()
+        } else if let definition = model.currentDefinition {
             definition.discard()
         } else if let structure = model.currentStructure {
             structure.discard()
@@ -676,6 +693,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         window?.makeFirstResponder(nil)
         if model.hasPendingItemOperations {
             model.previewItemOperations()
+        } else if let object = model.currentObject {
+            object.showPreview()
         } else if let structure = model.currentStructure {
             structure.showPreview()
         } else {
@@ -712,6 +731,10 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func reloadCurrentTab(_ sender: Any?) {
+        if let object = model.currentObject {
+            Task { await object.reload() }
+            return
+        }
         if let definition = model.currentDefinition {
             Task { await definition.load() }
             return
@@ -760,6 +783,16 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
 /// The workspace window. It adds the one key of the toolbar that has no menu item.
 final class WorkspaceWindow: NSWindow {
+    /// ⌥⌫ in the item list empties the selected tables; the list itself makes nothing of the key.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .option,
+           let controller = windowController as? WorkspaceWindowController, controller.isInItemList {
+            controller.model.askSelected(.truncate)
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers == .command, event.charactersIgnoringModifiers == "e" {
@@ -767,6 +800,11 @@ final class WorkspaceWindow: NSWindow {
             return NSApp.sendAction(#selector(AppCommands.newQueryTab(_:)), to: nil, from: self)
         }
         let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // ⌘⌫ in the item list.
+        if keys == .command, event.keyCode == 51, let controller = windowController as? WorkspaceWindowController, controller.isInItemList {
+            controller.model.askSelected(.delete)
+            return true
+        }
         // The keys of a filter line, while one of its fields has the keyboard.
         if keys.contains(.command), firstResponder is NSTextView,
            let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, grid.showsFilterBar, grid.keyboardLineID != nil {

@@ -614,7 +614,7 @@ impl SqlDriver for PostgresDriver {
                  WHERE p.prokind IN ('f', 'p', 'w') \
                    AND n.nspname = COALESCE($1::text, current_schema()) \
                    AND NOT EXISTS (SELECT 1 FROM pg_depend d \
-                                   WHERE d.objid = p.oid AND d.deptype = 'e') \
+                                   WHERE d.objid = p.oid AND d.deptype IN ('e', 'i')) \
                  ORDER BY p.proname, 4",
                 &[&schema],
             )
@@ -632,6 +632,39 @@ impl SqlDriver for PostgresDriver {
                 },
                 comment: row.get(4),
                 arguments: Some(row.get(3)),
+            });
+        }
+        // Types that belong to an extension, and the row types of tables, are left out.
+        let others = self
+            .client
+            .query(
+                "SELECT n.nspname::text, c.relname::text, true, obj_description(c.oid, 'pg_class') \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relkind = 'S' AND n.nspname = COALESCE($1::text, current_schema()) \
+                 UNION ALL \
+                 SELECT n.nspname::text, t.typname::text, false, obj_description(t.oid, 'pg_type') \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+                 WHERE n.nspname = COALESCE($1::text, current_schema()) \
+                   AND (t.typtype IN ('e', 'd', 'r') OR EXISTS (SELECT 1 FROM pg_class c \
+                        WHERE c.oid = t.typrelid AND c.relkind = 'c')) \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass \
+                                   AND d.objid = t.oid AND d.deptype = 'e') \
+                 ORDER BY 3 DESC, 2",
+                &[&schema],
+            )
+            .await
+            .map_err(map_err)?;
+        for row in &others {
+            objects.push(DbObject {
+                schema: Some(row.get(0)),
+                name: row.get(1),
+                kind: if row.get(2) {
+                    ObjectKind::Sequence
+                } else {
+                    ObjectKind::Type
+                },
+                comment: row.get(3),
+                arguments: None,
             });
         }
         Ok(objects)

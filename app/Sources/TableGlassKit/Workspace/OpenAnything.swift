@@ -94,6 +94,8 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
             case "Materialized Views": "Materialized view"
             case "Functions": "Function"
             case "Procedures": "Procedure"
+            case "Sequences": "Sequence"
+            case "Types": "Type"
             default: item.group
             }
         case .database: "Database"
@@ -111,6 +113,8 @@ public struct AnythingEntry: Identifiable, Equatable, Sendable {
             case .function: "function"
             case .key: "key"
             case .database: "cylinder"
+            case .sequence: "number"
+            case .type: "textformat"
             }
         case .database: "cylinder"
         case .query: "star"

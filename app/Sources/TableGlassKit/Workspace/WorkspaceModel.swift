@@ -88,7 +88,7 @@ public enum WorkspaceLink: Equatable, Sendable {
 /// One entry of the item list: a table, view, function, key or database.
 public struct SidebarItem: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
-        case table, view, function, key, database
+        case table, view, function, key, database, sequence, type
     }
 
     public let name: String
@@ -97,10 +97,15 @@ public struct SidebarItem: Identifiable, Equatable, Sendable {
     public let group: String
     /// The schema the item is in, where the engine has schemas.
     public let schema: String?
+    /// For functions and procedures of PostgreSQL, where several can share one name: what they take.
+    public let arguments: String?
+    /// Another item of the same kind has this name too, so the arguments tell them apart.
+    public var isOverloaded = false
 
-    public var id: String { group + "/" + name }
+    public var id: String { group + "/" + name + (isOverloaded ? "(\(arguments ?? ""))" : "") }
 
-    public init(name: String, kind: Kind, group: String, schema: String? = nil) {
+    public init(name: String, kind: Kind, group: String, schema: String? = nil, arguments: String? = nil) {
+        self.arguments = arguments
         self.name = name
         self.kind = kind
         self.group = group
@@ -115,14 +120,26 @@ public struct SidebarItem: Identifiable, Equatable, Sendable {
 /// (functions and procedures) above "Tables" (tables, views and materialized views), each by name without regard to case.
 /// An item keeps its own group ("Views", "Procedures", ...), which says what it is.
 public enum SidebarLayout {
+    static let sequences = "Sequences"
+    static let types = "User Defined Types"
+
     public static func sorted(_ items: [SidebarItem]) -> [SidebarItem] {
         items.sorted { ($0.name.lowercased(), $0.name) < ($1.name.lowercased(), $1.name) }
     }
 
     public static func sections(_ items: [SidebarItem]) -> [SidebarSection] {
-        let functions = sorted(items.filter { $0.kind == .function })
-        let tables = sorted(items.filter { $0.kind != .function })
-        return [("Functions", functions), ("Tables", tables)].compactMap { title, list in
+        let names = Dictionary(items.filter { $0.kind == .function }.map { ($0.group + "/" + $0.name, 1) }, uniquingKeysWith: +)
+        let functions = sorted(items.filter { $0.kind == .function }).map { item in
+            var item = item
+            item.isOverloaded = names[item.group + "/" + item.name, default: 0] > 1
+            return item
+        }
+        let special: [SidebarItem.Kind] = [.function, .sequence, .type]
+        let tables = sorted(items.filter { !special.contains($0.kind) })
+        return [
+            ("Functions", functions), (sequences, sorted(items.filter { $0.kind == .sequence })),
+            (types, sorted(items.filter { $0.kind == .type })), ("Tables", tables),
+        ].compactMap { title, list in
             list.isEmpty ? nil : SidebarSection(title: title, items: list)
         }
     }
@@ -207,7 +224,14 @@ public final class WorkspaceModel {
     /// What the server said it is, such as "PostgreSQL 18.1"; empty while not connected.
     public private(set) var serverVersion = ""
     /// The item selected in the item list.
-    public var selectedItemID: String?
+    public var selectedItemID: String? {
+        get { selectedItemIDs.count == 1 ? selectedItemIDs.first : nil }
+        set { selectedItemIDs = newValue.map { [$0] } ?? [] }
+    }
+    /// The items selected in the item list, with ⌘ or ⇧ more than one.
+    public var selectedItemIDs: Set<String> = []
+    /// The sequences and types shown by tabs (see ServerObjects.swift).
+    public internal(set) var objects: [UUID: ServerObjectModel] = [:]
     /// True while the item list is being read.
     public private(set) var isLoadingItems = false
 
@@ -284,8 +308,15 @@ public final class WorkspaceModel {
             }
             grids[tab] = grid
             definitions[tab] = nil
+            objects[tab] = nil
         } else {
             grids[tab] = nil
+            objects[tab] = nil
+            if item.kind == .sequence || item.kind == .type, let editor = objectEditor {
+                let object = ServerObjectModel(item: item, backend: editor, reader: definitionReader)
+                objects[tab] = object
+                wire(object, tab: tab)
+            }
             // A function or procedure shows how it is defined.
             if item.kind == .function, let reader = backend as? DefinitionReading, reader.hasDefinition(item) {
                 let definition = DefinitionModel(item: item, reader: reader)
@@ -897,6 +928,7 @@ public final class WorkspaceModel {
         diagrams = diagrams.filter { drawing.contains($0.key) }
         let defining = Set(tabs.filter { if case .definition = $0.kind { true } else { false } }.map(\.id))
         definitions = definitions.filter { itemTabs.contains($0.key) || defining.contains($0.key) }
+        objects = objects.filter { itemTabs.contains($0.key) || defining.contains($0.key) }
         let making = Set(tabs.filter { $0.kind == .newTable }.map(\.id))
         newTables = newTables.filter { making.contains($0.key) }
     }
@@ -976,9 +1008,7 @@ public final class WorkspaceModel {
             loadPins()
             loadGroups()
             loadColumnNames()
-            if let selected = selectedItemID, !loaded.contains(where: { $0.items.contains { $0.id == selected } }) {
-                selectedItemID = nil
-            }
+            selectedItemIDs.formIntersection(loaded.flatMap { $0.items.map(\.id) })
         } catch {
             guard mine == attempt else { return }
             log("-- Could not read the item list: \(error.localizedDescription)")
@@ -994,6 +1024,7 @@ public final class WorkspaceModel {
         pendingItemOperations = []
         grids = [:]
         definitions = [:]
+        objects = [:]
         sections = []
         serverVersion = ""
         selectedItemID = nil
@@ -1012,7 +1043,7 @@ public final class WorkspaceModel {
     public var visibleSections: [SidebarSection] {
         let query = sidebarSearch.trimmingCharacters(in: .whitespaces)
         let pins = pinnedItemIDs
-        return sections.compactMap { section in
+        return sections.filter { SidebarSettings.shared.shows($0.title) }.compactMap { section in
             var items = query.isEmpty ? section.items : section.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
             if !pins.isEmpty {
                 items = items.filter { pins.contains($0.id) } + items.filter { !pins.contains($0.id) }
@@ -1106,11 +1137,25 @@ public final class WorkspaceModel {
         show(target, inTabAt: index)
     }
 
+    /// Whether that tab shows this item: a sequence and a table can have the same name.
+    func shows(_ tab: WorkspaceTab, _ item: SidebarItem) -> Bool {
+        tab.kind == .item(name: item.name) && tabItems[tab.id].map { $0.id == item.id } ?? true
+    }
+
+    /// A sequence or type was made or changed: its tab is now the tab of that item.
+    func objectSaved(_ item: SidebarItem, inTab tab: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab }) else { return }
+        tabItems[tab] = item
+        tabs[index].kind = .item(name: item.name)
+        tabs[index].hasPendingChanges = false
+        if selectedTabID == tab { selectedItemID = item.id }
+    }
+
     /// Shows an item. A plain click reuses the current tab when that is an empty
     /// tab or an item tab without pending changes; `inNewTab` always opens one.
     public func openItem(_ item: SidebarItem, inNewTab: Bool = false) {
         selectedItemID = item.id
-        if let existing = tabs.first(where: { $0.kind == .item(name: item.name) }), !inNewTab {
+        if let existing = tabs.first(where: { shows($0, item) }), !inNewTab {
             selectedTabID = existing.id
             return
         }

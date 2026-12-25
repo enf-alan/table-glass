@@ -184,7 +184,10 @@ struct WorkspaceView: View {
                         .id(ObjectIdentifier(structure))
                 }
             case .definition:
-                if let definition = model.definitions[tab.id] {
+                if let object = model.objects[tab.id] {
+                    ServerObjectView(model: object, style: style)
+                        .id(ObjectIdentifier(object))
+                } else if let definition = model.definitions[tab.id] {
                     DefinitionView(model: definition, workspace: model, style: style)
                         .id(ObjectIdentifier(definition))
                 }
@@ -199,6 +202,9 @@ struct WorkspaceView: View {
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
                         .id(ObjectIdentifier(grid))
+                } else if let object = model.objects[tab.id] {
+                    ServerObjectView(model: object, style: style)
+                        .id(ObjectIdentifier(object))
                 } else if let definition = model.definitions[tab.id] {
                     DefinitionView(model: definition, workspace: model, style: style)
                         .id(ObjectIdentifier(definition))
@@ -296,6 +302,9 @@ struct WorkspaceSidebar: View {
                         ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
                             Button("New \(WorkspaceModel.newItemTitle(group))") { model.newItem(group: group) }
                         }
+                        ForEach(model.newObjectGroups, id: \.self) { group in
+                            Button(group == "Sequences" ? "New Sequence" : "New Type") { model.newObject(group: group) }
+                        }
                         Divider()
                         Button("New Group...") { model.newGroup() }.disabled(!model.canGroupItems)
                     } label: {
@@ -339,7 +348,7 @@ struct WorkspaceSidebar: View {
             let waiting = model.pendingAction(for: item)
             let pinned = model.isPinned(item)
             HStack(spacing: 4) {
-                Label(item.name, systemImage: symbol(item))
+                Label(item.isOverloaded ? "\(item.name)(\(item.arguments ?? ""))" : item.name, systemImage: symbol(item))
                     // Red and struck through: deleted by Commit. Orange: emptied by Commit.
                     .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
                     .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
@@ -358,7 +367,11 @@ struct WorkspaceSidebar: View {
                 .contentShape(Rectangle())
                 .contextMenu { ItemMenu(model: model, item: item) }
                 // A click on the item that is already selected shows its tab again.
-                .simultaneousGesture(TapGesture().onEnded { model.openItem(item) })
+                // With ⌘ or ⇧ it only selects.
+                .simultaneousGesture(TapGesture().onEnded {
+                    let keys = NSApp.currentEvent?.modifierFlags ?? []
+                    if !keys.contains(.command), !keys.contains(.shift) { model.openItem(item) }
+                })
                 .uiID(inGroup.map { "group.\($0).item.\(item.name)" } ?? "item.\(item.name)", text: waiting.map { if case .delete = $0 { "delete" } else { "truncate" } } ?? "")
                 .tag(inGroup.map { "group:\($0)/" + item.id } ?? item.id)
                 .listRowSeparator(.hidden)
@@ -366,7 +379,7 @@ struct WorkspaceSidebar: View {
                 // The same soft selection as the connection list; the system's solid bar is off.
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(item.id == model.selectedItemID ? style.accent.color.opacity(0.26) : .clear)
+                        .fill(model.selectedItemIDs.contains(item.id) ? style.accent.color.opacity(0.26) : .clear)
                         .background(SystemSelectionHider())
                 )
     }
@@ -405,7 +418,7 @@ struct WorkspaceSidebar: View {
         if sections.isEmpty {
             Placeholder(symbol: "magnifyingglass", title: "No match", text: "No item has \"\(model.sidebarSearch)\" in its name.", style: style)
         } else {
-            List(selection: $model.selectedItemID) {
+            List(selection: $model.selectedItemIDs) {
                 ForEach(model.visibleGroups, id: \.group.id) { entry in
                     groupHeader(entry.group, count: entry.items.count)
                     if !model.foldedGroups.contains(entry.group.id) {
@@ -439,18 +452,27 @@ struct WorkspaceSidebar: View {
             // Plain, not sidebar: the sidebar style keeps a row bold after the selection moves on.
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .onChange(of: model.selectedItemID) { _, selected in
+            .onChange(of: model.selectedItemIDs) { _, selected in
                 // A row inside a group selects under its own tag; the item is the same.
-                let selected = selected.map { id in id.hasPrefix("group:") ? String(id[id.index(after: id.firstIndex(of: "/") ?? id.startIndex)...]) : id }
-                if let item = sections.flatMap(\.items).first(where: { $0.id == selected }) {
+                let plain = Set(selected.map(WorkspaceModel.itemID(ofTag:)))
+                if plain.count == 1, let item = sections.flatMap(\.items).first(where: { $0.id == plain.first }) {
                     model.openItem(item)
+                } else if plain.count > 1, plain != selected {
+                    model.selectedItemIDs = plain
                 }
+            }
+            // Space opens the selected item. ⌘⌫ and ⌥⌫ are taken by the window (WorkspaceWindow).
+            .onKeyPress(.space) {
+                guard let item = model.selectedItem else { return .ignored }
+                model.openItem(item)
+                return .handled
             }
             .uiID("sidebar.items")
             // The Delete key, with the list holding the keyboard.
             .onDeleteCommand {
-                if let item = model.selectedItem { model.ask(.delete, for: item) }
+                model.askSelected(.delete)
             }
+            SidebarFooter(model: model, style: style)
             if model.hasPendingItemOperations {
                 let count = model.pendingItemOperations.count
                 Text(count == 1 ? "1 item change · ⌘S commits" : "\(count) item changes · ⌘S commits")
@@ -477,6 +499,8 @@ struct WorkspaceSidebar: View {
         case .function: return "function"
         case .key: return "key"
         case .database: return "cylinder"
+        case .sequence: return "number"
+        case .type: return "textformat"
         }
     }
 
@@ -774,7 +798,11 @@ struct ItemMenu: View {
     }
 
     var body: some View {
-        let manages = model.managesItems && item.hasRows
+        // The menu of a selected item is about everything that is selected.
+        let several = model.items(for: item)
+        let one = several.count == 1
+        let manages = model.canDelete(item)
+        let empties = model.managesItems && several.contains { $0.kind == .table }
         Button("Open in new tab") { model.openItem(item, inNewTab: true) }
         Button("Open structure") { model.openStructure(of: item) }
             .disabled(!(item.hasRows && model.backendEditsStructure))
@@ -786,8 +814,7 @@ struct ItemMenu: View {
         Button("Show Diagram") { model.openDiagram() }.disabled(!model.hasDiagram)
         Divider()
         Button("Copy name") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(item.name, forType: .string)
+            copyToClipboard(several.map(\.name).joined(separator: "\n"))
         }
         Divider()
         Button(model.isPinned(item) ? "Unpin from top" : "Pin to top") { model.togglePin(item) }
@@ -810,21 +837,24 @@ struct ItemMenu: View {
             ForEach(ItemMenu.newOrder(model.newItemGroups), id: \.self) { group in
                 Button(WorkspaceModel.newItemTitle(group)) { model.newItem(group: group) }
             }
+            ForEach(model.newObjectGroups, id: \.self) { group in
+                Button(group == "Sequences" ? "Sequence" : "Type") { model.newObject(group: group) }
+            }
             Divider()
             Button("New Group...") { model.newGroup() }.disabled(!model.canGroupItems)
         }
         Menu("Copy Script As") {
             Button("Creation") { Task { await model.copyCreation(of: item) } }
                 .disabled(!model.hasDefinition(item))
-            Button("Drop") { model.copyScript(.drop, for: item) }.disabled(!manages)
-            Button("Truncate") { model.copyScript(.truncate, for: item) }.disabled(!(manages && item.kind == .table))
+            Button("Drop") { model.copyScript(.drop, for: several) }.disabled(!manages)
+            Button("Truncate") { model.copyScript(.truncate, for: several) }.disabled(!empties)
             Divider()
-            Button("Select top 100") { model.copyScript(.selectTop100, for: item) }.disabled(!manages)
+            Button("Select top 100") { model.copyScript(.selectTop100, for: several) }.disabled(!(model.managesItems && item.hasRows))
         }
         Divider()
-        Button("Clone...") { model.ask(.clone, for: item) }.disabled(!(manages && item.kind == .table))
-        Button("Truncate...") { model.ask(.truncate, for: item) }.disabled(!(manages && item.kind == .table))
-        Button("Delete...") { model.ask(.delete, for: item) }.disabled(!manages)
+        Button("Clone...") { model.ask(.clone, for: item) }.disabled(!(manages && one && item.kind == .table))
+        Button("Truncate...") { model.ask(.truncate, for: several) }.disabled(!empties)
+        Button("Delete...") { model.ask(.delete, for: several) }.disabled(!manages)
     }
 
     /// "New >" in TablePlus's order: views, then functions and procedures, then materialized views.

@@ -167,13 +167,13 @@ struct ItemOperationsTests {
         #expect(model.newTables.isEmpty)
     }
 
-    @Test("Only tables are emptied and copied; functions have no such windows; scripts go to the clipboard text")
+    @Test("Only tables are emptied and copied; functions are only deleted; scripts go to the clipboard text")
     func limits() async {
         let (model, _) = await connected()
         model.ask(.truncate, for: item(model, "recent"))
         #expect(model.itemDialog == nil)
         model.ask(.delete, for: item(model, "total"))
-        #expect(model.itemDialog == nil)
+        #expect(model.itemDialog?.item.name == "total")
         model.ask(.delete, for: item(model, "recent"))
         #expect(model.itemDialog?.kind == .delete)
         model.copyScript(.selectTop100, for: item(model, "orders"))

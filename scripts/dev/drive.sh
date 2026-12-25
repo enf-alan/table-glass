@@ -110,7 +110,7 @@ case "$OP" in
         echo "stopped"
         ;;
     tree | windows | keytrace) send "$(json op="$OP")" ;;
-    click) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}")" ;;
+    click) [ $# -ge 1 ] || usage; T="$1"; I=0; shift; [[ "${1:-}" =~ ^[0-9]+$ ]] && { I="$1"; shift; }; send "$(json op=click target="$T" index="$I" modifiers="$(list "$@")")" ;;
     dclick) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}" count=2)" ;;
     type) [ $# -ge 2 ] || usage; send "$(json op=type target="$1" text="$2")" ;;
     key) [ $# -ge 1 ] || usage; K="$1"; shift; send "$(json op=key key="$K" modifiers="$(list "$@")")" ;;
