@@ -342,6 +342,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return nil
     }
 
+    /// Shows the connection in this window: the workspace it has here, or a new one, whatever other windows have open.
+    private func openInside(_ connection: SavedConnection, _ window: WorkspaceWindowController) async -> String? {
+        if let open = window.workspaces.all.first(where: { $0.connection.id == connection.id }) {
+            bringForward(open)
+            return nil
+        }
+        return await openWorkspace(connection, in: window, always: true)
+    }
+
     private var hasReopened = false
 
     /// Preferences > General > "Reopen closed workspaces at startup". One after the other, so that questions
@@ -388,17 +397,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         )
     }
 
-    private func makeWindow(for model: WorkspaceModel) {
+    private func makeWindow(for model: WorkspaceModel, frame: NSRect? = nil) {
         let store = welcomeModel.store
         let controller = WorkspaceWindowController(model: model, appearanceStore: appearanceStore)
         controller.workspaces.everywhere = { [weak self] in self?.openModels ?? [] }
         controller.workspaces.show = { [weak self] in self?.bringForward($0) }
         controller.connections = { store }
-        controller.onMoveOut = { [weak self] in self?.makeWindow(for: $0) }
+        controller.onMoveOut = { [weak self] in self?.makeWindow(for: $0, frame: $1) }
         controller.onOpenConnection = { [weak self] connection, place, window in
             guard let self else { return "" }
             return switch place {
             case .here: await openWorkspace(connection, in: window)
+            case .thisWindow: await openInside(connection, window)
             case .newTab: await openWorkspace(connection, in: window, always: true)
             case .newWindow: await openWorkspace(connection, always: true)
             }
@@ -424,7 +434,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         workspaces.append(controller)
         // A second window does not cover the first one completely.
-        if workspaces.count > 1, let window = controller.window, let before = workspaces[workspaces.count - 2].window, before.frame.origin == window.frame.origin {
+        if let frame {
+            controller.window?.setFrame(frame, display: false)
+        } else if workspaces.count > 1, let window = controller.window, let before = workspaces[workspaces.count - 2].window, before.frame.origin == window.frame.origin {
             window.setFrameOrigin(NSPoint(x: before.frame.minX + 24, y: before.frame.minY - 24))
         }
         show(controller.window)

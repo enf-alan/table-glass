@@ -117,8 +117,9 @@ case "$OP" in
     tree | windows | keytrace) send "$(json op="$OP")" ;;
     click) [ $# -ge 1 ] || usage; T="$1"; I=0; shift; [[ "${1:-}" =~ ^[0-9]+$ ]] && { I="$1"; shift; }; send "$(json op=click target="$T" index="$I" modifiers="$(list "$@")")" ;;
     drag)
-        # drag <x,y> [<x,y>...] [cmd|shift|option]: from the window's top left corner
-        [ $# -ge 1 ] || usage; PTS=(); while [[ "${1:-}" =~ ^[0-9.]+,[0-9.]+$ ]]; do PTS+=("$1"); shift; done
+        # drag <x,y> [<x,y>...] [cmd|shift|option] [hold] [on]: from the window's top left corner; with "hold" the
+        # button stays down at the end, and "on" goes on with a button that is down already
+        [ $# -ge 1 ] || usage; PTS=(); while [[ "${1:-}" =~ ^-?[0-9.]+,-?[0-9.]+$ ]]; do PTS+=("$1"); shift; done
         send "$(json op=drag points="$(list "${PTS[@]}")" modifiers="$(list "$@")")"
         ;;
     dclick) [ $# -ge 1 ] || usage; send "$(json op=click target="$1" index="${2:-0}" count=2)" ;;

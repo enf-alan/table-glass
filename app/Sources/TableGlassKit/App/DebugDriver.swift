@@ -196,14 +196,20 @@ final class DebugDriver: NSObject {
         case "tree":
             return elements().map(\.line)
         case "windows":
+            // Places are counted from the top left corner of the first screen.
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
             return NSApp.windows.filter(\.isVisible).map {
-                "\($0.title.isEmpty ? "(untitled)" : $0.title) \(Int($0.frame.width))x\(Int($0.frame.height))\($0.isKeyWindow ? " key" : "")\($0.sheetParent != nil ? " sheet" : "")\($0.attachedSheet != nil ? " has-sheet" : "") responder=\($0.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none")\(($0.firstResponder as? NSView).map { $0.window == nil ? " (off the window)" : "" } ?? "")"
+                let place = "at \(Int($0.frame.minX)),\(Int(top - $0.frame.maxY))"
+                return "\($0.title.isEmpty ? "(untitled)" : $0.title) \(Int($0.frame.width))x\(Int($0.frame.height)) \(place)\($0.isKeyWindow ? " key" : "")\($0.sheetParent != nil ? " sheet" : "")\($0.attachedSheet != nil ? " has-sheet" : "") responder=\($0.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none")\(($0.firstResponder as? NSView).map { $0.window == nil ? " (off the window)" : "" } ?? "")"
             }
         case "click":
             let element = try find(target, index: index)
             return try click(element, count: command["count"] as? Int ?? 1, right: false, modifiers: try flags(command["modifiers"] as? [String] ?? []))
         case "drag":
-            return try drag(command["points"] as? [String] ?? [], modifiers: try flags(command["modifiers"] as? [String] ?? []))
+            var words = command["modifiers"] as? [String] ?? []
+            let holds = words.contains("hold"), goesOn = words.contains("on")
+            words.removeAll { $0 == "hold" || $0 == "on" }
+            return try drag(command["points"] as? [String] ?? [], modifiers: try flags(words), goesOn: goesOn, holds: holds)
         case "type":
             return try type(command["text"] as? String ?? "", into: target.isEmpty ? nil : try find(target, index: index))
         case "app":
@@ -474,15 +480,19 @@ final class DebugDriver: NSObject {
 
     /// Presses at the first point of the front window, moves over the others and lets go at the last one.
     /// Points are "x,y" from the window's top left corner, as in a screenshot; one point is a click.
-    private func drag(_ points: [String], modifiers: NSEvent.ModifierFlags) throws -> String {
+    /// `holds` keeps the button down at the end, and `goesOn` starts with the button down already.
+    private func drag(_ points: [String], modifiers: NSEvent.ModifierFlags, goesOn: Bool, holds: Bool) throws -> String {
         guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible) else { throw Failure(description: "no window is open") }
         let places = points.compactMap { text -> NSPoint? in
             let parts = text.split(separator: ",").compactMap { Double($0) }
             return parts.count == 2 ? NSPoint(x: parts[0], y: window.frame.height - parts[1]) : nil
         }
         guard let first = places.first, let last = places.last, places.count == points.count else { throw Failure(description: "give points as x,y") }
-        focus(window)
-        for (type, place) in [(NSEvent.EventType.leftMouseDown, first)] + places.dropFirst().map({ (.leftMouseDragged, $0) }) + [(.leftMouseUp, last)] {
+        if !goesOn { focus(window) }
+        var steps: [(NSEvent.EventType, NSPoint)] = goesOn ? [(.leftMouseDragged, first)] : [(.leftMouseDown, first)]
+        steps += places.dropFirst().map { (.leftMouseDragged, $0) }
+        if !holds { steps.append((.leftMouseUp, last)) }
+        for (type, place) in steps {
             guard let event = NSEvent.mouseEvent(
                 with: type, location: place, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
@@ -621,6 +631,8 @@ final class DebugDriver: NSObject {
                 charactersIgnoringModifiers: shifted, isARepeat: false, keyCode: key.code
             ) else { continue }
             DispatchQueue.main.async {
+                // A drag hears of Esc before any window does.
+                if StripDrag.current != nil { return NSApp.sendEvent(event) }
                 // A plain letter, digit or sign is typed text: AppKit gives it to the view that has the keyboard,
                 // and does not ask the menus first (or the system's Globe-E item would take every "e").
                 let typesText = flags.intersection([.command, .control]).isEmpty && key.characters.count == 1

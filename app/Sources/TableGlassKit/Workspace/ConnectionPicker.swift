@@ -9,6 +9,8 @@ public final class ConnectionPickerModel: Identifiable {
     public enum Place: Sendable {
         /// In this window, or the workspace it already has.
         case here
+        /// In this window, also when another window has it open. The strip's + button.
+        case thisWindow
         /// A new workspace of this window, also when the connection is open already.
         case newTab
         case newWindow
@@ -24,12 +26,15 @@ public final class ConnectionPickerModel: Identifiable {
     public var selection: UUID?
     public private(set) var connectingID: UUID?
     public private(set) var problem: String?
+    /// Where Open, ↩ and a double-click open it.
+    let opens: Place
     /// Opens the connection and returns why it could not; an empty text when the user cancelled a question.
     private let connect: @MainActor (SavedConnection, Place) async -> String?
     @ObservationIgnored public var onDone: () -> Void = {}
 
-    public init(store: ConnectionStore, connect: @escaping @MainActor (SavedConnection, Place) async -> String?) {
+    public init(store: ConnectionStore, opens: Place = .here, connect: @escaping @MainActor (SavedConnection, Place) async -> String?) {
         self.store = store
+        self.opens = opens
         self.connect = connect
         selection = connections.first
     }
@@ -54,12 +59,12 @@ public final class ConnectionPickerModel: Identifiable {
         do { try store.setExpanded(group.id, !group.isExpanded) } catch { problem = error.localizedDescription }
     }
 
-    public func open(_ id: UUID? = nil, in place: Place = .here) async {
+    public func open(_ id: UUID? = nil, in place: Place? = nil) async {
         guard connectingID == nil, let connection = (id ?? selection).flatMap(store.connection) else { return }
         selection = connection.id
         problem = nil
         connectingID = connection.id
-        let reason = await connect(connection, place)
+        let reason = await connect(connection, place ?? opens)
         connectingID = nil
         if let reason {
             problem = reason.isEmpty ? nil : reason
@@ -77,7 +82,7 @@ struct ConnectionPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Open a connection")
+            Text(model.opens == .thisWindow ? "Open a connection in this window" : "Open a connection")
                 .font(.headline)
             TextField("Search for connection...", text: $model.search)
                 .textFieldStyle(.roundedBorder)

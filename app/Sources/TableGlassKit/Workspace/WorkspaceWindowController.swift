@@ -20,7 +20,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     /// Opens a connection from the sheet of ⇧⌘K; returns why it could not.
     var onOpenConnection: ((SavedConnection, ConnectionPickerModel.Place, WorkspaceWindowController) async -> String?)?
     /// Gives a workspace that left this window a window of its own.
-    var onMoveOut: (WorkspaceModel) -> Void = { _ in }
+    var onMoveOut: (WorkspaceModel, NSRect?) -> Void = { _, _ in }
     /// The saved connections, for the sheet.
     var connections: () -> ConnectionStore? = { nil }
     /// The colour of a tag, by its name.
@@ -63,7 +63,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             actions: StripActions(
                 close: { [weak self] in self?.close($0) },
                 closeOthers: { [weak self] in self?.closeOthers(than: $0) },
-                moveOut: { [weak self] in self?.moveOut($0) }
+                moveOut: { [weak self] in self?.moveOut($0) },
+                open: { [weak self] in self?.pickConnection(for: .thisWindow) },
+                drag: { [weak self] in self?.drag($0, from: $1, to: $2) },
+                drop: {
+                    StripDrag.current?.drop()
+                    StripDrag.current = nil
+                }
             )
         ))
         window.setFrame(frame, display: false)
@@ -110,7 +116,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     func windowWillClose(_ notification: Notification) {
         infoPopover?.close()
-        for model in workspaces.all {
+        // The workspace goes on in another window.
+        for model in workspaces.all where !isHandedOver {
             model.keepAllTexts()
             Task { await model.disconnect() }
         }
@@ -152,17 +159,61 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         }
     }
 
-    func moveOut(_ model: WorkspaceModel) {
+    func moveOut(_ model: WorkspaceModel, frame: NSRect? = nil) {
         guard workspaces.remove(model) else { return }
-        onMoveOut(model)
+        onMoveOut(model, frame)
+    }
+
+    /// Set when the last workspace went to another window: this one closes and leaves the connection open.
+    private var isHandedOver = false
+
+    /// Puts a workspace into another window. Without any left, this window closes.
+    func give(_ model: WorkspaceModel, to target: WorkspaceWindowController, at index: Int) {
+        guard target !== self, workspaces.contains(model) else { return }
+        if !workspaces.remove(model) {
+            isHandedOver = true
+            // Its views let go of the workspace before the other window's take it.
+            window?.contentView = NSView()
+            window?.close()
+        }
+        target.workspaces.add(model, at: index)
+        target.workspaces.show(model)
+    }
+
+    // MARK: Dragging the strip's icons (see StripDrag.swift)
+
+    private func drag(_ model: WorkspaceModel, from start: CGPoint, to point: CGPoint) {
+        if StripDrag.current == nil { StripDrag.current = StripDrag(model, in: self, at: screenPoint(start)) }
+        StripDrag.current?.move(to: screenPoint(point))
+    }
+
+    /// A place in the content, counted from its top left corner, on the screen.
+    func screenPoint(_ point: CGPoint) -> NSPoint {
+        guard let window, let content = window.contentView else { return .zero }
+        let place = NSPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
+        return window.convertPoint(toScreen: content.convert(place, to: nil))
+    }
+
+    /// The strip on the screen, under the toolbar.
+    var stripFrame: NSRect? {
+        guard let window, (model.settings ?? .shared).showsStrip else { return nil }
+        let content = window.contentLayoutRect
+        return window.convertToScreen(NSRect(x: content.minX, y: content.minY, width: WorkspaceStrip.width, height: content.height))
+    }
+
+    func stripIndex(at point: NSPoint, leaving moved: WorkspaceModel?) -> Int {
+        let top = screenPoint(.zero).y
+        return workspaces.index(at: top - point.y, leaving: moved)
     }
 
     /// ⇧⌘K: the saved connections, in a sheet of this window.
-    @objc func openConnection(_ sender: Any?) {
+    @objc func openConnection(_ sender: Any?) { pickConnection(for: .here) }
+
+    private func pickConnection(for place: ConnectionPickerModel.Place) {
         guard let store = connections(), let onOpenConnection else { return }
         workspaces.showsOverview = false
         let asked = model
-        let picker = ConnectionPickerModel(store: store) { [weak self] connection, place in
+        let picker = ConnectionPickerModel(store: store, opens: place) { [weak self] connection, place in
             guard let self else { return "" }
             return await onOpenConnection(connection, place, self)
         }
@@ -1051,6 +1102,11 @@ final class WorkspaceWindow: NSWindow {
         }
         if event.type == .leftMouseDown, let controller = windowController as? WorkspaceWindowController, controller.isOnTitle(event.locationInWindow) {
             return pressTitle(event)
+        }
+        // An icon of the strip can be taken from a window behind the front one with the first press.
+        if event.type == .leftMouseDown, !isKeyWindow, NSApp.isActive, attachedSheet == nil,
+           let strip = (windowController as? WorkspaceWindowController)?.stripFrame, strip.contains(convertPoint(toScreen: event.locationInWindow)) {
+            makeKeyAndOrderFront(nil)
         }
         guard let model = (windowController as? WorkspaceWindowController)?.model else { return super.sendEvent(event) }
         if event.type == .keyDown, opensFromItemList(event) { return }

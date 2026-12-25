@@ -52,6 +52,56 @@ struct WindowWorkspacesTests {
         #expect(window.current === c)
     }
 
+    @Test("An icon moves within the strip, and comes in from another window at the place it is dropped")
+    func dragging() {
+        let (a, b, c, d) = (workspace("a"), workspace("b"), workspace("c"), workspace("d"))
+        let window = WindowWorkspaces(a)
+        window.add(b)
+        window.add(c)
+        for (index, model) in window.all.enumerated() { window.centres[model.stripID] = CGFloat(100 + index * 50) }
+        var names: [String] { window.all.map(\.connection.name) }
+        // Between b (150) and c (200), without a itself.
+        #expect(window.index(at: 170, leaving: a) == 1)
+        window.move(a, to: window.index(at: 170, leaving: a))
+        #expect(names == ["b", "a", "c"])
+        window.move(a, to: 99)
+        #expect(names == ["b", "c", "a"])
+        window.move(a, to: 0)
+        #expect(names == ["a", "b", "c"])
+        #expect(window.current === c)
+        window.move(d, to: 0)
+        #expect(names == ["a", "b", "c"])
+
+        #expect(window.index(at: 20, leaving: nil) == 0)
+        #expect(window.index(at: 160, leaving: nil) == 2)
+        #expect(window.index(at: 900, leaving: nil) == 3)
+        window.add(d, at: 2)
+        #expect(names == ["a", "b", "d", "c"])
+        #expect(window.current === d)
+        window.add(a, at: 3)
+        #expect(names == ["a", "b", "d", "c"])
+        #expect(window.current === a)
+    }
+
+    @Test("A window that is pulled out comes up with its icon under the pointer, and stays on the screen")
+    func pulledOut() {
+        let screen = CGRect(x: 0, y: 0, width: 2000, height: 1000)
+        let (size, grab) = (CGSize(width: 1000, height: 600), CGSize(width: 32, height: 80))
+        let free = StripDrag.frame(size: size, grab: grab, at: CGPoint(x: 500, y: 800), in: screen)
+        #expect(free == CGRect(x: 468, y: 280, width: 1000, height: 600))
+        let corner = StripDrag.frame(size: size, grab: grab, at: CGPoint(x: 1990, y: 5), in: screen)
+        #expect(corner == CGRect(x: 1000, y: 0, width: 1000, height: 600))
+        let top = StripDrag.frame(size: size, grab: grab, at: CGPoint(x: 5, y: 995), in: screen)
+        #expect(top == CGRect(x: 0, y: 400, width: 1000, height: 600))
+        // Larger than the screen: the title bar is the part that shows.
+        let large = StripDrag.frame(size: CGSize(width: 2400, height: 1200), grab: grab, at: CGPoint(x: 900, y: 300), in: screen)
+        #expect(large.minX == 0 && large.maxY == 1000)
+        // From a window in the lower right corner it comes up a step to the left and above, not exactly over it.
+        #expect(StripDrag.beside(corner, corner, in: screen) == corner.offsetBy(dx: -28, dy: 28))
+        #expect(StripDrag.beside(top, top, in: screen) == top.offsetBy(dx: 28, dy: -28))
+        #expect(StripDrag.beside(top, free, in: screen) == free)
+    }
+
     @Test("Changes are named with their workspace only when several have some")
     func unsaved() {
         let (a, b) = (workspace("a"), workspace("b", "logs"))
@@ -114,6 +164,13 @@ struct WindowWorkspacesTests {
         #expect(done == 1)
         picker.search = "zzz"
         #expect(!picker.canOpen)
+        // The strip's + button opens in its own window.
+        let inside = ConnectionPickerModel(store: store, opens: .thisWindow) { connection, place in
+            asked.append("\(connection.name) \(place)")
+            return nil
+        }
+        await inside.open()
+        #expect(asked.last == "Alpha thisWindow")
     }
 
     @Test("A table that loads longer than the time-out asks, and Try Again reads it once more")
