@@ -11,6 +11,10 @@ public final class QuickLookModel {
         /// A JSON value as text.
         case raw = "Raw"
         case tree = "Tree"
+        /// A list of JSON objects as rows and columns.
+        case table = "Table"
+        /// A geometry value on a map.
+        case map = "Map"
         case image = "Image"
         case pdf = "Pdf"
         /// The bytes of binary data.
@@ -25,6 +29,9 @@ public final class QuickLookModel {
     public var tab: Tab
     public let data: Data?
     public let image: NSImage?
+    public let geometry: Geometry?
+    /// "Show pins" on the map.
+    public var showsPins = true
     /// Why the value cannot be changed here; nil when it can.
     public let lockReason: String?
     public var isEditable: Bool { lockReason == nil }
@@ -57,7 +64,17 @@ public final class QuickLookModel {
         var lock = lockReason
         var text = ""
         var placeholder: String?
+        geometry = Geometry.isGeometry(type: typeName) ? Geometry(value) : nil
         switch value {
+        case .some(let raw) where geometry != nil:
+            text = geometry!.wkt
+            tabs = [.map, .text]
+            // The bytes of MySQL's geometry cannot be typed as text; PostGIS reads WKT.
+            if case .binary(let bytes) = raw {
+                data = bytes
+                tabs.append(.bytes)
+                lock = lock ?? "Geometry of MySQL is shown here but not edited."
+            }
         case .binary(let bytes):
             data = bytes
             // A PDF is shown as pages, not as the picture AppKit can also make of it.
@@ -73,7 +90,7 @@ public final class QuickLookModel {
             lock = lock ?? "Binary data is shown here but not edited."
         case .json(let raw):
             text = raw
-            tabs = [.raw, .tree]
+            tabs = [.raw, .tree, .table]
         case .none:
             placeholder = "DEFAULT"
             tabs = [.text]
@@ -82,7 +99,7 @@ public final class QuickLookModel {
             if other.isPlaceholder { placeholder = other.display }
             let start = text.drop { $0 == " " || $0 == "\n" || $0 == "\t" }.first
             if typeName.lowercased().contains("json") || ((start == "{" || start == "[") && (try? JSONTree.parse(text)) != nil) {
-                tabs = [.raw, .tree]
+                tabs = [.raw, .tree, .table]
             } else {
                 tabs = [.text]
             }
@@ -143,6 +160,27 @@ public final class QuickLookModel {
         self.tab = tab
         if tab == .tree { readTree() }
     }
+
+    /// The JSON as a table: an object of a list is a row, its keys are the columns; a single object is one row,
+    /// other values stand in a column "value". Nil when the text is no JSON.
+    public var jsonTable: (columns: [String], rows: [[String?]])? {
+        guard let top = try? JSONTree.parse(text) else { return nil }
+        let items = top.kind == .array ? top.children : [top]
+        var columns: [String] = []
+        var known = Set<String>()
+        for item in items where item.kind == .object {
+            for child in item.children where known.insert(child.key ?? "").inserted { columns.append(child.key ?? "") }
+        }
+        let hasPlain = items.contains { $0.kind != .object }
+        func shown(_ node: JSONNode) -> String { node.isContainer ? JSONTree.text(node, pretty: false) : node.kind == .null ? "null" : node.text }
+        let rows = items.prefix(Self.tableRows).map { item -> [String?] in
+            let cells = columns.map { name in item.kind == .object ? item.children.last { $0.key == name }.map(shown) : nil }
+            return hasPlain ? cells + [item.kind == .object ? nil : shown(item)] : cells
+        }
+        return (hasPlain ? columns + ["value"] : columns, Array(rows))
+    }
+
+    static let tableRows = 1000
 
     /// Reads the text as it is now into the tree.
     public func readTree() {

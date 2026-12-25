@@ -16,12 +16,16 @@ public final class GridSettings {
     /// The row detail sidebar's gear: JSON shown on several indented lines.
     public var prettyJSON: Bool { didSet { defaults.set(prettyJSON, forKey: "table.prettyJSON") } }
 
+    /// Geometry of PostGIS and MySQL as text such as POINT(13.4 52.5), not as the bytes it is stored in.
+    public var showsWKT: Bool { didSet { defaults.set(showsWKT, forKey: "table.showsWKT") } }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         numbersTableRows = defaults.bool(forKey: "table.numbersTableRows")
         numbersResultRows = defaults.bool(forKey: "table.numbersResultRows")
         shadesRows = defaults.bool(forKey: "table.shadesRows")
         hidesScrollers = defaults.object(forKey: "table.hidesScrollers") as? Bool ?? true
+        showsWKT = defaults.object(forKey: "table.showsWKT") as? Bool ?? true
         prettyJSON = defaults.bool(forKey: "table.prettyJSON")
     }
 }

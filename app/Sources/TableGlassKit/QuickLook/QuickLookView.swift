@@ -93,6 +93,10 @@ struct QuickLookView: View {
             .uiID("quick.text", text: model.text)
         case .tree:
             tree
+        case .table:
+            table
+        case .map:
+            if let geometry = model.geometry { GeometryMap(geometry: geometry, showsPins: model.showsPins) }
         case .image:
             if let image = model.image {
                 VStack(spacing: 6) {
@@ -115,6 +119,36 @@ struct QuickLookView: View {
         case .bytes:
             QuickLookTextView(text: model.bytesText, isEditable: false, changed: { _ in }, caret: { _, _ in }, escape: close)
                 .uiID("quick.bytes", text: model.bytesText)
+        }
+    }
+
+    @ViewBuilder private var table: some View {
+        if let table = model.jsonTable, !table.columns.isEmpty {
+            ScrollView([.horizontal, .vertical]) {
+                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 4) {
+                    GridRow {
+                        ForEach(Array(table.columns.enumerated()), id: \.offset) { _, name in Text(name).fontWeight(.semibold) }
+                    }
+                    Divider()
+                    ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Text(cell ?? "").lineLimit(3).frame(maxWidth: 260, alignment: .leading).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.topLeading)
+            .uiID("quick.table", text: "\(table.columns.joined(separator: ",")) \(table.rows.count)")
+        } else {
+            Text(model.text.isEmpty ? "The cell holds no JSON." : model.jsonTable == nil ? "The text is no valid JSON. Correct it in Raw, then come back." : "The JSON is empty.")
+                .foregroundStyle(.secondary)
+                .padding(24)
+                .uiID("quick.table", text: "none")
         }
     }
 
@@ -253,6 +287,12 @@ struct QuickLookView: View {
                     .uiID("quick.lock", text: reason)
             }
             Spacer(minLength: 8)
+            if model.tab == .map {
+                Toggle("Show pins", isOn: $model.showsPins)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .uiID("quick.pins")
+            }
             if model.tab == .tree {
                 Button { model.add() } label: {
                     Image(systemName: "plus")

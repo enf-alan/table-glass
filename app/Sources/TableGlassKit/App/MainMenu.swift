@@ -324,7 +324,7 @@ enum MainMenu {
         let menu = NSMenu(title: "Help")
         add(menu, "Changelogs", #selector(AppCommands.openChangelogs(_:)))
         menu.addItem(.separator())
-        add(menu, "Report bug & feedback", #selector(AppCommands.reportBug(_:)))
+        add(menu, "Report bug & feedback", #selector(AppCommands.reportBug(_:)), "?")
         return menu
     }
 }

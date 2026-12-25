@@ -57,7 +57,7 @@ public enum SettingsPane: String, CaseIterable, Sendable {
 public enum SettingItem: String, CaseIterable, Sendable {
     case newTabOpens
     case queryTimeout, keepsAlive, progressStyle, offersFolder, csvDelimiter, csvQuote, csvLineBreak, csvDecimal
-    case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, estimatesRowsOver
+    case numbersTableRows, numbersResultRows, shadesRows, hidesScrollers, showsWKT, estimatesRowsOver
     case editorFontSize, wrapLines, suggestTables, suggestFunctions, suggestKeywords, spaceAfterSuggestion
     case completeKey, uppercasesKeywords, closesPairs, indentsWithTabs, indentWidth, keptTabs, resultMode
     case asksParameters, parametersInQuotes, parameterFormat, parameterExample
@@ -75,7 +75,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .newTabOpens: .general
         case .queryTimeout, .keepsAlive, .progressStyle, .offersFolder, .csvDelimiter, .csvQuote, .csvLineBreak, .csvDecimal: .general
         case .estimatesRowsOver: .table
-        case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers: .table
+        case .numbersTableRows, .numbersResultRows, .shadesRows, .hidesScrollers, .showsWKT: .table
         case .editorFontSize, .wrapLines, .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: .editor
         case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
@@ -103,6 +103,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .numbersResultRows: "Show line numbers in query results"
         case .shadesRows: "Alternating row background colors"
         case .hidesScrollers: "Auto hide table scrollers"
+        case .showsWKT: "Automatically convert geometry to WKT"
         case .editorFontSize: "Editor font size"
         case .wrapLines: "Wrap long lines"
         case .suggestTables: "Suggest tables and columns"
@@ -159,6 +160,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .numbersTableRows, .numbersResultRows: "row numbers grid"
         case .shadesRows: "stripes zebra shade colour grid"
         case .hidesScrollers: "scroll bar grid"
+        case .showsWKT: "postgis point polygon map"
         case .editorFontSize: "text size"
         case .wrapLines: "line wrap"
         case .suggestTables, .suggestFunctions, .suggestKeywords, .spaceAfterSuggestion: "autocomplete completion"
@@ -354,6 +356,7 @@ struct SettingsView: View {
         case .numbersResultRows: toggle($grid.numbersResultRows, id: "settings.numbersResultRows")
         case .shadesRows: toggle($grid.shadesRows, id: "settings.shadesRows")
         case .hidesScrollers: toggle($grid.hidesScrollers, id: "settings.hidesScrollers")
+        case .showsWKT: toggle($grid.showsWKT, id: "settings.showsWKT")
         case .editorFontSize:
             Picker("", selection: $editor.fontSize) {
                 ForEach(EditorSettings.fontSizes, id: \.self) { Text("\(Int($0))").tag($0) }

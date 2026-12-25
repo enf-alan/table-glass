@@ -107,6 +107,7 @@ struct TableGridView: NSViewRepresentable {
             table.selectRowIndexes(model.selectedRows, byExtendingSelection: false)
             coordinator.isSyncingSelection = false
         }
+        coordinator.placeBlock()
     }
 
     @MainActor
@@ -250,6 +251,7 @@ struct TableGridView: NSViewRepresentable {
         }
 
         func tableViewColumnDidMove(_ notification: Notification) {
+            defer { placeBlock() }
             guard !isArranging, let table else { return }
             // Hidden columns are not in the table; they go after the shown ones, in their own order.
             let shown = table.tableColumns.map(\.title)
@@ -257,6 +259,7 @@ struct TableGridView: NSViewRepresentable {
         }
 
         func tableViewColumnDidResize(_ notification: Notification) {
+            placeBlock()
             guard !isArranging, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
             model.columnLayout.widths[column.title] = Double(column.width)
         }
@@ -345,7 +348,7 @@ struct TableGridView: NSViewRepresentable {
             cell.textTrailing?.constant = pointsSomewhere ? -19 : -2
             let value = model.displayValue(row: row, column: index)
             // One line in the cell; the whole value is in the row detail panel.
-            let text = (value?.display ?? "DEFAULT").prefix(300).replacingOccurrences(of: "\n", with: " ")
+            let text = (model.geometryText(row: row, column: index) ?? value?.display ?? "DEFAULT").prefix(300).replacingOccurrences(of: "\n", with: " ")
             let font = look?.font ?? FontSettings.shared.table
             cell.textField?.font = font
             cell.textField?.stringValue = text
@@ -361,7 +364,7 @@ struct TableGridView: NSViewRepresentable {
             // A changed cell is tinted until Commit or Discard.
             cell.layer?.backgroundColor = model.isChanged(row: row, column: index) ? parent.style.ns(.modifiedCell).cgColor
                 : model.find.isShown && model.find.matchedCells.contains(GridSearch.Match(row: row, column: index)) ? NSColor.systemOrange.withAlphaComponent(0.25).cgColor : nil
-            frame(cell, current: tableView.selectedRowIndexes.contains(row) && index == model.currentColumn)
+            frame(cell, current: framesCells && tableView.selectedRowIndexes.contains(row) && model.selectedColumns.contains(index))
             return cell
         }
 
@@ -374,15 +377,111 @@ struct TableGridView: NSViewRepresentable {
             cell.layer?.cornerRadius = current ? 3 : 0
         }
 
+        /// The frame around the selected cells, while their rows follow each other.
+        let blockView = CellBlockView()
+        /// Rows picked here and there with ⌘ have a frame on each cell instead.
+        private var framesCells: Bool { (table?.selectedRowIndexes.rangeView.count ?? 0) > 1 }
+
+        /// Puts the frame where the selected cells are now.
+        func placeBlock() {
+            guard let table else { return }
+            let columns = model.selectedColumns
+            let places = table.tableColumns.indices.filter { columnIndex(table.tableColumns[$0]).map(columns.contains) ?? false }
+            guard !framesCells, let first = table.selectedRowIndexes.first, let last = table.selectedRowIndexes.last, last < table.numberOfRows,
+                  let left = places.first, let right = places.last
+            else {
+                blockView.isHidden = true
+                return
+            }
+            if blockView.superview !== table { table.addSubview(blockView) }
+            let from = table.frameOfCell(atColumn: left, row: first), to = table.frameOfCell(atColumn: right, row: last)
+            blockView.show(from.union(to), colour: parent.style.ns(.cellBorder), handles: model.blockSize != nil)
+        }
+
+        /// Dragging over cells, or a corner of the block: the block follows the pointer until the button is up.
+        func dragBlock(from start: (row: Int, column: Int), with event: NSEvent) {
+            guard let table, let window = table.window else { return }
+            NSEvent.startPeriodicEvents(afterDelay: 0.2, withPeriod: 0.05)
+            defer { NSEvent.stopPeriodicEvents() }
+            var latest = event
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+                if next.type == .leftMouseUp { break }
+                if next.type == .leftMouseDragged { latest = next }
+                table.autoscroll(with: latest)
+                let point = table.convert(latest.locationInWindow, from: nil)
+                let last = table.rect(ofRow: table.numberOfRows - 1).maxY
+                let row = table.row(at: NSPoint(x: table.bounds.minX + 1, y: min(max(point.y, 0), last - 1)))
+                let right = table.rect(ofColumn: table.numberOfColumns - 1).maxX
+                let place = table.column(at: NSPoint(x: min(max(point.x, 0), right - 1), y: 1))
+                guard row >= 0, place >= 0, let column = columnIndex(table.tableColumns[place]) else { continue }
+                pick(from: start, to: (row, column))
+            }
+        }
+
+        /// Selects a block and shows it at once: SwiftUI's update comes after the mouse button is up.
+        func pick(from start: (row: Int, column: Int), to end: (row: Int, column: Int)) {
+            guard let table else { return }
+            anchorRow = start.row
+            let before = (model.selectedColumns, table.selectedRowIndexes)
+            model.selectBlock(from: start, to: end)
+            guard before != (model.selectedColumns, model.selectedRows) else { return }
+            isSyncingSelection = true
+            table.selectRowIndexes(model.selectedRows, byExtendingSelection: false)
+            isSyncingSelection = false
+            refreshFocus()
+        }
+
+        /// The row a block started from; ⇧↑ and ⇧↓ move the other end.
+        private var anchorRow: Int?
+
+        func stretchRows(by step: Int) {
+            guard let table, let first = table.selectedRowIndexes.first, let last = table.selectedRowIndexes.last, !framesCells else { return }
+            let anchor = anchorRow == last ? last : first
+            let end = min(max((anchor == last ? first : last) + step, 0), table.numberOfRows - 1)
+            anchorRow = anchor
+            model.selectedRows = IndexSet(integersIn: min(anchor, end)...max(anchor, end))
+            isSyncingSelection = true
+            table.selectRowIndexes(model.selectedRows, byExtendingSelection: false)
+            isSyncingSelection = false
+            refreshFocus()
+            table.scrollRowToVisible(end)
+        }
+
+        /// The corner of the block opposite to the one that is dragged.
+        func fixedCorner(_ dragged: CellBlockView.Corner) -> (row: Int, column: Int)? {
+            guard let table, let first = table.selectedRowIndexes.first, let last = table.selectedRowIndexes.last,
+                  let left = model.selectedColumns.first, let right = model.selectedColumns.last
+            else { return nil }
+            return dragged == .last ? (first, left) : (last, right)
+        }
+
+        func column(at place: Int) -> Int? {
+            guard let table, table.tableColumns.indices.contains(place) else { return nil }
+            return columnIndex(table.tableColumns[place])
+        }
+
+        /// ⇧← and ⇧→ make the block wider or narrower at the side away from the current cell.
+        func stretchBlock(by step: Int) {
+            guard let table, let current = model.currentColumn else { return moveFocus(by: step) }
+            let end = model.blockEnd ?? current
+            guard let place = table.tableColumns.firstIndex(where: { columnIndex($0) == end }) else { return }
+            let next = min(max(place + step, 0), table.numberOfColumns - 1)
+            guard let column = column(at: next) else { return }
+            model.extendBlock(to: column)
+            refreshFocus()
+            table.scrollColumnToVisible(next)
+        }
+
         /// Draws the frames again after the selection or the current column changed.
         func refreshFocus() {
             guard let table else { return }
-            let current = model.currentColumn
+            placeBlock()
+            let current = framesCells ? model.selectedColumns : []
             table.enumerateAvailableRowViews { rowView, row in
                 let selected = table.selectedRowIndexes.contains(row)
                 for tableColumn in 0..<table.numberOfColumns {
                     guard let cell = rowView.view(atColumn: tableColumn) as? GridCellView else { continue }
-                    self.frame(cell, current: selected && self.columnIndex(table.tableColumns[tableColumn]) == current)
+                    self.frame(cell, current: selected && (self.columnIndex(table.tableColumns[tableColumn]).map(current.contains) ?? false))
                 }
             }
         }
@@ -461,7 +560,7 @@ struct TableGridView: NSViewRepresentable {
             ))
             table.scrollRowToVisible(row)
             table.scrollColumnToVisible(tableColumn)
-            popover.show(relativeTo: table.frameOfCell(atColumn: tableColumn, row: row), of: table, preferredEdge: .maxY)
+            open(popover, under: tableColumn, row: row)
             quickPopover = popover
         }
 
@@ -472,7 +571,7 @@ struct TableGridView: NSViewRepresentable {
                 if let text = try model.selectedCellsText(as: format) {
                     parent.copy(text)
                 } else {
-                    model.editProblem = "Click a cell first: its column in the selected rows is what gets copied."
+                    model.editProblem = "Click a cell first, or drag over several: these cells are what gets copied."
                 }
             } catch {
                 model.editProblem = error.localizedDescription
@@ -650,6 +749,10 @@ struct TableGridView: NSViewRepresentable {
                 values.addItem(.separator())
                 for choice in choices { add(choice.display, enabled: canSet) { self.model.setValue(choice, row: row, column: index) } }
             }
+            if let parts = DateText.parts(ofType: model.columns[index].typeName) {
+                values.addItem(.separator())
+                add("Date Picker...", enabled: canSet) { self.pickDate(row: row, column: index, parts: parts) }
+            }
             values.addItem(.separator())
             add("Add a file...", enabled: model.canSetFile(row: row, column: index)) { self.addFile(row: row, column: index) }
             if case .binary(let data)? = model.displayValue(row: row, column: index), !data.isEmpty {
@@ -661,7 +764,54 @@ struct TableGridView: NSViewRepresentable {
                     }
                 }
             }
+            if model.canSetFile(row: row, column: index), model.holdsBytes(column: index) {
+                add("Edit hex...", enabled: true) { self.editHex(row: row, column: index) }
+            }
             return values
+        }
+
+        /// "Set Value > Date Picker...": a calendar under the cell.
+        func pickDate(row: Int, column index: Int, parts: DateText.Parts) {
+            let column = model.columns[index]
+            let value = model.displayValue(row: row, column: index)
+            let zoned = DateText.hasZone(type: column.typeName)
+            show(DatePickerForm(name: column.name, zoned: zoned, start: DateText(value?.isPlaceholder ?? true ? "" : value!.copyText, parts: parts, zoned: zoned)) { [weak self] text in
+                self?.quickPopover?.close()
+                if let text { self?.model.setText(text, row: row, column: index) }
+            }, row: row, column: index)
+        }
+
+        /// "Set Value > Edit hex...": the bytes of a binary cell as text to type in.
+        func editHex(row: Int, column index: Int) {
+            var data = Data()
+            if case .binary(let bytes)? = model.displayValue(row: row, column: index) { data = bytes }
+            guard data.count <= HexEditForm.limit else {
+                model.editProblem = "The value has \(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)); as hex up to \(HexEditForm.limit / 1024) KB can be edited. \"Save as...\" and \"Add a file...\" take any size."
+                return
+            }
+            show(HexEditForm(model: HexEditModel(name: model.columns[index].name, data: data)) { [weak self] new in
+                self?.quickPopover?.close()
+                if let new { self?.model.setValue(.binary(new), row: row, column: index) }
+            }, row: row, column: index)
+        }
+
+        /// The size is set first: a popover that only learns it once it is open stands away from the cell.
+        private func open(_ popover: NSPopover, under place: Int, row: Int) {
+            guard let table, let cell = table.view(atColumn: place, row: row, makeIfNecessary: true) else { return }
+            if let form = popover.contentViewController?.view { popover.contentSize = form.fittingSize }
+            popover.show(relativeTo: cell.bounds, of: cell, preferredEdge: cell.isFlipped ? .maxY : .minY)
+        }
+
+        private func show(_ form: some View, row: Int, column index: Int) {
+            guard let table, let place = table.tableColumns.firstIndex(where: { columnIndex($0) == index }), row < table.numberOfRows else { return }
+            quickPopover?.close()
+            let popover = NSPopover()
+            popover.behavior = .semitransient
+            popover.contentViewController = NSHostingController(rootView: form)
+            table.scrollRowToVisible(row)
+            table.scrollColumnToVisible(place)
+            open(popover, under: place, row: row)
+            quickPopover = popover
         }
 
         /// ⌥Return and ⌥-click: the "Set Value" menu under the cell.
@@ -706,8 +856,8 @@ struct TableGridView: NSViewRepresentable {
                 menu.addItem(item)
             }
             let onCell = row >= 0 && index != nil
-            // The cell under the pointer becomes the current one, as with a click.
-            if onCell { focus(tableColumn: table.clickedColumn) }
+            // The cell under the pointer becomes the current one, as with a click; inside the block the block stays.
+            if onCell, let index, !(table.selectedRowIndexes.contains(row) && model.selectedColumns.contains(index)) { focus(tableColumn: table.clickedColumn) }
             let hasRows = row >= 0 || !table.selectedRowIndexes.isEmpty
             let editable = model.isEditable
             add("Quick Look Editor", enabled: onCell) { self.quickLook(row: row, tableColumn: table.clickedColumn) }
@@ -930,6 +1080,23 @@ final class GridTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let tableColumn = column(at: point)
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.clickCount == 1, modifiers.isEmpty, let coordinator, let corner = coordinator.blockView.corner(at: point), let fixed = coordinator.fixedCorner(corner) {
+            coordinator.dragBlock(from: fixed, with: event)
+            return
+        }
+        if event.clickCount == 1, let coordinator, case let row = row(at: point), row >= 0, let column = coordinator.column(at: tableColumn),
+           modifiers.isEmpty || modifiers == .shift {
+            window?.makeFirstResponder(self)
+            var start = (row: row, column: column)
+            // ⇧-click: the block from the cell that was current to this one.
+            if modifiers == .shift, let first = selectedRowIndexes.first, let last = selectedRowIndexes.last {
+                start = (row < first ? last : first, coordinator.parent.model.currentColumn ?? column)
+            }
+            coordinator.pick(from: start, to: (row, column))
+            coordinator.dragBlock(from: start, with: event)
+            return
+        }
         if row(at: point) >= 0, tableColumn >= 0 {
             coordinator?.focus(tableColumn: tableColumn)
             if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option {
@@ -988,6 +1155,14 @@ final class GridTableView: NSTableView {
                 coordinator.moveFocus(by: event.keyCode == 124 ? 1 : -1)
                 return
             }
+        }
+        if modifiers == .shift, event.keyCode == 123 || event.keyCode == 124, let coordinator, !selectedRowIndexes.isEmpty {
+            coordinator.stretchBlock(by: event.keyCode == 124 ? 1 : -1)
+            return
+        }
+        if modifiers == .shift, event.keyCode == 125 || event.keyCode == 126, let coordinator, selectedRowIndexes.rangeView.count == 1 {
+            coordinator.stretchRows(by: event.keyCode == 125 ? 1 : -1)
+            return
         }
         guard modifiers == .command, let coordinator else {
             super.keyDown(with: event)

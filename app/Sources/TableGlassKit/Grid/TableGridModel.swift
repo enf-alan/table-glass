@@ -636,8 +636,16 @@ public final class TableGridModel {
 
     /// The text a cell starts with when it is edited: nothing for NULL, empty text and the default.
     public func editText(row: Int, column: Int) -> String {
+        // PostGIS reads the readable form as well as its own.
+        if case .text = displayValue(row: row, column: column), let shape = geometryText(row: row, column: column) { return shape }
         guard let value = displayValue(row: row, column: column), !value.isPlaceholder else { return "" }
         return value.copyText
+    }
+
+    /// A geometry cell as WKT, when Preferences > Table asks for it and the bytes can be read.
+    func geometryText(row: Int, column: Int) -> String? {
+        guard GridSettings.shared.showsWKT, column < columns.count, Geometry.isGeometry(type: columns[column].typeName) else { return nil }
+        return Geometry(displayValue(row: row, column: column))?.wkt
     }
 
     private func value(for text: String, row: Int, column: Int) -> GridValue {
@@ -1054,7 +1062,7 @@ public final class TableGridModel {
     @ObservationIgnored public var keyboardLineID: UUID?
 
     /// The keys of the filter bar, while one of its fields has the keyboard.
-    public enum FilterKey: Sendable { case clone, remove, previous, next, toggle, applyAll, applyAny }
+    public enum FilterKey: Sendable { case clone, remove, previous, next, toggle, applyAll, applyAny, columns, operators }
 
     @discardableResult
     public func filterKey(_ key: FilterKey) async -> Bool {
@@ -1068,6 +1076,8 @@ public final class TableGridModel {
         case .previous: focusedLineID = filterLines[max(index - 1, 0)].id
         case .next: focusedLineID = filterLines[min(index + 1, filterLines.count - 1)].id
         case .toggle: filterLines[index].isOn.toggle()
+        // The window opens these: they are menus of the line's buttons.
+        case .columns, .operators: return false
         case .applyAll: await applyAllFilters()
         case .applyAny: await applyAllFilters(matchingAny: true)
         }
@@ -1204,7 +1214,9 @@ public final class TableGridModel {
     // MARK: The current cell
 
     /// The column of the cell clicked last. With the selected rows it says which cells "the selected cells" are.
-    public var focusedColumn: Int?
+    public var focusedColumn: Int? { didSet { blockEnd = nil } }
+    /// The column at the other side of the block of selected cells; nil while the block is one column wide.
+    public internal(set) var blockEnd: Int?
 
     /// The current column, while it is shown.
     public var currentColumn: Int? {
@@ -1258,9 +1270,10 @@ public final class TableGridModel {
             editProblem = "The clipboard holds no text to paste."
             return
         }
-        let shown = visibleColumns.map(\.index)
+        let shown = shownColumnOrder
+        let block = selectedColumns
         let targets = selectedRows.filter { $0 < displayRowCount }.sorted()
-        guard let focus = currentColumn, let start = shown.firstIndex(of: focus), !targets.isEmpty else {
+        guard let left = block.first, let start = shown.firstIndex(of: left), !targets.isEmpty else {
             editProblem = "Click a cell first: the paste starts there. Select more rows to paste into more cells."
             return
         }
@@ -1276,7 +1289,7 @@ public final class TableGridModel {
         var skipped: [String] = []
         batchDepth += 1
         if lines.count == 1, lines[0].count == 1 {
-            for row in targets { put(lines[0][0], row: row, column: focus) }
+            for row in targets { for column in block { put(lines[0][0], row: row, column: column) } }
         } else {
             var widthOver = 0
             for (place, line) in lines.enumerated() where place < targets.count {
@@ -1320,10 +1333,11 @@ public final class TableGridModel {
         try copyText(as: format, columns: visibleColumns.map(\.index))
     }
 
-    /// The selected cells (the current column in every selected row) in one of the same forms.
+    /// The selected cells (the block's columns in every selected row) in one of the same forms.
     public func selectedCellsText(as format: GridCopyFormat = .plainText) throws -> String? {
-        guard let focus = currentColumn else { return nil }
-        return try copyText(as: format, columns: [focus])
+        let block = selectedColumns
+        guard !block.isEmpty else { return nil }
+        return try copyText(as: format, columns: block)
     }
 
     private func copyText(as format: GridCopyFormat, columns indexes: [Int]) throws -> String? {
@@ -1422,23 +1436,50 @@ public final class TableGridModel {
         case pageRow(Int)
         /// A row of the whole table in its present order and filter, counted from 1.
         case tableRow(Int)
+        /// A cell of the page whose value was looked for; the row is counted from 0.
+        case value(row: Int, column: String, text: String)
 
         public var title: String {
             switch self {
             case .column(let name): "Column \(name)"
             case .pageRow(let row): "Row \(row) of this page"
             case .tableRow(let row): "Row \(row) of the table"
+            case .value(let row, let column, let text): "\(text.prefix(80).replacing("\n", with: " ")) · \(column), row \(row + 1)"
             }
         }
     }
 
     public var showsJumpBar = false
-    public var jumpText = "" { didSet { if jumpText != oldValue { jumpChoice = 0 } } }
+    /// The typed text and how it is looked for in the values: the letters in their order, or the text as it is.
+    public var jumpSearch = TextSearch() { didSet { if jumpSearch != oldValue { jumpChoice = 0; findJumpTargets() } } }
+    public var jumpText: String {
+        get { jumpSearch.text }
+        set { jumpSearch.text = newValue }
+    }
     public private(set) var jumpChoice = 0
     public static let jumpLimit = 12
 
-    /// What the typed text can mean: a number is a row, any text is part of a column's name.
-    public var jumpTargets: [JumpTarget] {
+    /// What the typed text can mean, listed under the field.
+    public private(set) var jumpTargets: [JumpTarget] = []
+
+    /// A number is a row, any text is part of a column's name or of a value of the page. At most 1,000 values are listed.
+    private func findJumpTargets() {
+        jumpTargets = placeTargets
+        guard let matcher = jumpSearch.matcher() else { return }
+        var count = 0
+        for row in 0..<displayRowCount {
+            for (index, column) in visibleColumns {
+                guard let value = displayValue(row: row, column: index), value != .null else { continue }
+                let text = value.copyText
+                guard matcher.matches(text) else { continue }
+                jumpTargets.append(.value(row: row, column: column.name, text: text))
+                count += 1
+                if count == GridSearch.limit { return }
+            }
+        }
+    }
+
+    private var placeTargets: [JumpTarget] {
         let typed = jumpText.trimmingCharacters(in: .whitespaces)
         var targets: [JumpTarget] = []
         if let row = Int(typed), row >= 1 {
@@ -1463,6 +1504,7 @@ public final class TableGridModel {
         guard !columns.isEmpty else { return }
         jumpText = ""
         jumpChoice = 0
+        findJumpTargets()
         showsJumpBar = true
     }
 
@@ -1508,6 +1550,8 @@ public final class TableGridModel {
             }
             selectedRows = IndexSet(integer: index)
             request(.row(index))
+        case .value(let row, let name, _):
+            if let index = columns.firstIndex(where: { $0.name == name }) { showCell(row: row, column: index) }
         }
         showsJumpBar = false
     }

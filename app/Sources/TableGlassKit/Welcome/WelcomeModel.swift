@@ -42,6 +42,9 @@ public final class WelcomeModel {
 
     public let store: ConnectionStore
     public var search = ""
+    /// Raised by ⌘F to put the keyboard in the search field.
+    public private(set) var searchRequest = 0
+    public func focusSearch() { searchRequest += 1 }
     public var selection: UUID?
     public var sheet: Sheet?
     public var alert: Alert?

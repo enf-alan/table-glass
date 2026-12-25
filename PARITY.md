@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 1055 built, 47 partly, 79 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 1085 built, 34 partly, 62 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -132,6 +132,7 @@ Compared so far:
   waits 30 seconds; Change and Turn off want the current passcode. What TablePlus shows while locked, and what it says
   about a wrong passcode, is still to be compared.
 - 2026-12-24: Workspaces of one window. A strip at the left edge has one icon per open workspace, with the database's and the connection's name under it as chosen in its menu; each entry can be closed, kept alone or moved to a window of its own. ⇧⌘K opens the saved connections in a sheet, and a connection or a database can open beside the one in front or in a new window. ⇧⌘\ shows a card for every open workspace. New databases take an encoding and a collation, and databases can be renamed (on MySQL and MariaDB by moving the tables, only when nothing else is in them). Disconnect closes the workspace. A table that loads longer than the time-out asks whether to wait, try again or stop. Open Anything also finds schemas, the overview and the diagram.
+- 2026-12-24: Cells of the grid. Dragging selects a block of cells with a round handle at two corners; ⇧-click and ⇧ with the arrow keys change it, and copying and pasting work on the block. The jump bar also finds values. Set Value has a date picker and a hex editor. Geometry of PostGIS and MySQL is shown as WKT (a setting) and on a map in Quick Look; JSON has a Table tab there. Editors opened under a cell now stand right under it. Themes have colours for charts and maps. Several rows here were already built earlier and are only corrected now (keys of the grid, the structure search and the row detail search).
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -333,7 +334,7 @@ The window shown at start: saved connections and groups on one side, the app nam
 | WEL-03 | List saved connections; each row shows the driver icon, the name and a line with host and database | Welcome window, connection list | all | open, built |
 | WEL-04 | Show groups as folders that open and close, with their own icon | Welcome window, connection list | all | open, built |
 | WEL-05 | Show a hint instead of the list when no connection is saved yet | Welcome window with an empty list | all | open, built |
-| WEL-06 | Search connections by name | Search field "Search for connection..." above the list; ⌘F | all | open, partly: The search field filters by name, but Command-F does not move to it in the welcome window |
+| WEL-06 | Search connections by name | Search field "Search for connection..." above the list; ⌘F | all | open, built |
 | WEL-07 | Open a connection | Double-click the connection; right-click > "Connect" | all | open, built |
 | WEL-08 | Use the list with the keyboard (Return, Delete, arrows) ? | ? | all | open, built |
 | WEL-09 | Start a new connection: opens the driver chooser | "+" button next to the search field; right-click > "New > Connection..."; menu "Connection > New..." | all | open, built |
@@ -820,14 +821,14 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-11 | Shade every second row (setting) | Settings > Table > "Alternating row background colors" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-12 | Hide the scroll bars until scrolling (setting) | Settings > Table > "Auto hide table scrollers" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-13 | Reload the rows of the current tab | Right-click > "Refresh"; ⌥⌘R | SQL; Redis ?; Mongo ? | open, built |
-| GRID-14 | Draw special values so they can be told apart: NULL, empty text, default, dates, binary data, foreign keys (exact look ?) | Grid cells | SQL; Redis ?; Mongo ? | open, partly: NULL and EMPTY and DEFAULT are dimmed words and binary is hex and a foreign key has an arrow but dates look like any other text |
+| GRID-14 | Draw special values so they can be told apart: NULL, empty text, default, dates, binary data, foreign keys (exact look ?) | Grid cells | SQL; Redis ?; Mongo ? | open, built |
 
 ### Selection and keyboard
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | GRID-15 | Select one row, a range of rows, or separate rows | Click; ⇧-click; ⌘-click | SQL; Redis ?; Mongo ? | open, built |
-| GRID-16 | Select a block of cells by dragging, and resize the block by its round corner handles | Drag over cells; drag a corner handle | SQL; Redis ?; Mongo ? | open, not built: Selection is whole rows plus one current column; a block of cells cannot be dragged and there are no corner handles |
+| GRID-16 | Select a block of cells by dragging, and resize the block by its round corner handles | Drag over cells; drag a corner handle | SQL; Redis ?; Mongo ? | open, built |
 | GRID-17 | Move the selection with the arrow keys | Arrow keys | SQL; Redis ?; Mongo ? | open, built |
 | GRID-18 | Jump to the first or last row | ⌘↑ and ⌘↓ | SQL; Redis ?; Mongo ? | open, built |
 | GRID-19 | Clear the selection | Esc | SQL; Redis ?; Mongo ? | open, built |
@@ -848,7 +849,7 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-29 | Copy the name of a column | Right-click a column header > "Copy name" | SQL; Redis ?; Mongo ? | open, built |
 | GRID-30 | Change a column width by dragging its edge; move a column by dragging its header | Drag in the header row | SQL; Redis ?; Mongo ? | open, built |
 | GRID-31 | Remember column positions and widths per table | Automatic | SQL; Redis ?; Mongo ? | open, built |
-| GRID-32 | Choose the visible columns in a popover with one token per column | Bottom bar "Columns" > "Columns to Show..."; ⌥⌘F; popover with "Add column", "Apply", "Clear" | SQL; Redis ?; Mongo ? | open, partly: The popover is a tick list with Show All and Done; no tokens and no Add column or Apply or Clear and no shortcut Option-Command-F |
+| GRID-32 | Choose the visible columns in a popover with one token per column | Bottom bar "Columns" > "Columns to Show..."; ⌥⌘F; popover with "Add column", "Apply", "Clear" | SQL; Redis ?; Mongo ? | open, partly: The popover is a tick list with Show All and Done instead of tokens with Apply and Clear; Option-Command-F opens it |
 | GRID-33 | Scroll to a column by name | Bottom bar "Columns" > "Jump to Column..." | SQL; Redis ?; Mongo ? | open, built |
 
 ### Copy and export
@@ -871,17 +872,17 @@ The Data view of a table or view. Menus are quoted from the table data nib; the 
 | GRID-42 | Show the selected row in the row detail sidebar | Space; toolbar "Panels" second part | SQL; Redis ?; Mongo ? | open, built |
 | GRID-43 | Follow a foreign key: open the referenced table filtered to the referenced row | Click the arrow in a foreign key cell | SQL | open, built |
 | GRID-44 | Filter the table by the value of a cell in one step (full list of choices ?) | Right-click a cell > "Quick Filter" > "IS NULL", "Contains", … | SQL; Redis ?; Mongo ? | open, built |
-| GRID-45 | Show PostGIS geometry values as readable text (setting) | Settings > Table > "Automatically convert PostGIS geometry to WKT" | PG | open, not built: No PostGIS geometry conversion to WKT and no such setting |
+| GRID-45 | Show PostGIS geometry values as readable text (setting) | Settings > Table > "Automatically convert PostGIS geometry to WKT" | PG | open, built |
 
 ### Jump bar and search within the table
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| GRID-46 | Open a bar to jump to a column, to a row number, or to a value (exact input rules ?) | ⌘L or ⌃G; menu "Navigate > Jump..." | SQL; Redis ?; Mongo ? | open, partly: The jump bar opens with Command-L and takes a row number or a column name; it does not search for a value and Control-G does not open it |
+| GRID-46 | Open a bar to jump to a column, to a row number, or to a value (exact input rules ?) | ⌘L or ⌃G; menu "Navigate > Jump..." | SQL; Redis ?; Mongo ? | open, built |
 | GRID-47 | Jump bar: move through the suggestions and accept one | ⌃N and ⌃P; Return; Esc closes | SQL; Redis ?; Mongo ? | open, built |
 | GRID-48 | Jump bar: go to a row of the current page or of the whole table | Jump bar suggestions | SQL; Redis ?; Mongo ? | open, built |
-| GRID-49 | Jump bar: find a value in the loaded rows, with at most 1,000 matches listed | Type the value in the jump bar | SQL; Redis ?; Mongo ? | open, not built: The jump bar does not look for values in the loaded rows |
-| GRID-50 | Jump bar: search options match case, whole word, regular expression; loose or contains matching | Options of the jump bar field | SQL; Redis ?; Mongo ? | open, not built: The jump bar has no search options |
+| GRID-49 | Jump bar: find a value in the loaded rows, with at most 1,000 matches listed | Type the value in the jump bar | SQL; Redis ?; Mongo ? | open, built |
+| GRID-50 | Jump bar: search options match case, whole word, regular expression; loose or contains matching | Options of the jump bar field | SQL; Redis ?; Mongo ? | open, built |
 | GRID-51 | Search and replace inside the loaded rows of the table | Bottom bar "Columns" > "Search and Replace Within Table..." | SQL; Redis ?; Mongo ? | open, built |
 | GRID-52 | Replace the current match, or all matches | Return; ⌘↩ | SQL; Redis ?; Mongo ? | open, built |
 | GRID-53 | Use groups of a regular expression in the replacement | Write `$1` in the replacement text | SQL; Redis ?; Mongo ? | open, built |
@@ -906,7 +907,7 @@ The bar above the grid with one line per condition.
 | FILT-09 | Add a line by cloning the current one | Button + on the line; ⌘I | SQL; Redis ?; Mongo ? | open, built |
 | FILT-10 | Remove a line | Button − on the line; ⇧⌘I | SQL; Redis ?; Mongo ? | open, built |
 | FILT-11 | Move between lines | ⌘↑ and ⌘↓ | SQL; Redis ?; Mongo ? | open, built |
-| FILT-12 | Open the column popup or the operator popup from the keyboard | ⌘← and ⌘→ | SQL; Redis ?; Mongo ? | open, not built: Command-Left and Command-Right do not open the column or operator popup |
+| FILT-12 | Open the column popup or the operator popup from the keyboard | ⌘← and ⌘→ | SQL; Redis ?; Mongo ? | open, built |
 | FILT-13 | Apply all checked lines joined with AND | Button "Apply All"; ⌘↩; its menu "Apply All Checked Filters with AND - Default" | SQL; Redis ?; Mongo ? | open, built |
 | FILT-14 | Apply all checked lines joined with OR | Menu of "Apply All" > "Apply All Checked Filters with OR"; ⇧⌘↩ | SQL; Redis ?; Mongo ? | open, built |
 | FILT-15 | Remove the filter and reload the table | Button "Clear" | SQL; Redis ?; Mongo ? | open, built |
@@ -954,8 +955,8 @@ Changes made in a grid are kept as pending changes until they are committed.
 | EDIT-04 | Set a cell to a special value from a menu (entries per column type ?) | Right-click > "Set Value" > "EMPTY", "NULL", "DEFAULT"; ⌥↩; ⌥-click the cell | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-05 | Load the content of a file into a cell | Right-click > "Set Value > Add a file..." | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-06 | Set a date or time cell to the current time ? | Right-click > "Set Value > NOW()" ? | SQL | open, built |
-| EDIT-07 | Pick a date and time in a calendar popover ? | Right-click > "Set Value > Date Picker..." ? | SQL | open, not built: There is no date picker |
-| EDIT-08 | Save the content of a binary cell to a file, or edit it as hex ? | Right-click > "Set Value > Save as...", "Edit hex..." ? | SQL | open, partly: "Save as..." is there; editing the bytes as hex is not |
+| EDIT-07 | Pick a date and time in a calendar popover ? | Right-click > "Set Value > Date Picker..." ? | SQL | open, built |
+| EDIT-08 | Save the content of a binary cell to a file, or edit it as hex ? | Right-click > "Set Value > Save as...", "Edit hex..." ? | SQL | open, built |
 | EDIT-09 | Add a new empty row at the end | Bottom bar "+ Row"; ⌘I; right-click > "Add Row"; double-click the empty area under the last row | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-10 | Duplicate the selected rows as new rows | Right-click > "Duplicate"; ⌘D | SQL; Redis ?; Mongo ? | open, built |
 | EDIT-11 | Mark the selected rows for deletion | Right-click > "Delete"; Delete key | SQL; Redis ?; Mongo ? | open, built |
@@ -1013,8 +1014,8 @@ The popover that shows one value in full, and the editors inside it.
 | QL-04 | Show and edit the value as text, with a line and column counter | Quick Look tab "Text" | SQL; Redis ?; Mongo ? | open, built |
 | QL-05 | Show the value as a picture | Quick Look tab "Image" | SQL; Redis ?; Mongo ? | open, built |
 | QL-06 | Show the value as a PDF | Quick Look tab "Pdf" | SQL; Redis ?; Mongo ? | open, built |
-| QL-07 | Other views of the value (what "Raw" and "Table" show, and which tab opens first ?) | Quick Look tabs "Raw", "Table" | SQL; Redis ?; Mongo ? | open, partly: Raw exists for JSON text and binary has a Bytes tab but there is no Table tab |
-| QL-08 | Show a geometry value on a map, with or without pins | Quick Look "Map", checkbox "Show pins" | PG; MySQL ? | open, not built: There is no map for geometry values |
+| QL-07 | Other views of the value (what "Raw" and "Table" show, and which tab opens first ?) | Quick Look tabs "Raw", "Table" | SQL; Redis ?; Mongo ? | open, built |
+| QL-08 | Show a geometry value on a map, with or without pins | Quick Look "Map", checkbox "Show pins" | PG; MySQL ? | open, built |
 | QL-09 | JSON value: edit as text with pretty print and minify | JSON editor tab "Raw", buttons "PRETTY", "MINIFY" | SQL; Redis ?; Mongo ? | open, built |
 | QL-10 | JSON value: browse and edit as a tree of keys and values | JSON editor tab "Tree" | SQL; Redis ?; Mongo ? | open, built |
 | QL-11 | JSON tree: change the type of a value to string, boolean, number or null | Type menu of a tree row: "String", "Boolean", "Number", "Null" | SQL; Redis ?; Mongo ? | open, built |
@@ -1623,9 +1624,9 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 | THEME-41 | Application colours: Status border, Default status background, Error status background, Disconnected background, Reconnecting background | Fonts & Themes, colour lists | all | open, built |
 | THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open, built |
 | THEME-43 | The five preset status colours: Connection color 1 to 5 | Fonts & Themes, colour lists | all | open, built |
-| THEME-44 | Chart colours 1 to 5 (see Extras) | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-45 | Map colours: Geometry outline, Polygon fill 1 to 3 | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-46 | In which tab each colour is listed ? | ? | all | open, not built: There are no colour lists |
+| THEME-44 | Chart colours 1 to 5 (see Extras) | Fonts & Themes, colour lists | all | open, built |
+| THEME-45 | Map colours: Geometry outline, Polygon fill 1 to 3 | Fonts & Themes, colour lists | all | open, built |
+| THEME-46 | In which tab each colour is listed ? | ? | all | open, built |
 
 ## Preferences (PREF)
 
@@ -1663,7 +1664,7 @@ The settings window (⌘,). Panes: General, Table, Editor, Fonts & Themes, Secur
 | PREF-16 | Shade every second row | Table > "Alternating row background colors" | all | open, built |
 | PREF-17 | Estimate the row count instead of counting when a table has more rows than a given number (default number ?) | Table > "Estimate count when table has more than" | all | open, built |
 | PREF-18 | Warn that turning an option off can slow down the loading of rows (which option ?) | Message when the option is turned off | all | open, not built: No such warning; the option it belongs to does not exist |
-| PREF-19 | Show PostGIS geometry as readable text | Table > "Automatically convert PostGIS geometry to WKT" | PG | open, not built: No PostGIS to WKT setting |
+| PREF-19 | Show PostGIS geometry as readable text | Table > "Automatically convert PostGIS geometry to WKT" | PG | open, built |
 | PREF-20 | Show line numbers in table data | Table > "Show line numbers in table view" | all | open, built |
 | PREF-21 | Show line numbers in query results | Table > "Show line numbers in query results" | all | open, built |
 | PREF-22 | Offer to open the folder after an export | Table > "Show open containing folder popup after exporting data" | all | open, built |
@@ -1767,13 +1768,13 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-04 | Quit | ⌘Q | Everywhere | menu nib | open, built |
 | KEY-05 | Minimize the window | ⌘M | Everywhere | menu nib | open, built |
 | KEY-06 | Enter or leave full screen | ⌃⌘F | Everywhere | menu nib | open, built |
-| KEY-07 | Open the issue tracker | ⌘? | Everywhere | menu nib | open, partly: Help > Report bug & feedback opens the issue tracker but the item has no key |
+| KEY-07 | Open the issue tracker | ⌘? | Everywhere | menu nib | open, built |
 | KEY-08 | Open a file | ⌘O | Everywhere | menu nib, docs | open, built |
 | KEY-09 | Save the editor text as a file | ⇧⌘S | SQL editor | menu nib, nib (run menu), docs | open, built |
 | KEY-10 | New workspace: connection list for a new window | ⌘N | Everywhere | menu nib, nib (toolbar menu), docs | open, built |
 | KEY-11 | New SQL Viewer | ⇧⌘O | Everywhere | menu nib | open, built |
 | KEY-12 | Export tables | ⇧⌘E | Workspace | menu nib, nib (item list menu), docs | open, built |
-| KEY-13 | Search connections | ⌘F | Welcome window | nib (search field), docs | open, partly: The welcome window has the search field but Cmd-F does not put the caret in it |
+| KEY-13 | Search connections | ⌘F | Welcome window | nib (search field), docs | open, built |
 
 ### Edit menu
 
@@ -1864,16 +1865,16 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-76 | Show or hide the filter bar | ⌘F | Data grid | nib (tooltip), docs | open, built |
 | KEY-77 | Quick Look | ⌘↩ | Grids | nib (context menu), docs | open, built |
 | KEY-78 | Quick Look with the mouse | Middle-click | Data grid | docs | open, built |
-| KEY-79 | Set Value menu | ⌥↩ | Data grid | nib (menu title), docs | open, partly: The Set Value submenu is in the cell's context menu but Option-Return does not open it |
-| KEY-80 | Set Value menu with the mouse | ⌥-click | Data grid | docs | open, partly: The Set Value submenu is in the cell's context menu but Option-click does not open it |
+| KEY-79 | Set Value menu | ⌥↩ | Data grid | nib (menu title), docs | open, built |
+| KEY-80 | Set Value menu with the mouse | ⌥-click | Data grid | docs | open, built |
 | KEY-81 | Edit the selected cell | Return | Data grid | docs | open, built |
-| KEY-82 | Finish the edit and go to the next cell | Tab | Data grid | docs | open, partly: Tab ends the edit and keeps the value, but the next cell is not opened for editing |
+| KEY-82 | Finish the edit and go to the next cell | Tab | Data grid | docs | open, built |
 | KEY-83 | First row | ⌘↑ | Data grid | docs | open, built |
 | KEY-84 | Last row | ⌘↓ | Data grid | docs | open, built |
 | KEY-85 | Delete the selected rows | Delete | Data grid | nib (context menu), docs | open, built |
 | KEY-86 | Clear the selection; close Quick Look | Esc | Data grid | docs | open, built |
 | KEY-87 | Refresh | ⌥⌘R | Data grid | nib (context menu) | open, built |
-| KEY-88 | Choose the columns to show | ⌥⌘F | Data grid | docs (in the menu nib the same key is Find and Replace) | open, partly: The Columns button opens the column chooser, but Option-Cmd-F does nothing on a grid |
+| KEY-88 | Choose the columns to show | ⌥⌘F | Data grid | docs (in the menu nib the same key is Find and Replace) | open, built |
 | KEY-89 | Find in the Json and Tree views | ⌘F | Json and Tree views | nib (tooltip), docs | open, built |
 | KEY-90 | Add a row in the JSON editor of Quick Look | ⌘I | JSON editor | nib (tooltip) | open, built |
 
@@ -1889,8 +1890,8 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-96 | Line above | ⌘↑ | Filter bar | nib (hint line), docs | open, built |
 | KEY-97 | Line below | ⌘↓ | Filter bar | nib (hint line), docs | open, built |
 | KEY-98 | Include or exclude the line | ⌘B | Filter bar | nib (hint line, tooltip), docs | open, built |
-| KEY-99 | Open the column popup | ⌘← | Filter bar | docs | open, not built: No key opens the column popup of a filter line |
-| KEY-100 | Open the operator popup | ⌘→ | Filter bar | docs | open, not built: No key opens the operator popup of a filter line |
+| KEY-99 | Open the column popup | ⌘← | Filter bar | docs | open, built |
+| KEY-100 | Open the operator popup | ⌘→ | Filter bar | docs | open, built |
 | KEY-101 | Leave the filter bar | Esc | Filter bar | nib (hint line), docs | open, built |
 
 ### Structure
@@ -1898,10 +1899,10 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | ID | Action | Default shortcut | Where it works | Confirmed by | Status |
 | --- | --- | --- | --- | --- | --- |
 | KEY-102 | Add a column | ⌘I | Structure view | nib (tooltip), docs | open, built |
-| KEY-103 | Find a column | ⌘F | Structure view | nib (tooltip) | open, partly: The structure view has a column search field, but Cmd-F does not focus it (it toggles the hidden grid's filter bar) |
+| KEY-103 | Find a column | ⌘F | Structure view | nib (tooltip) | open, built |
 | KEY-104 | Add an index | ⌘I | Index view | nib (tooltip) | open, built |
-| KEY-105 | Find an index | ⌘F | Index view | nib (tooltip) | open, partly: The index view has a search field, but Cmd-F does not focus it |
-| KEY-106 | Find a check | ⌘F | Check list | nib (tooltip) | open, not built: No check list with a search |
+| KEY-105 | Find an index | ⌘F | Index view | nib (tooltip) | open, built |
+| KEY-106 | Find a check | ⌘F | Check list | nib (tooltip) | open, built |
 | KEY-107 | Add a trigger | ⌘I | Triggers popover | nib (tooltip) | open, built |
 | KEY-108 | Open the type list of a column | ⌥↩ | Structure view | docs | open, not built: No Option-Return handler in the structure view |
 | KEY-109 | Open the column form in the right sidebar | Space | Structure view | docs | open, not built: No Space handler in the structure view and no column form in the right sidebar |
@@ -1934,9 +1935,9 @@ Every default shortcut found, with where it was confirmed: "menu nib" means the 
 | KEY-126 | Next and previous suggestion | ⌃N and ⌃P | Jump bar | docs | open, built |
 | KEY-127 | Go to the suggestion | Return | Jump bar | docs | open, built |
 | KEY-128 | Close | Esc | Jump bar | docs | open, built |
-| KEY-129 | Replace the current match | Return | Search and replace within the table | docs | open, not built: No search and replace within the table |
-| KEY-130 | Replace all matches | ⌘↩ | Search and replace within the table | docs | open, not built: No search and replace within the table |
-| KEY-131 | Next and previous matching field | Return and ⇧↩ | Search field of the row detail sidebar | docs | open, not built: The row detail sidebar has no search field |
+| KEY-129 | Replace the current match | Return | Search and replace within the table | docs | open, built |
+| KEY-130 | Replace all matches | ⌘↩ | Search and replace within the table | docs | open, built |
+| KEY-131 | Next and previous matching field | Return and ⇧↩ | Search field of the row detail sidebar | docs | open, built |
 | KEY-132 | Leave Search in Database | Esc | Search in Database panel | docs | open, built |
 | KEY-133 | Close the process list | Esc | Process list | docs | open, built |
 | KEY-134 | Close the preview of pending changes | Esc | Preview popover | docs | open, built |

@@ -1049,7 +1049,7 @@ struct JumpTests {
         #expect(model.showsJumpBar)
         // On the first page a row of the page is the same row of the table: one suggestion.
         model.jumpText = "7"
-        #expect(model.jumpTargets == [.pageRow(7)])
+        #expect(model.jumpTargets.prefix(2) == [.pageRow(7), .value(row: 6, column: "id", text: "7")])
         model.jumpText = "250"
         #expect(model.jumpTargets == [.tableRow(250)])
         await model.acceptJump()
@@ -1057,7 +1057,7 @@ struct JumpTests {
         #expect(model.columnRequest == .row(49))
         model.openJumpBar()
         model.jumpText = "7"
-        #expect(model.jumpTargets == [.pageRow(7), .tableRow(7)])
+        #expect(model.jumpTargets.prefix(2) == [.pageRow(7), .tableRow(7)])
         await model.jump(to: .pageRow(7))
         #expect(model.offset == 200 && model.selectedRows == IndexSet(integer: 6))
         model.jumpText = "5000"

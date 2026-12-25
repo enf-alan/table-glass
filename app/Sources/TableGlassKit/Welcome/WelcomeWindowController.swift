@@ -60,6 +60,12 @@ final class WelcomeWindowController: NSWindowController {
         fatalError("WelcomeWindowController is created in code")
     }
 
+    /// Edit > Find > Find… (⌘F): the search field over the list.
+    @objc override func performTextFinderAction(_ sender: Any?) {
+        guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
+        model.focusSearch()
+    }
+
     @objc private func displayOptionsChanged(_ notification: Notification) {
         applyAppearance()
     }

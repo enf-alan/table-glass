@@ -432,6 +432,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             // ⌘I adds a row in a table and lays out the SQL in an editor.
             item.title = model.currentQuery != nil ? "Beautify" : model.currentStructure.map { $0.section == .columns ? "Add Column" : "Add Index" } ?? "Add Row"
         case #selector(NSResponder.performTextFinderAction(_:)):
+            if item.tag == NSTextFinder.Action.showReplaceInterface.rawValue {
+                return model.currentStructure == nil && model.currentGrid?.columns.isEmpty == false
+            }
             return item.tag == NSTextFinder.Action.showFindInterface.rawValue && (model.currentStructure != nil || model.currentGrid?.columns.isEmpty == false)
         default:
             break
@@ -688,7 +691,13 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
     /// Edit > Find > Find… (⌘F) on a table tab shows or hides the filter bar, as in TablePlus.
     @objc override func performTextFinderAction(_ sender: Any?) {
-        guard (sender as? NSMenuItem)?.tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
+        let tag = (sender as? NSMenuItem)?.tag
+        // ⌥⌘F outside an editor: the columns to show.
+        if tag == NSTextFinder.Action.showReplaceInterface.rawValue, model.currentStructure == nil, let grid = model.currentGrid, !grid.columns.isEmpty {
+            grid.showsColumnChooser = true
+            return
+        }
+        guard tag == NSTextFinder.Action.showFindInterface.rawValue else { return }
         if let structure = model.currentStructure {
             structure.focusSearch()
             return
@@ -988,6 +997,17 @@ final class WorkspaceWindow: NSWindow {
         return controller.model.openSelectedItems()
     }
 
+    /// The column's (or the operator's) button in the filter line whose field has the keyboard.
+    func filterPopup(second: Bool) -> NSPopUpButton? {
+        guard let field = (firstResponder as? NSTextView)?.delegate as? NSView, let content = contentView else { return nil }
+        let at = field.convert(field.bounds, to: nil)
+        func buttons(_ view: NSView) -> [NSPopUpButton] { (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        let line = buttons(content).map { ($0, $0.convert($0.bounds, to: nil)) }
+            .filter { abs($0.1.midY - at.midY) < 8 && $0.1.maxX <= at.minX + 2 }
+            .sorted { $0.1.minX < $1.1.minX }
+        return line.count > (second ? 1 : 0) ? line[second ? 1 : 0].0 : nil
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if opensFromItemList(event) { return true }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1022,6 +1042,8 @@ final class WorkspaceWindow: NSWindow {
            let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, grid.showsFilterBar, grid.keyboardLineID != nil {
             let letter = event.charactersIgnoringModifiers?.lowercased()
             let key: TableGridModel.FilterKey? = switch (keys, event.keyCode) {
+            case ([.command], 123): .columns
+            case ([.command], 124): .operators
             case ([.command], 126): .previous
             case ([.command], 125): .next
             case ([.command], 36): .applyAll
@@ -1030,6 +1052,10 @@ final class WorkspaceWindow: NSWindow {
             case ([.command, .shift], _) where letter == "i": .remove
             case ([.command], _) where letter == "b": .toggle
             default: nil
+            }
+            if key == .columns || key == .operators {
+                if let popup = filterPopup(second: key == .operators) { popup.performClick(nil) }
+                return true
             }
             if let key {
                 Task { await grid.filterKey(key) }
