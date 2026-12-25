@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         keymap.fixed = { MainMenu.fixedShortcuts(in: menu) }
         keymap.onChange = { MainMenu.apply(keymap, to: menu) }
         MainMenu.apply(keymap, to: menu)
+        appearanceStore.onMode = { NSApp.appearance = $0.appearance }
+        NSApp.appearance = appearanceStore.mode.appearance
         showWelcomeWindow()
         #if DEBUG
         // `-debug.appearance light|dark` shows the app in that appearance whatever the system uses.
@@ -265,6 +267,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let id = item.representedObject as? String
             item.state = id == appearanceStore.lightStyle.id || id == appearanceStore.darkStyle.id ? .on : .off
             return true
+        case #selector(AppCommands.followSystemTheme(_:)):
+            item.state = appearanceStore.mode == .auto ? .on : .off
+            return true
         case #selector(AppCommands.selectNextWorkspace(_:)), #selector(AppCommands.selectPreviousWorkspace(_:)):
             return workspaces.count > 1
         default:
@@ -293,12 +298,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Chosen with no workspace in front: the style becomes the standard one.
     @objc func chooseStyle(_ sender: Any?) {
-        guard let id = (sender as? NSMenuItem)?.representedObject as? String, let style = AppStyle.named(id) else { return }
+        guard let id = (sender as? NSMenuItem)?.representedObject as? String, let style = appearanceStore.themes.style(id) else { return }
         if style.isDark {
             appearanceStore.darkStyle = style
         } else {
             appearanceStore.lightStyle = style
         }
+        appearanceStore.show(style)
+    }
+
+    /// Theme > Auto: light and dark follow macOS again.
+    @objc func followSystemTheme(_ sender: Any?) { appearanceStore.mode = .auto }
+
+    @objc func importThemesFromGit(_ sender: Any?) {
+        showThemeSettings(sender)
+        settingsWindow?.model.themes.showGit()
+    }
+
+    @objc func importThemesFromFiles(_ sender: Any?) {
+        showThemeSettings(sender)
+        settingsWindow?.model.themes.importFiles()
     }
 
     @objc func selectNextWorkspace(_ sender: Any?) {
@@ -351,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// "File > New SQL Viewer", with no workspace window in front: in the app's own style.
     @objc func newSQLViewer(_ sender: Any?) {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dark = AppearanceStore.isDark
         SQLViewerWindows.choose(style: dark ? appearanceStore.darkStyle : appearanceStore.lightStyle)
     }
 

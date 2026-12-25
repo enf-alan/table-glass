@@ -552,6 +552,13 @@ public final class QueryTabModel {
         }
     }
 
+    /// Where the statement that failed stands in the text, while its message shows.
+    public var failedRange: NSRange? {
+        guard statusIsError, !isRunning, let failed = entries.last(where: \.isFailure) else { return nil }
+        let found = (text as NSString).range(of: failed.sql.trimmingCharacters(in: .whitespacesAndNewlines))
+        return found.location == NSNotFound || found.length == 0 ? nil : found
+    }
+
     /// Stops the running statement; the statements after it are not run.
     public func cancel() async {
         guard isRunning else { return }

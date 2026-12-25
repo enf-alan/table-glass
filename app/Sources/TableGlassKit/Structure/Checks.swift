@@ -80,6 +80,7 @@ extension StructureModel {
 /// The popover behind "Checks": the check constraints of the table, to read, add, change and delete.
 struct ChecksPopover: View {
     @Bindable var model: StructureModel
+    let style: AppStyle
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,7 +98,7 @@ struct ChecksPopover: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.visibleChecks.enumerated()), id: \.element.id) { index, row in
-                        CheckLine(model: model, row: row, index: index)
+                        CheckLine(model: model, style: style, row: row, index: index)
                         Divider().opacity(0.5)
                     }
                 }
@@ -139,6 +140,7 @@ struct ChecksPopover: View {
 
     private struct CheckLine: View {
         let model: StructureModel
+        let style: AppStyle
         @Bindable var row: StructureModel.CheckRow
         let index: Int
 
@@ -170,7 +172,7 @@ struct ChecksPopover: View {
             .disabled(!model.isEditable)
             .padding(.horizontal, 12)
             .frame(height: 28)
-            .background(StructureView.tint(row.state))
+            .background(StructureView.tint(row.state, style))
             .contentShape(Rectangle())
             .contextMenu {
                 Button("New Check") { model.addCheck() }

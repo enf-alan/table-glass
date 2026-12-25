@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A colour written as six hex digits, for example "282A36".
+/// A colour written as six hex digits, for example "282A36", or as eight when it is see-through: "282A3680".
 public struct HexColor: Equatable, Sendable, Codable {
     public let hex: String
 
@@ -11,7 +11,7 @@ public struct HexColor: Equatable, Sendable, Codable {
 
     /// Red, green and blue, each 0 to 1. Black when the text is not a colour.
     public var components: (red: Double, green: Double, blue: Double) {
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return (0, 0, 0) }
+        guard isValid, let value = UInt32(hex.prefix(6), radix: 16) else { return (0, 0, 0) }
         return (
             Double((value >> 16) & 0xFF) / 255,
             Double((value >> 8) & 0xFF) / 255,
@@ -19,11 +19,22 @@ public struct HexColor: Equatable, Sendable, Codable {
         )
     }
 
-    public var isValid: Bool { hex.count == 6 && UInt32(hex, radix: 16) != nil }
+    public var isValid: Bool { (hex.count == 6 || hex.count == 8) && hex.allSatisfy(\.isHexDigit) }
+
+    /// 0 is invisible, 1 is solid.
+    public var alpha: Double {
+        guard isValid, hex.count == 8, let value = UInt8(hex.suffix(2), radix: 16) else { return 1 }
+        return Double(value) / 255
+    }
+
+    /// The same colour, see-through.
+    public func alpha(_ alpha: Double) -> HexColor {
+        HexColor(String(hex.prefix(6)) + String(format: "%02X", Int((min(max(alpha, 0), 1) * 255).rounded())))
+    }
 
     public var nsColor: NSColor {
         let c = components
-        return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
+        return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: alpha)
     }
 
     public var color: Color { Color(nsColor: nsColor) }
@@ -46,26 +57,27 @@ public struct HexColor: Equatable, Sendable, Codable {
     public init(_ color: NSColor) {
         let rgb = color.usingColorSpace(.sRGB) ?? .black
         func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
-        hex = String(format: "%02X%02X%02X", byte(rgb.redComponent), byte(rgb.greenComponent), byte(rgb.blueComponent))
+        let solid = String(format: "%02X%02X%02X", byte(rgb.redComponent), byte(rgb.greenComponent), byte(rgb.blueComponent))
+        hex = byte(rgb.alphaComponent) == 255 ? solid : solid + String(format: "%02X", byte(rgb.alphaComponent))
     }
 }
 
 /// A named set of colours for the app's windows, grid and editor.
 public struct AppStyle: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let name: String
+    public var id: String
+    public var name: String
     public let isDark: Bool
 
     /// Window and content background.
-    public let background: HexColor
+    public var background: HexColor
     /// Main text.
-    public let foreground: HexColor
+    public var foreground: HexColor
     /// Less important text: second lines, placeholders, comments in SQL.
     public let muted: HexColor
     /// Selected row or text background.
     public let selection: HexColor
     /// Links, focus, the selected tab.
-    public let accent: HexColor
+    public var accent: HexColor
 
     // SQL editor and grid value colours.
     public let keyword: HexColor
@@ -73,6 +85,9 @@ public struct AppStyle: Equatable, Sendable, Identifiable {
     public let number: HexColor
     public let function: HexColor
     public let error: HexColor
+
+    /// The colours that differ from what follows from the ones above.
+    public var colors: [ThemeColor: HexColor] = [:]
 
     /// Second-line text on see-through surfaces. The `muted` colour is made for the
     /// style's solid background and gets lost over glass, so this one is the main
@@ -82,6 +97,8 @@ public struct AppStyle: Equatable, Sendable, Identifiable {
     public static let light: [AppStyle] = [solarizedLight, githubLight, atomOneLight, latte, roseDawn]
     public static let dark: [AppStyle] = [dracula, atomOneDark, nord, tokyoNight, nightOwl]
     public static let all: [AppStyle] = light + dark
+    /// The plain look of macOS, without colours of its own.
+    public static let system: [AppStyle] = [systemLight, systemDark]
 
     /// The styles a new install uses.
     public static let standardLight = githubLight
@@ -89,8 +106,23 @@ public struct AppStyle: Equatable, Sendable, Identifiable {
 
     public static func named(_ id: String?) -> AppStyle? {
         guard let id else { return nil }
-        return all.first { $0.id == id }
+        return (all + system).first { $0.id == id }
     }
+
+    public static let systemLight = AppStyle(
+        id: "system-light", name: "Light", isDark: false,
+        background: HexColor("FFFFFF"), foreground: HexColor("1D1D1F"), muted: HexColor("6E6E73"),
+        selection: HexColor("B3D7FF"), accent: HexColor("007AFF"),
+        keyword: HexColor("9B2393"), string: HexColor("C41A16"), number: HexColor("1C00CF"),
+        function: HexColor("326D74"), error: HexColor("D70015")
+    )
+    public static let systemDark = AppStyle(
+        id: "system-dark", name: "Dark", isDark: true,
+        background: HexColor("1E1E1E"), foreground: HexColor("F5F5F7"), muted: HexColor("98989D"),
+        selection: HexColor("3F638B"), accent: HexColor("0A84FF"),
+        keyword: HexColor("FC5FA3"), string: HexColor("FC6A5D"), number: HexColor("D0BF69"),
+        function: HexColor("67B7A4"), error: HexColor("FF453A")
+    )
 
     public static let solarizedLight = AppStyle(
         id: "solarized-light", name: "Solarized", isDark: false,

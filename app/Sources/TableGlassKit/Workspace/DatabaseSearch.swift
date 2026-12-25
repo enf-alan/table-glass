@@ -292,7 +292,7 @@ struct DatabaseSearchPanel: View {
             if let problem = search.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                     .fixedSize(horizontal: false, vertical: true)
                     .uiID("search.problem", text: problem)
             }
@@ -348,7 +348,7 @@ struct DatabaseSearchPanel: View {
                         ForEach(search.failures, id: \.name) { failure in
                             Text("\(failure.name): \(failure.reason)")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(style[.warning])
                                 .fixedSize(horizontal: false, vertical: true)
                                 .uiID("search.failure.\(failure.name)", text: failure.reason)
                         }

@@ -15,7 +15,7 @@ struct QueryTabView: View {
     var body: some View {
         VSplitView {
             SQLTextView(text: $model.text, selection: $model.selection, style: style, backslashEscapes: model.runner?.usesBackslashEscapes ?? false, sql: model.isSQL, revision: model.textRevision,
-                edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, wrapLines: settings.wrapLines,
+                edit: model.editRequest, editRevision: model.editRevision, fontSize: settings.fontSize, fonts: .chosen, failure: model.failedRange, wrapLines: settings.wrapLines,
                 catalog: model.catalog, completion: settings.completionOptions, spaceAfterSuggestion: settings.spaceAfterSuggestion,
                 typing: TypingHelp(
                     closesPairs: settings.closesPairs, uppercasesKeywords: settings.uppercasesKeywords, completeKey: settings.completeKey, indent: settings.indent
@@ -121,7 +121,7 @@ struct QueryTabView: View {
             }
             Text(model.status)
                 .font(.callout)
-                .foregroundStyle(model.statusIsError ? Color.red : style.secondary)
+                .foregroundStyle(model.statusIsError ? style[.failure] : style[.queryMessage])
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(model.status)
@@ -362,7 +362,7 @@ struct QueryTabView: View {
                             systemImage: entry.isFailure ? "exclamationmark.triangle.fill" : "checkmark.circle"
                         )
                         .font(.callout)
-                        .foregroundStyle(entry.isFailure ? Color.red : style.secondary)
+                        .foregroundStyle(entry.isFailure ? style[.failure] : style[.queryMessage])
                         .textSelection(.enabled)
                         .uiID("query.message.\(entry.number)", text: entry.summary)
                     }

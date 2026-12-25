@@ -16,7 +16,7 @@ Reference version: **TablePlus 27.5.0** (build 862) for macOS.
   - `open`: not yet matched.
     An open row also says how far TableGlass is, from reading its code on 2026-12-24 (not from comparing the two apps):
     `built` (the code is there), `partly` (something the row names is missing), `not built`, `unsure`.
-    On that day: 946 built, 66 partly, 169 not built, 5 unsure, 11 left out, none `done`.
+    On that day: 983 built, 65 partly, 133 not built, 5 unsure, 11 left out, none `done`.
   - `done`: the same operation was done in both apps on the same test data, the steps, shortcut and result match, and a UI test covers it.
   - `left out`: not built, with the reason.
 - A `?` means: not confirmed. Nothing in this file is a guess; where the sources did not settle a shortcut, a menu path or an engine, the cell has a `?`, and the last section says what would settle it. For example `SQL; Redis ?; Mongo ?` means the function is confirmed for the three SQL engines and unknown for the other two.
@@ -112,6 +112,10 @@ Compared so far:
   tabular formatting, suggestions for MongoDB and for databases and schemas, the row limit per connection. Which Vim
   commands TablePlus supports is not known, so chosen here: motions, d c y with motions and text objects, visual modes,
   put, undo and repeat. ⌘↩ in the filter bar did not apply the lines and now does. Rows found already built were corrected.
+- 2026-12-24, themes and fonts: every colour of the lists can be changed, own themes, theme files, Git repositories, fonts and
+  spacing for the editor, the data table and the sidebar. The key names in a theme file are TableGlass's own, so a TablePlus
+  theme file does not load. Chosen here: which colour is in which tab, the ranges of sizes and paddings, and that a connection
+  can be always light or always dark. The chart and map colours wait for the charts and the map.
 - Not compared: which items are enabled in which state. TablePlus reports its items as disabled while it is in the background, so this needs each menu opened by hand.
 
 A row is still `open` after such a comparison: it becomes `done` only when the operation itself was done in both apps.
@@ -264,9 +268,9 @@ One row per item of the menu bar, in menu order, as read from the main menu nib 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
 | MENU-79 | Pick one of the built-in themes (exact list and order ?) | Menu "Theme" (first group of items) | all | open, built |
-| MENU-80 | Pick a theme that came from a Git repository or a file | Menu "Theme > More themes > (repository folder)" | all | open, not built: No More themes submenu and no themes from a repository or file |
-| MENU-81 | Add themes from a Git repository | Menu "Theme > Import theme from Git…" | all | open, not built: No Import theme from Git item or code |
-| MENU-82 | Add themes from a file or a folder | Menu "Theme > Import themes from file or folder…" | all | open, not built: No Import themes from file or folder item or code |
+| MENU-80 | Pick a theme that came from a Git repository or a file | Menu "Theme > More themes > (repository folder)" | all | open, built |
+| MENU-81 | Add themes from a Git repository | Menu "Theme > Import theme from Git…" | all | open, built |
+| MENU-82 | Add themes from a file or a folder | Menu "Theme > Import themes from file or folder…" | all | open, built |
 | MENU-83 | Open the Fonts & Themes settings pane | Menu "Theme > Theme Settings" | all | open, built |
 
 ### Navigate menu
@@ -1545,10 +1549,10 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| THEME-01 | Follow the macOS light or dark appearance automatically | Theme menu > "Auto"; Settings > Fonts & Themes | all | open, partly: Windows always follow macOS light or dark, with one light and one dark style; there is no Auto entry because it cannot be turned off |
-| THEME-02 | Use the plain system light or dark theme | Theme menu > "Light", "Dark" | all | open, not built: Nothing forces light or dark against macOS (outside a debug launch flag), and there is no plain system theme |
-| THEME-03 | Use one of the built-in themes: Silver Dark, Jade Dark, Polaris Dark, Sunset Dark, Sunset Light | Theme menu; Settings > Fonts & Themes | all | open, partly: Ten own built-in styles are in the Theme menu and in Settings; the five named themes are not among them |
-| THEME-04 | Use a theme that was imported from a file or a Git repository | Theme menu > "More themes"; Settings > Fonts & Themes | all | open, not built: No theme import |
+| THEME-01 | Follow the macOS light or dark appearance automatically | Theme menu > "Auto"; Settings > Fonts & Themes | all | open, built |
+| THEME-02 | Use the plain system light or dark theme | Theme menu > "Light", "Dark" | all | open, built |
+| THEME-03 | Use one of the built-in themes: Silver Dark, Jade Dark, Polaris Dark, Sunset Dark, Sunset Light | Theme menu; Settings > Fonts & Themes | all | open, partly: ten popular styles, as asked for, instead of the five named ones |
+| THEME-04 | Use a theme that was imported from a file or a Git repository | Theme menu > "More themes"; Settings > Fonts & Themes | all | open, built |
 | THEME-05 | Exact content and order of the Theme menu and of the theme list ? | ? | all | open, unsure: The reference content is not known; TableGlass's Theme menu lists five light styles, five dark styles and Theme Settings |
 | THEME-06 | Choose which theme Auto uses for light and which for dark | Settings > Fonts & Themes, right-click a theme > "Make default (for Auto theme)" | all | open, built |
 | THEME-07 | Open the theme settings from the menu bar | Menu "Theme > Theme Settings" | all | open, built |
@@ -1559,50 +1563,50 @@ How TablePlus lets the user change its look. TableGlass has its own look, so the
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| THEME-10 | Duplicate a theme to make a custom one (name and base theme ?) | Settings > Fonts & Themes, right-click a theme > "Duplicate" | all | open, not built: No custom themes, so no Duplicate |
-| THEME-11 | Delete a custom theme | Right-click a theme > "Delete" | all | open, not built: No custom themes |
-| THEME-12 | Export one theme to a file | Right-click a theme > "Export this theme" | all | open, not built: No theme export |
-| THEME-13 | Export all themes; each becomes its own JSON file in a themes folder | Right-click a theme > "Export all themes" | all | open, not built: No theme export |
-| THEME-14 | Import themes from a file or a folder | Button "Add theme…" > "File or folder…"; right-click > "Import themes…"; menu "Theme > Import themes from file or folder…" | all | open, not built: No theme import |
-| THEME-15 | Read a theme file in JSON with a name, a base theme, a version, an author and a list of colours | Theme file | all | open, not built: No theme files are read |
-| THEME-16 | Install the themes of a Git repository: URL and what to pull (default branch, a branch, a tag) | Button "Add theme…" > "Git…"; menu "Theme > Import theme from Git…"; sheet with "Git repository", "Pull from", "Install", "Cancel" | all | open, not built: No Git install of themes |
-| THEME-17 | Show progress while the repository is cloned, and allow cancelling | Git sheet | all | open, not built: No Git install of themes |
-| THEME-18 | Say what went wrong when the repository cannot be used (no Git installed, bad URL, bad branch or tag, time-out, local changes, no upstream) | Message in the Git sheet or the pane | all | open, not built: No Git install of themes |
-| THEME-19 | Show a repository as its own section with buttons to update, to show information and to delete | Settings > Fonts & Themes, repository row | all | open, not built: No theme repositories |
-| THEME-20 | Show whether an update of a repository is available | Repository row | all | open, not built: No theme repositories |
-| THEME-21 | Update a repository | Repository row, update button | all | open, not built: No theme repositories |
-| THEME-22 | Repository information: where it comes from, the author, a button to open its page, and what to pull (default branch, branch, tag, or a pinned revision) | Repository row, info button > "Repository", "Author", "Visit", "Pull from", "Apply & Update" | all | open, not built: No theme repositories |
-| THEME-23 | Delete a repository with all its themes (it goes to the Trash), after a confirmation | Repository row, delete button | all | open, not built: No theme repositories |
-| THEME-24 | Put the colours of the system, built-in and Git themes, the Auto defaults and all fonts and spacing back to their defaults; custom themes keep their colours | Button "Restore Defaults", then confirm | all | open, partly: Reset to standard puts back the two styles, opacity and blur; there are no theme colours, fonts or spacing to restore, and no confirmation |
+| THEME-10 | Duplicate a theme to make a custom one (name and base theme ?) | Settings > Fonts & Themes, right-click a theme > "Duplicate" | all | open, built |
+| THEME-11 | Delete a custom theme | Right-click a theme > "Delete" | all | open, built |
+| THEME-12 | Export one theme to a file | Right-click a theme > "Export this theme" | all | open, built |
+| THEME-13 | Export all themes; each becomes its own JSON file in a themes folder | Right-click a theme > "Export all themes" | all | open, built |
+| THEME-14 | Import themes from a file or a folder | Button "Add theme…" > "File or folder…"; right-click > "Import themes…"; menu "Theme > Import themes from file or folder…" | all | open, built |
+| THEME-15 | Read a theme file in JSON with a name, a base theme, a version, an author and a list of colours | Theme file | all | open, built |
+| THEME-16 | Install the themes of a Git repository: URL and what to pull (default branch, a branch, a tag) | Button "Add theme…" > "Git…"; menu "Theme > Import theme from Git…"; sheet with "Git repository", "Pull from", "Install", "Cancel" | all | open, built |
+| THEME-17 | Show progress while the repository is cloned, and allow cancelling | Git sheet | all | open, built |
+| THEME-18 | Say what went wrong when the repository cannot be used (no Git installed, bad URL, bad branch or tag, time-out, local changes, no upstream) | Message in the Git sheet or the pane | all | open, built |
+| THEME-19 | Show a repository as its own section with buttons to update, to show information and to delete | Settings > Fonts & Themes, repository row | all | open, built |
+| THEME-20 | Show whether an update of a repository is available | Repository row | all | open, built |
+| THEME-21 | Update a repository | Repository row, update button | all | open, built |
+| THEME-22 | Repository information: where it comes from, the author, a button to open its page, and what to pull (default branch, branch, tag, or a pinned revision) | Repository row, info button > "Repository", "Author", "Visit", "Pull from", "Apply & Update" | all | open, built |
+| THEME-23 | Delete a repository with all its themes (it goes to the Trash), after a confirmation | Repository row, delete button | all | open, built |
+| THEME-24 | Put the colours of the system, built-in and Git themes, the Auto defaults and all fonts and spacing back to their defaults; custom themes keep their colours | Button "Restore Defaults", then confirm | all | open, built |
 
 ### Fonts
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| THEME-25 | SQL editor font: the default monospaced system font or any installed font | Settings > Fonts & Themes, tab "SQL Editor", popup "Font" | all | open, not built: The editor font cannot be chosen; only its size |
+| THEME-25 | SQL editor font: the default monospaced system font or any installed font | Settings > Fonts & Themes, tab "SQL Editor", popup "Font" | all | open, built |
 | THEME-26 | SQL editor font size (range ?) | Tab "SQL Editor", size field and stepper | all | open, built |
-| THEME-27 | SQL editor line height (range ?) | Tab "SQL Editor", "Line Height" | all | open, not built: No line height setting |
-| THEME-28 | Preview of the editor look with sample queries | Tab "SQL Editor", sample text | all | open, not built: No preview of the editor in Settings |
-| THEME-29 | Data table font and font size (range ?) | Tab "Data Table", popup "Font", size field | all | open, not built: No data table font or font size setting |
-| THEME-30 | Data table row padding (range ?) | Tab "Data Table", "Padding" | all | open, not built: No row padding setting |
-| THEME-31 | Left sidebar font, font size and row padding (range ?) | Fonts & Themes, group "Left Sidebar": "Font", size, "Padding" | all | open, not built: No sidebar font, size or padding setting |
+| THEME-27 | SQL editor line height (range ?) | Tab "SQL Editor", "Line Height" | all | open, built |
+| THEME-28 | Preview of the editor look with sample queries | Tab "SQL Editor", sample text | all | open, built |
+| THEME-29 | Data table font and font size (range ?) | Tab "Data Table", popup "Font", size field | all | open, built |
+| THEME-30 | Data table row padding (range ?) | Tab "Data Table", "Padding" | all | open, built |
+| THEME-31 | Left sidebar font, font size and row padding (range ?) | Fonts & Themes, group "Left Sidebar": "Font", size, "Padding" | all | open, built |
 
 ### Colours
 
 | ID | Function | How you reach it | Engines | Status |
 | --- | --- | --- | --- | --- |
-| THEME-32 | Change any colour of the current theme: a colour well, a hex value that can be typed, and a reset per colour | Colour list in each tab: swatch, hex button, "Reset" | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-33 | Editor colours: Comment text, Number text, Single quoted text, Double quoted text, Backtick quoted text, Bracket quoted text, Keyword text, Identifier text, Function text, Default editor text, JSON key text | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-34 | Editor colours: Current query background, Selection background, Error background, Matching bracket background, Invisible characters | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-35 | Grid colours: Grid & Ruler Separator, Odd row background, Even row background, Row numbers and handles, Column header background, Column header text | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-36 | Grid colours: Default cell text, Placeholder text, Dropdown text, Date and time text, Foreign key text, Icon cell text, Row detail text, Inactive selection text, Cell arrows and chevrons | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-37 | Grid colours: Cell selection border, Cell selection background, Deleted content background, Modified content background, Inserted content background | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-38 | Application colours: Window background, Content background, Sidebar background, Section separator, Control border, Control background, Welcome button background | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-39 | Application colours: Valid input background, Invalid input background, Success notification, Warning notification, Error notification, Command log text, Query message text, Search result count | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
+| THEME-32 | Change any colour of the current theme: a colour well, a hex value that can be typed, and a reset per colour | Colour list in each tab: swatch, hex button, "Reset" | all | open, built |
+| THEME-33 | Editor colours: Comment text, Number text, Single quoted text, Double quoted text, Backtick quoted text, Bracket quoted text, Keyword text, Identifier text, Function text, Default editor text, JSON key text | Fonts & Themes, colour lists | all | open, built |
+| THEME-34 | Editor colours: Current query background, Selection background, Error background, Matching bracket background, Invisible characters | Fonts & Themes, colour lists | all | open, built |
+| THEME-35 | Grid colours: Grid & Ruler Separator, Odd row background, Even row background, Row numbers and handles, Column header background, Column header text | Fonts & Themes, colour lists | all | open, built |
+| THEME-36 | Grid colours: Default cell text, Placeholder text, Dropdown text, Date and time text, Foreign key text, Icon cell text, Row detail text, Inactive selection text, Cell arrows and chevrons | Fonts & Themes, colour lists | all | open, built |
+| THEME-37 | Grid colours: Cell selection border, Cell selection background, Deleted content background, Modified content background, Inserted content background | Fonts & Themes, colour lists | all | open, built |
+| THEME-38 | Application colours: Window background, Content background, Sidebar background, Section separator, Control border, Control background, Welcome button background | Fonts & Themes, colour lists | all | open, built |
+| THEME-39 | Application colours: Valid input background, Invalid input background, Success notification, Warning notification, Error notification, Command log text, Query message text, Search result count | Fonts & Themes, colour lists | all | open, built |
 | THEME-40 | Application colour: Plugin update text | Fonts & Themes, colour lists | all | left out (plugin system) |
-| THEME-41 | Application colours: Status border, Default status background, Error status background, Disconnected background, Reconnecting background | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
-| THEME-43 | The five preset status colours: Connection color 1 to 5 | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
+| THEME-41 | Application colours: Status border, Default status background, Error status background, Disconnected background, Reconnecting background | Fonts & Themes, colour lists | all | open, built |
+| THEME-42 | Application colours: Selected tab background, Selected background (window inactive), Tab background, Tab hover background, Selected text (bar inactive), Selected text (window inactive), Unselected tab text, Tab button hover background | Fonts & Themes, colour lists | all | open, partly: "Selected text (bar inactive)" can be set but has no effect until there are split panes |
+| THEME-43 | The five preset status colours: Connection color 1 to 5 | Fonts & Themes, colour lists | all | open, built |
 | THEME-44 | Chart colours 1 to 5 (see Extras) | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
 | THEME-45 | Map colours: Geometry outline, Polygon fill 1 to 3 | Fonts & Themes, colour lists | all | open, not built: The colours of a style are fixed in code; no colour can be changed |
 | THEME-46 | In which tab each colour is listed ? | ? | all | open, not built: There are no colour lists |

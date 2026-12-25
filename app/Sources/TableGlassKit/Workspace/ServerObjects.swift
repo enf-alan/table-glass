@@ -353,7 +353,7 @@ struct ServerObjectView: View {
                 } else if model.showsDefinition {
                     SQLTextView(
                         text: .constant(model.definition), selection: $model.definitionSelection, style: style, backslashEscapes: false,
-                        revision: model.definitionRevision, fontSize: EditorSettings.shared.fontSize, wrapLines: true,
+                        revision: model.definitionRevision, fontSize: EditorSettings.shared.fontSize, fonts: .chosen, wrapLines: true,
                         identifier: "object.editor", readOnly: true
                     )
                     .uiID("object.definition", text: model.definition)
@@ -367,7 +367,7 @@ struct ServerObjectView: View {
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -394,7 +394,7 @@ struct ServerObjectView: View {
                 if model.hasChanges || model.isNew {
                     let hint = model.isNew ? "⌘S creates it" : "Changed · ⌘S commits"
                     Text(hint)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(style[.warning])
                         .uiID("object.pending", text: hint)
                 }
                 Spacer()

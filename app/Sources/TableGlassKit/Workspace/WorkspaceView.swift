@@ -16,16 +16,18 @@ struct WorkspaceView: View {
         HSplitView {
             if model.showsSidebar {
                 WorkspaceSidebar(model: model, style: style)
+                    .background(style[.sidebarBackground])
                     .frame(minWidth: 230, idealWidth: 250, maxWidth: 420)
             }
             VSplitView {
                 VStack(spacing: 0) {
                     WorkspaceTabBar(model: model, style: style)
-                    Divider()
+                    ThemeSeparator(style: style)
                     tabContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(minWidth: 320, minHeight: 160)
+                .background(style[.contentBackground])
                 if model.showsConsole {
                     ConsoleLogView(model: model, style: style)
                         .frame(minHeight: 80, idealHeight: 170, maxHeight: 500)
@@ -34,6 +36,7 @@ struct WorkspaceView: View {
             .layoutPriority(1)
             if model.showsDetail {
                 RowDetailSidebar(model: model, style: style)
+                    .background(style[.sidebarBackground])
                     .frame(minWidth: 200, idealWidth: 260, maxWidth: 480)
             }
         }
@@ -258,6 +261,20 @@ struct Placeholder: View {
     }
 }
 
+/// A thin line between two parts of the window.
+struct ThemeSeparator: View {
+    let style: AppStyle
+    var body: some View { Rectangle().fill(style[.sectionSeparator]).frame(height: 1) }
+}
+
+extension View {
+    /// The ground and edge of a search field.
+    func themedControl(_ style: AppStyle) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return background(style[.controlBackground], in: shape).overlay(shape.strokeBorder(style[.controlBorder], lineWidth: 1))
+    }
+}
+
 // MARK: Left sidebar
 
 struct WorkspaceSidebar: View {
@@ -265,6 +282,8 @@ struct WorkspaceSidebar: View {
     let style: AppStyle
 
     @FocusState private var searchFocused: Bool
+    @Environment(\.controlActiveState) private var activity
+    private var isInFront: Bool { activity != .inactive }
 
     var body: some View {
         if let search = model.rowSearch {
@@ -325,12 +344,12 @@ struct WorkspaceSidebar: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .themedControl(style)
 
             if let problem = model.sidebarFilter.problem {
                 Text(problem)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .uiID("sidebar.searchProblem", text: problem)
             }
@@ -376,10 +395,12 @@ struct WorkspaceSidebar: View {
                 }
                 Label(item.isOverloaded ? "\(item.name)(\(item.arguments ?? ""))" : item.name, systemImage: symbol(item))
                     // Red and struck through: deleted by Commit. Orange: emptied by Commit.
-                    .foregroundStyle(waiting.map { if case .delete = $0 { Color.red } else { Color.orange } } ?? style.foreground.color)
+                    .foregroundStyle(waiting.map { if case .delete = $0 { style[.failure] } else { style[.warning] } } ?? style.foreground.color)
                     .strikethrough(waiting.map { if case .delete = $0 { true } else { false } } ?? false)
+                    .font(FontSettings.shared.sidebar)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .padding(.vertical, FontSettings.shared.sidebarPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     // A click on the item that is already selected shows its tab again.
@@ -408,7 +429,7 @@ struct WorkspaceSidebar: View {
                 // The same soft selection as the connection list; the system's solid bar is off.
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(model.selectedItemIDs.contains(item.id) ? style.accent.color.opacity(0.26) : .clear)
+                        .fill(model.selectedItemIDs.contains(item.id) ? style[isInFront ? .cellSelection : .selectedInactive] : .clear)
                         .background(SystemSelectionHider())
                 )
     }
@@ -549,7 +570,7 @@ struct WorkspaceSidebar: View {
                 let count = model.pendingItemOperations.count
                 Text(count == 1 ? "1 item change · ⌘S commits" : "\(count) item changes · ⌘S commits")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(style[.warning])
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
@@ -673,7 +694,13 @@ private struct TabButton: View {
     let tab: WorkspaceTab
     let style: AppStyle
 
+    @Environment(\.controlActiveState) private var activity
+
     private var isSelected: Bool { model.selectedTabID == tab.id }
+    private var background: ThemeColor {
+        if isSelected { return activity == .inactive ? .selectedInactive : .selectedTab }
+        return hovering ? .tabHover : .tabBackground
+    }
     private var hovering: Bool { model.hoveredTabID == tab.id }
 
     var body: some View {
@@ -683,6 +710,7 @@ private struct TabButton: View {
                 .foregroundStyle(style.secondary)
             Text(tab.title)
                 .lineLimit(1)
+                .foregroundStyle(style[isSelected ? (activity == .inactive ? .selectedTextWindowInactive : .mainText) : .unselectedTabText])
             if tab.hasPendingChanges {
                 Circle()
                     .fill(style.accent.color)
@@ -695,9 +723,13 @@ private struct TabButton: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .frame(width: 16, height: 16)
+                    .background(model.hoveredCloseID == tab.id ? style[.tabButtonHover] : .clear, in: RoundedRectangle(cornerRadius: 4))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { inside in
+                if inside { model.hoveredCloseID = tab.id } else if model.hoveredCloseID == tab.id { model.hoveredCloseID = nil }
+            }
             .foregroundStyle(style.secondary)
             .opacity(isSelected || hovering ? 1 : 0)
             .help("Close Tab (⌘W)")
@@ -709,7 +741,7 @@ private struct TabButton: View {
         .frame(height: 24)
         .frame(minWidth: 90, maxWidth: 220)
         .background(
-            isSelected ? AnyShapeStyle(style.accent.color.opacity(0.24)) : AnyShapeStyle(.quaternary.opacity(hovering ? 0.7 : 0.35)),
+            style[background],
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
         .contentShape(Rectangle())
@@ -767,11 +799,11 @@ enum ConsoleColors {
         let source = entry.text as NSString
         for token in SQLScanner.tokens(in: entry.text) {
             let color: Color? = switch token.kind {
-            case .word: SQLScanner.keywords.contains(source.substring(with: token.range).lowercased()) ? style.keyword.color : nil
-            case .string: style.string.color
-            case .number: style.number.color
-            case .comment: style.muted.color
-            case .quotedName: style.function.color
+            case .word: SQLScanner.keywords.contains(source.substring(with: token.range).lowercased()) ? style[.keyword] : nil
+            case .string: style[.singleQuoted]
+            case .number: style[.number]
+            case .comment: style[.comment]
+            case .quotedName: style[EditorColors.quoted(source.character(at: token.range.location))]
             default: nil
             }
             if let color, let range = Range(token.range, in: text) { text[range].foregroundColor = color }
@@ -827,7 +859,7 @@ struct ConsoleLogView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
-            Divider()
+            ThemeSeparator(style: style)
             if model.shownConsole.isEmpty {
                 Text(model.console.isEmpty ? "Statements sent to the server are listed here." : "No statements of this kind yet.")
                     .font(.callout)
@@ -841,6 +873,7 @@ struct ConsoleLogView: View {
                                 (Text("-- \(Self.time.string(from: entry.time))\n").foregroundStyle(style.secondary)
                                     + Text(ConsoleColors.text(entry, style: model.settings?.consoleColors == false ? nil : style, sql: model.queryLanguage == .sql)))
                                     .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(style[.commandLog])
                                     .textSelection(.enabled)
                                     .id(entry.id)
                             }

@@ -102,7 +102,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     private var isDark: Bool {
-        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        AppearanceStore.isDark(model.connection.look)
     }
 
     /// The style of this connection's windows in the appearance that is on now.
@@ -111,6 +111,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     private func applyAppearance() {
+        window?.appearance = AppearanceStore.mode(of: model.connection.look)?.appearance
         window?.apply(appearanceStore.windowAppearance(for: model.connection.look), tint: style.background.nsColor)
     }
 
@@ -302,6 +303,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             let id = item.representedObject as? String
             item.state = id == appearanceStore.style(for: model.connection.look, dark: false).id
                 || id == appearanceStore.style(for: model.connection.look, dark: true).id ? .on : .off
+        case #selector(AppCommands.followSystemTheme(_:)):
+            item.state = model.connection.look.mode == nil && appearanceStore.mode == .auto ? .on : .off
         case #selector(AppCommands.selectTabAtIndex(_:)):
             return model.tabs.indices.contains(item.tag - 1)
         case #selector(AppCommands.exportTables(_:)):
@@ -528,9 +531,17 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func chooseStyle(_ sender: Any?) {
-        if let id = (sender as? NSMenuItem)?.representedObject as? String, let style = AppStyle.named(id) {
+        if let id = (sender as? NSMenuItem)?.representedObject as? String, let style = appearanceStore.themes.style(id) {
+            // The theme shows at once: a dark one also while macOS is light, but only for this connection.
+            let changes = style.isDark != isDark
             model.setStyle(style)
+            if changes { model.setAppearance(style.isDark ? "dark" : "light") }
         }
+    }
+
+    @objc func followSystemTheme(_ sender: Any?) {
+        model.setAppearance(nil)
+        appearanceStore.mode = .auto
     }
 
     @objc func reloadWorkspace(_ sender: Any?) {

@@ -63,7 +63,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
     case asksParameters, parametersInQuotes, parameterFormat, parameterExample
     case autoSavesQueries, prefixesSchemas
     case layout, keyBinding, highlightsStatement, showsInvisibles
-    case lightStyle, darkStyle, opacity, blur
+    case appearanceMode, lightStyle, darkStyle, opacity, blur
+    case editorFont, tableFont, sidebarFont
     case defaultSafeMode, warnsWithoutWhere
     case shortcuts
     case version
@@ -78,7 +79,7 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .completeKey, .uppercasesKeywords, .closesPairs, .indentsWithTabs, .indentWidth, .keptTabs, .resultMode: .editor
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: .editor
         case .autoSavesQueries, .prefixesSchemas, .layout, .keyBinding, .highlightsStatement, .showsInvisibles: .editor
-        case .lightStyle, .darkStyle, .opacity, .blur: .themes
+        case .appearanceMode, .lightStyle, .darkStyle, .opacity, .blur, .editorFont, .tableFont, .sidebarFont: .themes
         case .defaultSafeMode, .warnsWithoutWhere: .security
         case .shortcuts: .keymap
         case .version: .about
@@ -124,6 +125,10 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .parametersInQuotes: "Allow searching for variables in quotes"
         case .parameterFormat: "Variable format"
         case .parameterExample: "Example"
+        case .appearanceMode: "Appearance"
+        case .editorFont: "SQL editor font and line height"
+        case .tableFont: "Data table font, size and padding"
+        case .sidebarFont: "Left sidebar font, size and padding"
         case .lightStyle: "Light style"
         case .darkStyle: "Dark style"
         case .opacity: "Opacity"
@@ -164,6 +169,8 @@ public enum SettingItem: String, CaseIterable, Sendable {
         case .highlightsStatement: "statement background"
         case .showsInvisibles: "whitespace spaces tabs line ends"
         case .asksParameters, .parametersInQuotes, .parameterFormat, .parameterExample: "parameters variables placeholder"
+        case .appearanceMode: "auto light dark theme"
+        case .editorFont, .tableFont, .sidebarFont: "typeface row spacing"
         case .lightStyle, .darkStyle: "theme color colour"
         case .opacity, .blur: "transparent transparency glass background"
         case .defaultSafeMode: "alert silent protection"
@@ -182,6 +189,9 @@ public final class SettingsModel {
     public var search = ""
     /// Says "Copied" for a moment after the version was copied.
     public var copied = false
+
+    /// Fonts & Themes.
+    public let themes = ThemeSettingsModel()
 
     public init() {}
 
@@ -251,6 +261,8 @@ struct SettingsView: View {
                 let items = model.items
                 if !model.isSearching, model.pane == .keymap {
                     KeymapPane(keymap: keymap)
+                } else if !model.isSearching, model.pane == .themes {
+                    ThemesPane(model: model.themes, appearance: appearance, themes: appearance.themes)
                 } else if items.isEmpty {
                     Text("No settings match \"\(model.search.trimmingCharacters(in: .whitespaces))\".")
                         .foregroundStyle(.secondary)
@@ -282,7 +294,7 @@ struct SettingsView: View {
                     .scrollIndicators(.visible)
                 }
                 if !model.isSearching { footer }
-                if model.isSearching || model.pane != .keymap { Spacer(minLength: 0) }
+                if model.isSearching || (model.pane != .keymap && model.pane != .themes) { Spacer(minLength: 0) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -366,11 +378,15 @@ struct SettingsView: View {
         case .parameterExample:
             Text(editor.parameterFormat.example).font(.callout.monospaced()).textSelection(.enabled)
                 .uiID("settings.parameterExample", text: editor.parameterFormat.example)
+        case .appearanceMode: choice($appearance.mode, id: "settings.appearanceMode")
+        case .editorFont: themesButton(.editor)
+        case .tableFont: themesButton(.table)
+        case .sidebarFont: themesButton(.application)
         case .lightStyle:
-            stylePicker($appearance.lightStyle, styles: AppStyle.light)
+            stylePicker($appearance.lightStyle, dark: false)
                 .uiID("settings.lightStyle")
         case .darkStyle:
-            stylePicker($appearance.darkStyle, styles: AppStyle.dark)
+            stylePicker($appearance.darkStyle, dark: true)
                 .uiID("settings.darkStyle")
         case .opacity:
             slider(
@@ -432,15 +448,7 @@ struct SettingsView: View {
             note("These apply to every table and query result.")
         case .editor:
             note("These apply to every SQL editor. The font size also follows ⌘+ and ⌘-. The tabular indent types line the keywords up in a column of fixed width and ignore the indent settings.")
-        case .themes:
-            note("A connection can have its own styles, opacity and blur: set them in its connection form. "
-                + "With \"Reduce transparency\" on in macOS, windows are solid.")
-            HStack {
-                Spacer()
-                Button("Reset to standard") { appearance.resetToStandard() }
-                    .uiID("settings.reset")
-            }
-        case .keymap:
+        case .themes, .keymap:
             EmptyView()
         case .security:
             note("The safe mode of a connection that exists is changed in its connection form or from the shield in its toolbar. "
@@ -451,6 +459,16 @@ struct SettingsView: View {
             Link("github.com/enf-alan/table-glass", destination: URL(string: "https://github.com/enf-alan/table-glass")!)
                 .uiID("settings.website")
         }
+    }
+
+    /// These are set where their effect shows.
+    private func themesButton(_ tab: ThemeSettingsModel.Tab) -> some View {
+        Button("Show \(tab.rawValue)") {
+            model.search = ""
+            model.pane = .themes
+            model.themes.tab = tab
+        }
+        .uiID("settings.show.\(tab.rawValue)")
     }
 
     private func choice<T: RawRepresentable & CaseIterable & Hashable>(_ value: Binding<T>, id: String) -> some View
@@ -493,18 +511,16 @@ struct SettingsView: View {
             .uiID(id, text: value.wrappedValue ? "on" : "off")
     }
 
-    private func stylePicker(_ selection: Binding<AppStyle>, styles: [AppStyle]) -> some View {
+    private func stylePicker(_ selection: Binding<AppStyle>, dark: Bool) -> some View {
         Picker("", selection: Binding(
             get: { selection.wrappedValue.id },
             set: { id in
-                if let style = AppStyle.named(id) {
+                if let style = appearance.themes.style(id) {
                     selection.wrappedValue = style
                 }
             }
         )) {
-            ForEach(styles, id: \.id) { style in
-                Text(style.name).tag(style.id)
-            }
+            ThemeChoices(themes: appearance.themes, dark: dark)
         }
         .labelsHidden()
         .frame(width: 200, alignment: .leading)

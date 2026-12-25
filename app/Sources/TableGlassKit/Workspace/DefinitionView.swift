@@ -330,7 +330,7 @@ struct DefinitionView: View {
                     let hint = model.isNew ? "⌘S creates it" : "Changed · ⌘S saves"
                     Text(hint)
                         .font(.callout)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(style[.warning])
                         .uiID("definition.pending", text: hint)
                 }
                 Spacer()
@@ -385,7 +385,7 @@ struct DefinitionView: View {
             VStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(style[.failure])
                 Text("The definition of \(model.item.name) could not be read")
                     .font(.headline)
                 Text(error)
@@ -404,14 +404,14 @@ struct DefinitionView: View {
             ZStack(alignment: .bottom) {
                 SQLTextView(
                     text: $model.text, selection: $model.selection, style: style, backslashEscapes: false, revision: model.textRevision,
-                    fontSize: EditorSettings.shared.fontSize, wrapLines: false, catalog: { workspace?.completionCatalog ?? CompletionCatalog() },
+                    fontSize: EditorSettings.shared.fontSize, fonts: .chosen, wrapLines: false, catalog: { workspace?.completionCatalog ?? CompletionCatalog() },
                     identifier: "definition.editor"
                 )
                 .uiID("definition.text", text: model.text)
                 if let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(style[.failure])
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)

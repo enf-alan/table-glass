@@ -94,7 +94,7 @@ struct FilterBarView: View {
                 if let problem = model.filterProblem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(style[.failure])
                         .lineLimit(2)
                         .textSelection(.enabled)
                         .uiID("filter.problem", text: problem)

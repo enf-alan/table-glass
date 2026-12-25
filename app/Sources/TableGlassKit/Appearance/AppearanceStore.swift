@@ -1,5 +1,21 @@
+import AppKit
 import Foundation
 import Observation
+
+/// Whether windows follow macOS between light and dark.
+public enum AppearanceMode: String, CaseIterable, Sendable {
+    case auto = "Auto"
+    case light = "Always light"
+    case dark = "Always dark"
+
+    @MainActor public var appearance: NSAppearance? {
+        switch self {
+        case .auto: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
 
 /// Holds the window appearance and remembers it between launches.
 @MainActor
@@ -10,21 +26,29 @@ public final class AppearanceStore {
         static let blur = "appearance.window.blur"
         static let lightStyle = "appearance.style.light"
         static let darkStyle = "appearance.style.dark"
+        static let mode = "appearance.mode"
     }
+
+    private var lightID: String { didSet { defaults.set(lightID, forKey: Key.lightStyle) } }
+    private var darkID: String { didSet { defaults.set(darkID, forKey: Key.darkStyle) } }
 
     /// The style of windows that have no style of their own, in light appearance.
     public var lightStyle: AppStyle {
-        didSet {
-            guard lightStyle != oldValue else { return }
-            defaults.set(lightStyle.id, forKey: Key.lightStyle)
-        }
+        get { usable(lightID, dark: false) ?? themes.style(AppStyle.standardLight.id) ?? AppStyle.standardLight }
+        set { if newValue.id != lightID { lightID = newValue.id } }
     }
 
     /// The same, in dark appearance.
     public var darkStyle: AppStyle {
+        get { usable(darkID, dark: true) ?? themes.style(AppStyle.standardDark.id) ?? AppStyle.standardDark }
+        set { if newValue.id != darkID { darkID = newValue.id } }
+    }
+
+    public var mode: AppearanceMode {
         didSet {
-            guard darkStyle != oldValue else { return }
-            defaults.set(darkStyle.id, forKey: Key.darkStyle)
+            guard mode != oldValue else { return }
+            defaults.set(mode.rawValue, forKey: Key.mode)
+            onMode?(mode)
         }
     }
 
@@ -36,29 +60,62 @@ public final class AppearanceStore {
         }
     }
 
+    /// The app sets its windows to the mode here.
+    @ObservationIgnored var onMode: ((AppearanceMode) -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored public let themes: ThemeStore
 
-    public init(defaults: UserDefaults = .standard) {
+    /// `themes`: the app's own themes, or none of the user's when other defaults are given (tests).
+    public init(defaults: UserDefaults = .standard, themes: ThemeStore? = nil) {
         self.defaults = defaults
+        self.themes = themes ?? (defaults === UserDefaults.standard ? .shared : ThemeStore(folder: nil))
         let opacity = Self.number(defaults, Key.opacity)
         let blur = Self.number(defaults, Key.blur)
         appearance = WindowAppearance(
             opacity: opacity ?? WindowAppearance.standard.opacity,
             blur: blur ?? WindowAppearance.standard.blur
         )
-        let light = AppStyle.named(defaults.string(forKey: Key.lightStyle))
-        let dark = AppStyle.named(defaults.string(forKey: Key.darkStyle))
-        lightStyle = light.flatMap { $0.isDark ? nil : $0 } ?? AppStyle.standardLight
-        darkStyle = dark.flatMap { $0.isDark ? $0 : nil } ?? AppStyle.standardDark
+        lightID = defaults.string(forKey: Key.lightStyle) ?? AppStyle.standardLight.id
+        darkID = defaults.string(forKey: Key.darkStyle) ?? AppStyle.standardDark.id
+        mode = defaults.string(forKey: Key.mode).flatMap(AppearanceMode.init) ?? .auto
+    }
+
+    /// The style with this id, when it is there and of this kind.
+    private func usable(_ id: String?, dark: Bool) -> AppStyle? {
+        themes.style(id).flatMap { $0.isDark == dark ? $0 : nil }
     }
 
     /// The style for a window: the connection's own choice, else the default.
     public func style(for look: ConnectionLook?, dark: Bool) -> AppStyle {
-        let own = AppStyle.named(dark ? look?.darkStyle : look?.lightStyle)
-        if let own, own.isDark == dark {
-            return own
+        usable(dark ? look?.darkStyle : look?.lightStyle, dark: dark) ?? (dark ? darkStyle : lightStyle)
+    }
+
+    /// The mode a look asks for by itself; `nil` follows the app.
+    public static func mode(of look: ConnectionLook?) -> AppearanceMode? {
+        switch look?.mode {
+        case "light": .light
+        case "dark": .dark
+        default: nil
         }
-        return dark ? darkStyle : lightStyle
+    }
+
+    /// Whether a window with this look is dark now.
+    public static func isDark(_ look: ConnectionLook?) -> Bool {
+        switch mode(of: look) {
+        case .light: false
+        case .dark: true
+        default: isDark
+        }
+    }
+
+    /// Whether windows are dark now.
+    public static var isDark: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    /// A theme that was picked in the menu is shown at once: a dark one also while macOS is light.
+    public func show(_ style: AppStyle) {
+        if style.isDark != Self.isDark || mode != .auto { mode = style.isDark ? .dark : .light }
     }
 
     /// Opacity and blur for a window: the connection's own values, else the defaults.
@@ -85,5 +142,6 @@ public final class AppearanceStore {
         appearance = .standard
         lightStyle = AppStyle.standardLight
         darkStyle = AppStyle.standardDark
+        mode = .auto
     }
 }
