@@ -190,6 +190,11 @@ struct WorkspaceView: View {
                 }
             case .overview:
                 ItemOverviewView(model: model, style: style)
+            case .diagram:
+                if let diagram = model.diagrams[tab.id] {
+                    DiagramView(model: diagram, workspace: model, style: style)
+                        .id(ObjectIdentifier(diagram))
+                }
             case .item(let name):
                 if let grid = model.grids[tab.id] {
                     TableContentView(model: grid, style: style)
@@ -639,6 +644,7 @@ private struct TabButton: View {
         case .newTable: "tablecells.badge.ellipsis"
         case .definition: "curlybraces"
         case .overview: "list.bullet.rectangle"
+        case .diagram: "rectangle.connected.to.line.below"
         }
     }
 }
@@ -815,7 +821,7 @@ struct ItemMenu: View {
         }
         Divider()
         Button("Item overview") { model.openItemOverview() }.disabled(!model.hasItemOverview)
-        later("Show Diagram")
+        Button("Show Diagram") { model.openDiagram() }.disabled(!model.hasDiagram)
         Divider()
         Button("Copy name") {
             NSPasteboard.general.clearContents()

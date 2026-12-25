@@ -16,6 +16,8 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case definition(title: String)
         /// "Item overview": the list of all items with their details.
         case overview
+        /// "Show Diagram": the tables and their foreign keys, drawn.
+        case diagram
     }
 
     public let id: UUID
@@ -42,6 +44,7 @@ public struct WorkspaceTab: Identifiable, Equatable, Sendable {
         case .newTable: return "New Table"
         case .definition(let title): return title
         case .overview: return "Item overview"
+        case .diagram: return "Diagram"
         }
     }
 }
@@ -374,6 +377,10 @@ public final class WorkspaceModel {
         }
     }
     public internal(set) var users: UsersModel?
+
+    // MARK: Diagram (see Diagram.swift)
+
+    public internal(set) var diagrams: [UUID: DiagramModel] = [:]
 
     // MARK: Item overview (see ItemOverview.swift)
 
@@ -796,6 +803,8 @@ public final class WorkspaceModel {
         grids = grids.filter { itemTabs.contains($0.key) }
 
         tabItems = tabItems.filter { itemTabs.contains($0.key) }
+        let drawing = Set(tabs.filter { $0.kind == .diagram }.map(\.id))
+        diagrams = diagrams.filter { drawing.contains($0.key) }
         let defining = Set(tabs.filter { if case .definition = $0.kind { true } else { false } }.map(\.id))
         definitions = definitions.filter { itemTabs.contains($0.key) || defining.contains($0.key) }
         let making = Set(tabs.filter { $0.kind == .newTable }.map(\.id))
@@ -973,7 +982,7 @@ public final class WorkspaceModel {
                 tabs[index].customName = nil
                 attachGrid(to: tabs[index].id, item)
                 return
-            case .query, .definition, .overview:
+            case .query, .definition, .overview, .diagram:
                 break
             }
         }

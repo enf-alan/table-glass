@@ -974,3 +974,144 @@ struct ImportOptionTests {
         #expect(table.rows.isEmpty)
     }
 }
+
+/// Answers the diagram's two statements.
+private final class DiagramRunner: QueryRunning, @unchecked Sendable {
+    var columns: [[GridValue]] = []
+    var keys: [[GridValue]] = []
+    var failure: String?
+
+    func run(sql: String, maxRows: Int?) async -> QueryOutcome {
+        if let failure { return QueryOutcome(failure: failure) }
+        let four = (0..<4).map { GridColumn(name: "c\($0)", typeName: "text") }
+        return QueryOutcome(results: [QueryResult(columns: four, rows: sql.contains("from_table") ? keys : columns)])
+    }
+    func cancelQuery() async {}
+    var usesBackslashEscapes: Bool { false }
+}
+
+@MainActor
+@Suite("Diagram")
+struct DiagramTests {
+    private func column(_ table: String, _ name: String, key: GridValue = .bool(false)) -> [GridValue] {
+        [.text(table), .text(name), .text("int"), key]
+    }
+
+    private func runner() -> DiagramRunner {
+        let runner = DiagramRunner()
+        runner.columns = [
+            column("customers", "id", key: .bool(true)),
+            column("orders", "id", key: .text("1")), column("orders", "customer_id"),
+            column("order_items", "order_id", key: .number("1")), column("order_items", "note"),
+            column("logs", "id", key: .text("t")), column("logs", "parent_id"),
+            column("alone", "x", key: .number("0")),
+        ]
+        runner.keys = [
+            [.text("orders"), .text("customer_id"), .text("customers"), .text("id")],
+            [.text("order_items"), .text("order_id"), .text("orders"), .text("id")],
+            [.text("logs"), .text("parent_id"), .text("logs"), .null],
+            [.text("orders"), .text("customer_id"), .text("customers"), .text("id")],
+            [.text("orders"), .text("x"), .text("gone_table"), .text("id")],
+        ]
+        return runner
+    }
+
+    private func model(_ runner: DiagramRunner, _ defaults: UserDefaults, place: String = "a/db") -> DiagramModel {
+        DiagramModel(runner: runner, driver: .postgres, defaults: defaults, place: place, title: "db")
+    }
+
+    @Test("SQL engines have both statements; the others have none")
+    func statements() {
+        for driver in [Driver.postgres, .mysql, .mariadb, .sqlite] {
+            #expect(Diagram.columnsSQL(for: driver)?.contains("table_name") == true)
+            #expect(Diagram.linksSQL(for: driver)?.contains("from_table") == true)
+        }
+        #expect(Diagram.columnsSQL(for: .redis) == nil && Diagram.linksSQL(for: .mongodb) == nil)
+    }
+
+    @Test("Tables, keys and links are read; a link is kept once and only to a table that is drawn")
+    func reads() async throws {
+        let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = model(runner(), defaults)
+        await model.load()
+        #expect(model.tables.map(\.name) == ["customers", "orders", "order_items", "logs", "alone"])
+        #expect(model.tables[1].columns.map(\.isKey) == [true, false] && model.tables[1].columns.map(\.isForeign) == [false, true])
+        #expect(model.tables[4].columns[0].isKey == false)
+        #expect(model.links.count == 3)
+        #expect(model.summary == "5 tables, 3 foreign key columns")
+        #expect(Diagram.levels(model.tables, model.links) == ["customers": 0, "orders": 1, "order_items": 2, "logs": 0, "alone": 0])
+        // Parents left of children; the table with no link after them all.
+        let x = model.positions.mapValues(\.x)
+        #expect(try #require(x["customers"]) < #require(x["orders"]) && #require(x["orders"]) < #require(x["order_items"]))
+        #expect(try #require(x["alone"]) > #require(x["order_items"]))
+        #expect(model.positions["customers"]?.x == model.positions["logs"]?.x)
+        // No two boxes on top of each other.
+        for a in model.tables {
+            for b in model.tables where a.name < b.name {
+                let first = CGRect(origin: try #require(model.positions[a.name]), size: Diagram.size(of: a))
+                let second = CGRect(origin: try #require(model.positions[b.name]), size: Diagram.size(of: b))
+                #expect(!first.intersects(second), "\(a.name) and \(b.name)")
+            }
+        }
+        #expect(model.canvas.width > 900)
+        #expect(model.ends(of: model.links[0]) != nil)
+    }
+
+    @Test("A moved table stays moved after a refresh and a reopen, per database, until Reset layout")
+    func moves() async throws {
+        let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = model(runner(), defaults)
+        await first.load()
+        let start = try #require(first.positions["orders"])
+        first.zoomOut()
+        #expect(first.zoom == 0.75)
+        first.drag("orders", translation: CGSize(width: 75, height: 30))
+        first.drag("orders", translation: CGSize(width: 150, height: 60))
+        first.endDrag()
+        // On screen 150 points at 75% are 200 points of the diagram.
+        #expect(first.positions["orders"] == CGPoint(x: start.x + 200, y: start.y + 80))
+        first.drag("customers", translation: CGSize(width: -5000, height: -5000))
+        first.endDrag()
+        #expect(first.positions["customers"] == .zero)
+        await first.load()
+        #expect(first.positions["orders"] == CGPoint(x: start.x + 200, y: start.y + 80))
+
+        let again = model(runner(), defaults)
+        await again.load()
+        #expect(again.positions["orders"] == CGPoint(x: start.x + 200, y: start.y + 80))
+        let other = model(runner(), defaults, place: "b/db")
+        await other.load()
+        #expect(other.positions["orders"] == start)
+        again.resetLayout()
+        #expect(again.positions["orders"] == start)
+        #expect((defaults.dictionary(forKey: DiagramModel.positionsKey) ?? [:]).isEmpty)
+    }
+
+    @Test("Zoom stops at its ends; a failure is shown; a long table counts what it leaves out")
+    func edges() async throws {
+        let suite = "tableglass.tests.diagram.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let failing = runner()
+        failing.failure = "permission denied"
+        let model = model(failing, defaults)
+        await model.load()
+        #expect(model.problem == "permission denied" && model.hasLoaded)
+        for _ in 0..<10 { model.zoomIn() }
+        #expect(model.zoom == 2 && !model.canZoomIn)
+        for _ in 0..<10 { model.zoomOut() }
+        #expect(model.zoom == 0.25 && !model.canZoomOut)
+        let long = DiagramTable(name: "t", columns: (0..<40).map { .init(name: "c\($0)", type: "int", isKey: false) })
+        let short = DiagramTable(name: "s", columns: (0..<24).map { .init(name: "c\($0)", type: "int", isKey: false) })
+        #expect(Diagram.size(of: long).height == Diagram.size(of: short).height + Diagram.rowHeight)
+        // A circle of keys ends.
+        let circle = [DiagramLink(fromTable: "a", fromColumn: "x", toTable: "b", toColumn: "y"), DiagramLink(fromTable: "b", fromColumn: "y", toTable: "a", toColumn: "x")]
+        let two = [DiagramTable(name: "a", columns: []), DiagramTable(name: "b", columns: [])]
+        #expect(Diagram.levels(two, circle).count == 2)
+        #expect(WorkspaceTab(kind: .diagram).title == "Diagram")
+    }
+}
