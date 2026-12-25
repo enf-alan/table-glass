@@ -34,7 +34,7 @@ TableGlass is an independent project. It is not affiliated with TablePlus or its
 
 ## Status
 
-Version 0.2.0. The functions above are built and tested against real servers in containers.
+Version 0.2.1. The functions above are built and tested against real servers in containers.
 
 [PARITY.md](PARITY.md) lists every function of TablePlus the app has to match, row by row. A row counts as done only after the same operation was done in both apps, so most rows are still open there even where the function is built; the section "Compared with the running app" at its top says what was compared and what is not built yet.
 
