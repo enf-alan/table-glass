@@ -60,6 +60,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
 
         followAppearance()
         followTitle()
+        followChanges()
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.applyAppearance() }
         }
@@ -128,6 +129,19 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             window?.title = model.windowTitle
         } onChange: { [weak self] in
             Task { @MainActor in self?.followTitle() }
+        }
+    }
+
+    /// Commit, Preview and Discard in the toolbar follow the changes at once, not only at the next event.
+    private func followChanges() {
+        withObservationTracking {
+            _ = isAvailable(#selector(AppCommands.commitChanges(_:)))
+            _ = isAvailable(#selector(AppCommands.discardChanges(_:)))
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.window?.toolbar?.validateVisibleItems()
+                self?.followChanges()
+            }
         }
     }
 
@@ -372,7 +386,9 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             return pendingInFront || model.currentQuery != nil || model.hasPendingItemOperations || model.currentDefinition?.canSave == true || model.currentObject?.canSave == true
         case #selector(AppCommands.discardChanges(_:)), #selector(AppCommands.previewChanges(_:)):
             return pendingInFront || model.hasPendingItemOperations
-        case #selector(AppCommands.showTableData(_:)), #selector(AppCommands.showTableStructure(_:)):
+        case #selector(AppCommands.showTableData(_:)):
+            return model.currentGrid?.structure != nil || model.currentGrid?.documentView != nil
+        case #selector(AppCommands.showTableStructure(_:)):
             return model.currentGrid?.structure != nil
         case #selector(AppCommands.saveAs(_:)):
             return model.currentQuery != nil
@@ -464,7 +480,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         } else if isInItemList {
             model.askSelected(.delete)
         } else if let grid = model.currentGrid, grid.isEditable, !grid.selectedRows.isEmpty {
-            grid.deleteSelectedRows()
+            if let documents = grid.documentView, documents.shown != .data { documents.deleteSelection() } else { grid.deleteSelectedRows() }
         }
     }
     @objc func showUserManagement(_ sender: Any?) { model.openUserManagement() }
@@ -557,6 +573,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             structure.focusSearch()
             return
         }
+        if let documents = model.currentGrid?.documentView, documents.shown != .data { return documents.focusSearch() }
         model.currentGrid?.toggleFilterBar()
     }
 
@@ -701,7 +718,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
             Task { await definition.save() }
             return
         }
-        window?.makeFirstResponder(nil)
+        // The text of a document is taken over by the commit itself and keeps the keyboard.
+        if model.currentGrid?.shownRows != .json { window?.makeFirstResponder(nil) }
         if let structure = model.currentStructure {
             Task { await structure.commit() }
         } else if let grid = model.currentGrid {
@@ -755,7 +773,7 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
         } else if let structure = model.currentStructure {
             structure.add()
         } else {
-            model.currentGrid?.addRow()
+            model.currentGrid?.addRowInView()
         }
     }
 
@@ -774,6 +792,8 @@ final class WorkspaceWindowController: NSWindowController, NSToolbarDelegate, NS
     }
 
     @objc func toggleFilterBar(_ sender: Any?) {
+        // ⌘F looks in the Json and Tree views; the filter bar has its button there.
+        if let documents = model.currentGrid?.documentView, documents.shown != .data { return documents.focusSearch() }
         model.currentGrid?.toggleFilterBar()
     }
 
@@ -842,6 +862,12 @@ final class WorkspaceWindow: NSWindow {
         if keys == .control, event.charactersIgnoringModifiers?.lowercased() == "g",
            let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, !grid.columns.isEmpty {
             grid.openJumpBar()
+            return true
+        }
+        // ⌘Z and ⇧⌘Z in the Json and Tree views, also when nothing in the window has the keyboard.
+        if keys == .command || keys == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z", !(firstResponder is NSText),
+           let grid = (windowController as? WorkspaceWindowController)?.model.currentGrid, grid.shownRows != .data {
+            keys == .command ? grid.undo() : grid.redo()
             return true
         }
         // ⌘⌫ in the item list.

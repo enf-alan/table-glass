@@ -36,6 +36,11 @@ struct SQLTextView: NSViewRepresentable {
     /// "NORMAL", "INSERT" and so on, with the command being typed.
     var onVimState: (String) -> Void = { _ in }
     var onSave: () -> Void = {}
+    /// Told the height of the text. The view is then as high as its text, and the wheel scrolls what is around it.
+    var onHeight: ((CGFloat) -> Void)?
+    var onFocus: () -> Void = {}
+    /// Counts up to give the text the keyboard.
+    var focusRequest = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -91,6 +96,11 @@ struct SQLTextView: NSViewRepresentable {
         context.coordinator.colour()
         applyWrap(scroll, view)
         context.coordinator.setVim(vim)
+        if onHeight != nil {
+            scroll.hasVerticalScroller = false
+            scroll.verticalScrollElasticity = .none
+        }
+        if focusRequest > 0 { context.coordinator.takeKeyboard() }
         return container
     }
 
@@ -103,10 +113,19 @@ struct SQLTextView: NSViewRepresentable {
         let failureChanged = coordinator.parent.failure != failure
         let wrapChanged = coordinator.parent.wrapLines != wrapLines
         let marksChanged = coordinator.parent.showsInvisibles != showsInvisibles || (coordinator.parent.currentStatement == nil) != (currentStatement == nil)
+        let wantsKeyboard = focusRequest > coordinator.parent.focusRequest
         coordinator.parent = self
         guard let view = coordinator.view else { return }
+        if view.isEditable == readOnly { view.isEditable = !readOnly }
+        if wantsKeyboard { coordinator.takeKeyboard() }
         if view.string != text {
+            let caret = view.selectedRange().location
             view.string = text
+            if onHeight != nil {
+                // The text of a document that was saved: the caret stays, and ⌘Z does not reach into the old text.
+                view.undoManager?.removeAllActions()
+                view.setSelectedRange(NSRange(location: min(caret, (text as NSString).length), length: 0))
+            }
             coordinator.colour()
         } else if styleChanged || fontChanged {
             coordinator.colour()
@@ -164,6 +183,25 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         var editRevision = 0
+
+        /// The caret goes to the end of a text, but into the brackets of an empty document.
+        func takeKeyboard() {
+            DispatchQueue.main.async { [weak self] in
+                guard let view = self?.view, let window = view.window else { return }
+                window.makeFirstResponder(view)
+                view.setSelectedRange(NSRange(location: view.string == "{}" ? 1 : (view.string as NSString).length, length: 0))
+            }
+        }
+
+        private var height: CGFloat = 0
+
+        func measure() {
+            guard let onHeight = parent.onHeight, let view, let layout = view.layoutManager, let container = view.textContainer else { return }
+            let new = ceil(layout.usedRect(for: container).height + view.textContainerInset.height * 2)
+            guard new != height else { return }
+            height = new
+            DispatchQueue.main.async { onHeight(new) }
+        }
 
         // MARK: Marks beside and behind the text
 
@@ -399,6 +437,7 @@ struct SQLTextView: NSViewRepresentable {
                 case _ where isKey: colour = style.ns(.jsonKey)
                 case .word:
                     colour = style.ns(EditorColors.word(token.range, in: text, sql: parent.sql))
+                case .string, .quotedName where !parent.sql: colour = style.ns(.singleQuoted)
                 case .string: colour = style.ns(text.character(at: token.range.location) == 34 ? .doubleQuoted : .singleQuoted)
                 case .number: colour = style.ns(.number)
                 case .comment: colour = style.ns(.comment)
@@ -645,7 +684,9 @@ final class EditorTextView: NSTextView {
 
     func findBracketPair() {
         let range = selectedRange()
-        let found = range.length == 0 && carets.count < 2 ? EditorColors.bracketPair(at: range.location, in: string as NSString) : []
+        // Of several texts below each other only the one being edited marks its brackets.
+        let marks = coordinator?.parent.onHeight == nil || window?.firstResponder === self
+        let found = marks && range.length == 0 && carets.count < 2 ? EditorColors.bracketPair(at: range.location, in: string as NSString) : []
         guard found != brackets else { return }
         brackets = found
         needsDisplay = true
@@ -937,7 +978,17 @@ final class EditorTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         coordinator?.hideSuggestions()
+        if coordinator?.parent.onHeight != nil, !brackets.isEmpty {
+            brackets = []
+            needsDisplay = true
+        }
         return super.resignFirstResponder()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { coordinator?.parent.onFocus() }
+        return took
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -947,6 +998,11 @@ final class EditorTextView: NSTextView {
 
     override func scrollWheel(with event: NSEvent) {
         coordinator?.hideSuggestions()
+        // As high as its text it has nothing to scroll itself.
+        if coordinator?.parent.onHeight != nil {
+            enclosingScrollView?.nextResponder?.scrollWheel(with: event)
+            return
+        }
         super.scrollWheel(with: event)
     }
 }
@@ -956,6 +1012,7 @@ extension EditorTextView: @preconcurrency NSLayoutManagerDelegate {
     /// Lines moved (wrapping, text size, window width): the numbers and the statement's background move with them.
     func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor textContainer: NSTextContainer?, atEnd layoutFinishedFlag: Bool) {
         gutter?.needsDisplay = true
+        if layoutFinishedFlag { coordinator?.measure() }
         if statement != nil { needsDisplay = true }
     }
 

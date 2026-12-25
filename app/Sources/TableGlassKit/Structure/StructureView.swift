@@ -7,8 +7,10 @@ struct TableModePicker: View {
 
     var body: some View {
         Picker("View", selection: Binding(
-            get: { grid.showsDefinition ? 3 : !grid.showsStructure ? 0 : grid.structure?.section == .indexes ? 2 : 1 },
+            get: { grid.shownRows == .json ? 4 : grid.shownRows == .tree ? 5 : grid.showsDefinition ? 3 : !grid.showsStructure ? 0 : grid.structure?.section == .indexes ? 2 : 1 },
             set: { choice in
+                grid.documentView?.show(choice == 4 ? .json : choice == 5 ? .tree : .data)
+                if choice > 3 { return }
                 grid.showsDefinition = choice == 3
                 if choice == 3 {
                     grid.showsStructure = false
@@ -19,15 +21,22 @@ struct TableModePicker: View {
             }
         )) {
             Text("Data").tag(0)
-            Text("Structure").tag(1)
-            // A view has no indexes of its own.
-            if grid.structure?.readOnlyReason == nil { Text("Index").tag(2) }
+            if grid.documentView != nil {
+                Text("Json").tag(4)
+                Text("Tree").tag(5)
+            }
+            if grid.structure != nil || grid.documentView == nil {
+                Text("Structure").tag(1)
+                // A view has no indexes of its own.
+                if grid.structure?.readOnlyReason == nil { Text("Index").tag(2) }
+            }
             if grid.viewDefinition != nil { Text("DDL").tag(3) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .disabled(grid.structure == nil)
+        .disabled(grid.structure == nil && grid.documentView == nil)
+        .uiID("grid.mode", text: grid.shownRows.rawValue)
         .help("Show the rows (⌃⌘[), the structure (⌃⌘]) or the indexes of the table")
     }
 }

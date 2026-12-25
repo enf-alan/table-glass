@@ -318,6 +318,7 @@ public final class WorkspaceModel {
                 guard let self, let grid, let sent = grid.readStatements else { return }
                 self.logStatement(page ? sent.page : sent.count, kind: .background)
             }
+            grid.documentView?.showSidebar = { [weak self] in self?.showsDetail = true }
             grid.confirm = { [weak self] statements in await self?.confirmSending(statements) ?? true }
             if let editor = backend as? StructureEditing {
                 let structure = StructureModel(
@@ -644,7 +645,9 @@ public final class WorkspaceModel {
 
     /// Shows the rows or the structure of the table in the tab in front.
     public func showStructure(_ shows: Bool) {
-        guard let grid = currentGrid, grid.structure != nil else { return }
+        guard let grid = currentGrid else { return }
+        if !shows { grid.documentView?.show(.data) }
+        guard grid.structure != nil else { return }
         grid.showsDefinition = false
         grid.showsStructure = shows
     }

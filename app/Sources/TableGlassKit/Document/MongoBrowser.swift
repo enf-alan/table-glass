@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shows the documents of a collection as rows, one column per top level field.
-public final class MongoBrowser: TableBrowsing, @unchecked Sendable {
+public final class MongoBrowser: DocumentBrowsing, @unchecked Sendable {
     private let link: MongoCommanding
     private let lock = NSLock()
     /// By collection: the `_id` of each row that was read, by the text its cell shows.
@@ -17,6 +17,14 @@ public final class MongoBrowser: TableBrowsing, @unchecked Sendable {
         defer { lock.unlock() }
         return work()
     }
+
+    public var fieldsAreOpen: Bool { true }
+
+    public func jsonValue(of cell: GridValue, table: String, column: String) throws -> JSONValue {
+        try MongoText.value(cell, as: locked { kinds[table]?[column] } ?? .unknown, field: column)
+    }
+
+    public func cell(of value: JSONValue) -> GridValue { MongoText.cell(value) }
 
     public func columnInfo(table: String, schema: String?) async throws -> [GridColumnInfo] {
         let known = locked { kinds[table] ?? [:] }
@@ -44,7 +52,7 @@ public final class MongoBrowser: TableBrowsing, @unchecked Sendable {
         if names.isEmpty { names = ["_id"] }
         return GridPage(
             columns: names.map { GridColumn(name: $0, typeName: MongoText.typeName(all[$0] ?? .unknown)) },
-            rows: MongoText.rows(of: documents, columns: names)
+            rows: MongoText.rows(of: documents, columns: names), documents: documents
         )
     }
 
