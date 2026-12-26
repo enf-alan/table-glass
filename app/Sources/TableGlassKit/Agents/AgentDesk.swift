@@ -14,6 +14,8 @@ public struct AgentEnvironment {
     var link: (SavedConnection, String?) -> WorkspaceModel
     var show: (WorkspaceModel) -> Void
     var isLocked: () -> Bool = { false }
+    /// The connection list, for the tools that change it.
+    var library: AgentLibrary?
 }
 
 /// Who asks, and what it may do.

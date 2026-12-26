@@ -199,10 +199,10 @@ final class ConnectionQuestion {
         self.answer = answer
     }
 
-    /// Room for the lines of the detail, up to eight; more scrolls.
+    /// Room for the lines of the detail, up to fourteen; more scrolls.
     var detailHeight: CGFloat {
         let lines = detail.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ($1.count + 51) / 52) }
-        return CGFloat(min(max(lines, 1), 8)) * 17 + 18
+        return CGFloat(min(max(lines, 1), 14)) * 17 + 18
     }
 
     /// Answers once; closing the window after a button changes nothing.
@@ -278,10 +278,21 @@ public final class ConnectionQuestionWindows: ConnectionAsking {
     }
 
     public func confirm(title: String, message: String, detail: String, button: String) async -> Bool {
-        await Self.ask { ConnectionQuestion(title: title, message: message, detail: detail, button: button, asksForText: false, answer: $0) } != nil
+        let wait = Wait()
+        return await withTaskCancellationHandler {
+            await Self.ask { answer in
+                let question = ConnectionQuestion(title: title, message: message, detail: detail, button: button, asksForText: false, answer: answer)
+                wait.question = question
+                if wait.isOver { DispatchQueue.main.async { question.finish(false) } }
+                return question
+            } != nil
+        } onCancel: {
+            // Who asked is gone: a "yes" would do nothing any more.
+            Task { @MainActor in wait.end() }
+        }
     }
 
-    /// The question of a wait, which may be over before its window is there.
+    /// A question that goes away with its task, which may be over before its window is there.
     @MainActor
     private final class Wait {
         var question: ConnectionQuestion?

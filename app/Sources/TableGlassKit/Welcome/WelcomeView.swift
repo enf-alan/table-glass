@@ -320,6 +320,8 @@ struct WelcomeView: View {
 
     @ViewBuilder
     private func sourceMenu(_ source: ConnectionSource) -> some View {
+        openAllButton(source.id)
+        Divider()
         newMenu
         Divider()
         Button("Reload") { source.store.load() }
@@ -329,13 +331,20 @@ struct WelcomeView: View {
         Button("Remove from the List...") { model.requestDelete(source.id) }
     }
 
+    private func openAllButton(_ group: UUID) -> some View {
+        Button("Open All") { model.openAll(group) }
+            .disabled(model.connectingID != nil || model.store.connections(inGroup: group).isEmpty)
+    }
+
     @ViewBuilder
     private func itemMenu(_ id: UUID) -> some View {
         let isGroup = model.store.group(id) != nil
-        if !isGroup {
+        if isGroup {
+            openAllButton(id)
+        } else {
             Button("Connect") { model.open(id) }
-            Divider()
         }
+        Divider()
         newMenu
         Divider()
         Button("Edit...") { model.edit(id) }

@@ -59,6 +59,8 @@ public final class WelcomeModel {
     /// Opens a workspace for a connection.
     /// It returns `nil` once the workspace is open, or the reason it could not connect.
     @ObservationIgnored public var connect: @MainActor (SavedConnection) async -> String? = { _ in nil }
+    /// Opens connections side by side in one window, and names those that could not be opened.
+    @ObservationIgnored public var connectTogether: @MainActor ([SavedConnection]) async -> [OpenFailure] = { _ in [] }
     /// The connection being opened from the list; its row shows that.
     public private(set) var connectingID: UUID?
 
@@ -171,6 +173,17 @@ public final class WelcomeModel {
             ) {}
         }
     }
+
+    /// "Open All" on a group: its connections in one window. Those that fail are named, and the others open.
+    public func openAllNow(_ group: UUID) async {
+        let connections = store.connections(inGroup: group)
+        guard connectingID == nil, !connections.isEmpty else { return }
+        connectingID = group
+        defer { connectingID = nil }
+        if let problem = OpenFailure.message(await connectTogether(connections)) { tell(problem.title, problem.text) }
+    }
+
+    public func openAll(_ group: UUID) { Task { await openAllNow(group) } }
 
     public func open(_ id: UUID) {
         if store.connection(id) != nil {
