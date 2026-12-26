@@ -156,6 +156,13 @@ struct WorkspaceView: View {
         } message: {
             Text(model.itemProblem ?? "")
         }
+        .alert("This could not be done", isPresented: Binding(
+            get: { model.lastProblem != nil }, set: { if !$0 { model.lastProblem = nil } }
+        )) {
+            Button("OK") { model.lastProblem = nil }
+        } message: {
+            Text(model.lastProblem ?? "")
+        }
         .alert("Rename Tab", isPresented: Binding(
             get: { model.renaming != nil },
             set: { if !$0 { model.renaming = nil } }

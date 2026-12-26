@@ -7,6 +7,7 @@ private final class CareServer: WorkspaceBackend, TableBrowsing, RowEstimating, 
     var total = 1000
     var guess: Int?
     var isGone = false
+    var refusesList = false
     private(set) var counts = 0
     private(set) var pings = 0
     private(set) var applied = 0
@@ -14,7 +15,9 @@ private final class CareServer: WorkspaceBackend, TableBrowsing, RowEstimating, 
     var browser: TableBrowsing? { self }
     func serverVersion() async throws -> String { "Test 1" }
     func loadItems() async throws -> [SidebarSection] {
-        [SidebarSection(title: "Tables", items: ["orders", "people"].map { SidebarItem(name: $0, kind: .table, group: "Tables") })]
+        try check()
+        if refusesList { throw ConnectionFailure("permission denied") }
+        return [SidebarSection(title: "Tables", items: ["orders", "people"].map { SidebarItem(name: $0, kind: .table, group: "Tables") })]
     }
     func disconnect() async {}
     func cipher() async -> String { "TLS_AES" }
@@ -165,6 +168,36 @@ struct LinkTests {
         await model.checkLink()
         #expect(server.pings == 1)
         #expect(model.link == .connected)
+    }
+
+    @Test("An item list that cannot be read is said; a connection that is gone only asks to reconnect")
+    func unreadableList() async {
+        let refusing = CareServer()
+        let open = await workspace(refusing)
+        refusing.refusesList = true
+        await open.reloadItems()
+        #expect(open.lastProblem?.contains("permission denied") == true)
+        #expect(open.link == .connected && !open.asksToReconnect)
+
+        let gone = CareServer()
+        let lost = await workspace(gone)
+        gone.isGone = true
+        await lost.reloadItems()
+        #expect(lost.asksToReconnect)
+        #expect(lost.lastProblem == nil)
+    }
+
+    @Test("Every connection that could not be opened is named; one the user cancelled is not")
+    func failedConnections() {
+        let failures = [("Shop", "no server"), ("Cache", ""), ("Books", "wrong password")].map { name, reason in
+            var connection = SavedConnection(driver: .postgres)
+            connection.name = name
+            return OpenFailure(connection: connection, reason: reason)
+        }
+        #expect(OpenFailure.message(failures)?.title == "2 connections could not be opened")
+        #expect(OpenFailure.message(failures)?.text == "Shop: no server\n\nBooks: wrong password")
+        #expect(OpenFailure.message([failures[0]])?.title == "Could not connect to Shop")
+        #expect(OpenFailure.message([failures[1]]) == nil)
     }
 
     @Test("An idle connection is asked for a sign of life, unless that is switched off")
