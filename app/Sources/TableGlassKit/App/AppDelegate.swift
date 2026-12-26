@@ -262,12 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let outcome = await openTogether(connections)
             // The welcome window goes away once something is open: what failed is then told in the window of the group.
             guard let first = outcome.workspaces.first, let window = workspaces.first(where: { $0.workspaces.contains(first) })?.window else { return outcome.failures }
-            if let problem = OpenFailure.message(outcome.failures) {
-                let alert = NSAlert()
-                alert.messageText = problem.title
-                alert.informativeText = problem.text
-                alert.beginSheetModal(for: window) { _ in }
-            }
+            tell(outcome.failures, in: window)
             return []
         }
         model.chooseExportFile = { [weak self] name in
@@ -284,6 +279,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The workspaces of all windows.
     private var openModels: [WorkspaceModel] { workspaces.flatMap(\.workspaces.all) }
+
+    /// Says in a window which connections could not be opened, and why.
+    private func tell(_ failures: [OpenFailure], in window: NSWindow) {
+        guard let problem = OpenFailure.message(failures) else { return }
+        let alert = NSAlert()
+        alert.messageText = problem.title
+        alert.informativeText = problem.text
+        alert.beginSheetModal(for: window) { _ in }
+    }
 
     /// Shows a workspace, in whichever window it is.
     private func bringForward(_ model: WorkspaceModel) {
@@ -401,25 +405,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let kept = OpenWorkspaces.kept()
         guard !kept.isEmpty else { return }
         Task {
-            var failures: [String] = []
+            var failures: [OpenFailure] = []
             for window in kept {
                 var host: WorkspaceWindowController?
                 for (id, database) in window {
                     guard let connection = welcomeModel.store.connection(id) else { continue }
                     if let reason = await openWorkspace(connection, database: database, in: host, always: true) {
-                        if !reason.isEmpty { failures.append("\(connection.title): \(reason)") }
+                        // One that was open twice is named once.
+                        if !failures.contains(where: { $0.connection.id == id && $0.reason == reason }) {
+                            failures.append(OpenFailure(connection: connection, reason: reason))
+                        }
                     } else if host == nil {
                         host = workspaces.last
                     }
                 }
             }
             guard !failures.isEmpty else { return }
-            if workspaces.isEmpty { showWelcomeWindow() }
-            let problem = "Could not reopen \(failures.joined(separator: "\n\n"))"
-            if let front = openModels.first {
-                front.lastProblem = problem
+            // Told where the user looks: in the window in front, or in the list when nothing is open.
+            if let window = (workspaces.first { $0.window?.isKeyWindow == true } ?? workspaces.last)?.window {
+                tell(failures, in: window)
             } else {
-                welcomeModel.tell("Not every workspace could be reopened", failures.joined(separator: "\n\n"))
+                showWelcomeWindow()
+                if let problem = OpenFailure.message(failures) { welcomeModel.tell(problem.title, problem.text) }
             }
         }
     }

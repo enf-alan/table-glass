@@ -1317,6 +1317,9 @@ public final class WorkspaceModel {
         } catch {
             guard mine == attempt else { return }
             log("-- Could not read the item list: \(error.localizedDescription)")
+            // A connection that is gone has its own question.
+            await checkLink()
+            guard mine == attempt, link == .connected else { return }
             lastProblem = "Could not read the item list: \(error.localizedDescription)"
         }
     }
