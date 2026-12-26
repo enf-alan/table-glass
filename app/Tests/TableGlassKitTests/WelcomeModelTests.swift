@@ -39,6 +39,33 @@ struct WelcomeModelTests {
         return form
     }
 
+    @Test("Open All on a group: also the groups inside it, in order; failures are named, a cancelled one is not")
+    func openAll() async throws {
+        let f = fixture()
+        let outer = try f.store.addGroup(name: "Project"), inner = try f.store.addGroup(name: "Inner", in: outer.id), empty = try f.store.addGroup(name: "Empty")
+        for (name, group) in [("One", outer.id), ("Two", inner.id), ("Three", outer.id)] {
+            var connection = SavedConnection(driver: .postgres)
+            connection.name = name
+            try f.store.add(connection, to: group)
+        }
+        var opened: [[String]] = [], reasons = ["", "", ""]
+        f.model.connectTogether = { connections in
+            opened.append(connections.map(\.name))
+            #expect(f.model.connectingID == outer.id)
+            return zip(connections, reasons).filter { $0.1 != "ok" }.map { OpenFailure(connection: $0.0, reason: $0.1) }
+        }
+        await f.model.openAllNow(outer.id)
+        #expect(opened == [["Two", "One", "Three"]] && f.model.alert == nil && f.model.connectingID == nil)
+        reasons = ["ok", "refused", "ok"]
+        await f.model.openAllNow(outer.id)
+        #expect(f.model.alert?.title.contains("One") == true && f.model.alert?.message == "refused")
+        reasons = ["down", "refused", "ok"]
+        await f.model.openAllNow(outer.id)
+        #expect(f.model.alert?.message.contains("Two: down") == true && f.model.alert?.message.contains("One: refused") == true)
+        await f.model.openAllNow(empty.id)
+        #expect(opened.count == 3)
+    }
+
     @Test("New connection: chooser, form, save; the password goes to the password store, not the file")
     func create() throws {
         let f = fixture()

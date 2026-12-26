@@ -22,6 +22,12 @@ struct AgentTool: Sendable {
         static func text(_ name: String, _ about: String, needed: Bool = false) -> Parameter {
             Parameter(name: name, schema: .object(["type": .string("string"), "description": .string(about)]), isNeeded: needed)
         }
+        static func choice(_ name: String, _ about: String, _ values: [String], needed: Bool = false) -> Parameter {
+            Parameter(name: name, schema: .object(["type": .string("string"), "enum": .array(values.map { .string($0) }), "description": .string(about)]), isNeeded: needed)
+        }
+        static func texts(_ name: String, _ about: String, needed: Bool = false) -> Parameter {
+            Parameter(name: name, schema: .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string(about)]), isNeeded: needed)
+        }
         static func flag(_ name: String, _ about: String) -> Parameter {
             Parameter(name: name, schema: .object(["type": .string("boolean"), "description": .string(about)]), isNeeded: false)
         }
@@ -125,7 +131,7 @@ enum AgentTools {
     private static let maxRows = AgentTool.Parameter.number("max_rows", "At most this many rows for each statement; \(AgentRows.standardRows) when left out, \(AgentRows.mostRows) at most.")
 
     /// All of them, in the order they are listed.
-    static let all: [AgentTool] = database + saved + BoardTools.all
+    static let all: [AgentTool] = database + ConnectionTools.all + saved + BoardTools.all
 
     static func named(_ name: String) -> AgentTool? { all.first { $0.name == name } }
 

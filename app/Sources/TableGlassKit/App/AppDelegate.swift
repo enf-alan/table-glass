@@ -257,6 +257,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.connect = { [weak self] connection in
             await self?.openWorkspace(connection)
         }
+        model.connectTogether = { [weak self] connections in
+            guard let self else { return [] }
+            let outcome = await openTogether(connections)
+            // The welcome window goes away once something is open: what failed is then told in the window of the group.
+            guard let first = outcome.workspaces.first, let window = workspaces.first(where: { $0.workspaces.contains(first) })?.window else { return outcome.failures }
+            if let problem = OpenFailure.message(outcome.failures) {
+                let alert = NSAlert()
+                alert.messageText = problem.title
+                alert.informativeText = problem.text
+                alert.beginSheetModal(for: window) { _ in }
+            }
+            return []
+        }
         model.chooseExportFile = { [weak self] name in
             await self?.chooseFile(saveAs: name)
         }
@@ -349,6 +362,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return nil
         }
         return await openWorkspace(connection, in: window, always: true)
+    }
+
+    /// Opens connections side by side in one window, one after the other so that questions for passwords do not
+    /// pile up. A window that shows nothing but some of them is used again. One that fails is named, and the others go on.
+    private func openTogether(_ connections: [SavedConnection]) async -> OpenedTogether {
+        let ids = Set(connections.map(\.id))
+        var host = workspaces.first { window in ids.isSubset(of: window.workspaces.all.map(\.connection.id)) }
+            ?? workspaces.first { window in window.workspaces.all.allSatisfy { ids.contains($0.connection.id) } }
+        var failures: [OpenFailure] = []
+        for connection in connections {
+            // The user may have closed the window meanwhile.
+            if let window = host, !workspaces.contains(where: { $0 === window }) { host = nil }
+            if host?.workspaces.all.contains(where: { $0.connection.id == connection.id }) == true { continue }
+            if let reason = await openWorkspace(connection, in: host, always: true) {
+                failures.append(OpenFailure(connection: connection, reason: reason))
+            } else if host == nil {
+                host = workspaces.last { $0.workspaces.current.connection.id == connection.id }
+            }
+        }
+        // The first one of the group is in front, as in the list.
+        let opened = connections.compactMap { connection in host?.workspaces.all.first { $0.connection.id == connection.id } }
+        if let first = opened.first {
+            bringForward(first)
+            welcomeWindow?.close()
+        }
+        return OpenedTogether(workspaces: opened, failures: failures)
     }
 
     private var hasReopened = false
@@ -843,6 +882,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return groups
         }
         environment.isLocked = { [weak self] in self?.lock.isLocked ?? true }
+        if let secrets {
+            environment.library = AgentLibrary(
+                store: store, secrets: secrets,
+                ask: { title, message, detail, button in
+                    #if DEBUG
+                    let comesForward = !DebugDriver.keepsWindowsHidden
+                    #else
+                    let comesForward = true
+                    #endif
+                    if comesForward { NSApp.activate() }
+                    return await ConnectionQuestionWindows().confirm(title: title, message: message, detail: detail, button: button)
+                },
+                openTogether: { [weak self] in await self?.openTogether($0) ?? OpenedTogether() }
+            )
+        }
         let desk = AgentDesk(environment: environment)
         self.desk = desk
         // Always on this Mac: tokens and the log belong to it, not to a synced folder.

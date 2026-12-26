@@ -250,6 +250,22 @@ public final class ConnectionStore {
         Self.connections(in: items) + sources.flatMap(\.store.allConnections)
     }
 
+    /// Every group, those inside other groups and the sources too.
+    var allGroups: [ConnectionGroup] {
+        func groups(_ items: [LibraryItem]) -> [ConnectionGroup] {
+            items.flatMap { item -> [ConnectionGroup] in
+                if case .group(let group) = item { [group] + groups(group.items) } else { [] }
+            }
+        }
+        return groups(items) + sources.flatMap { [$0.asGroup] + groups($0.store.items) }
+    }
+
+    /// The connections in a group and in the groups inside it, in the order of the list.
+    public func connections(inGroup id: UUID) -> [SavedConnection] {
+        if let source = source(id) { return source.store.allConnections }
+        return group(id).map { Self.connections(in: $0.items) } ?? []
+    }
+
     /// The id of the group that holds the item; `nil` for the top level.
     public func parent(of id: UUID) -> UUID? {
         if let source = holder(of: id) { return source.id == id ? nil : source.store.parent(of: id) ?? source.id }

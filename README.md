@@ -14,7 +14,7 @@ TableGlass is an independent project. It is not affiliated with TablePlus or its
 
 ## What it does
 
-- **Connections.** A list with groups, colour tags and search. Password, TLS, SSH tunnel, socket or a connection URL. Passwords are kept in the Keychain. Export and import of the list.
+- **Connections.** A list with groups, colour tags and search. Password, TLS, SSH tunnel, socket or a connection URL. Passwords are kept in the Keychain. Export and import of the list. Open All opens a whole group side by side in one window.
 - **Data grid.** Browse, page, sort and filter a table. Edit cells in place: changes are pending, tinted, and sent on Commit (⌘S), with a preview of the SQL. Add, duplicate and delete rows; NULL, EMPTY and DEFAULT; copy rows in seven forms; paste rows and cells; jump along a foreign key; hide columns.
 - **Quick Look Editor** (⌘↩ on a cell): long text, JSON as text or as a tree, pictures, PDFs and bytes.
 - **SQL editor.** Highlighting, autocomplete, run the current statement, the selection or all, several results, messages, history, saved queries, Beautify and Uglify, open and save files.
@@ -23,6 +23,7 @@ TableGlass is an independent project. It is not affiliated with TablePlus or its
 - **Safe mode.** Per connection: ask before statements are sent, or before the ones that change data.
 - **Redis and Valkey.** Keys with type and TTL, values of every type, a command tab.
 - **MongoDB.** Collections as tables of documents, edits, a query tab.
+- **AI agents.** A local MCP server (Preferences > MCP) through which an agent such as Claude Code opens connections or a whole group, runs queries, and adds, edits, groups and deletes saved connections. Every change of the list is shown and asked about first, and passwords are never sent to it.
 - **Look.** Ten styles (light: Solarized, GitHub, Atom One, Latte, Rosé Dawn; dark: Dracula, Atom One, Nord, Tokyo Night, Night Owl), window opacity and blur, all remembered per connection.
 
 | | |
